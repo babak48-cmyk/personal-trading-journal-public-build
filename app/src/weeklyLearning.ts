@@ -187,75 +187,70 @@ export function weeklySessionBreakdown(
  * overlap by design and MUST NOT be added together as distinct trades.
  * Missing historical provenance snapshots cannot be interpreted as "none".
  */
-function weeklyLevelSourceBreakdownWithMembership(
-  rows:readonly JournalTradeRow[],weekStart:string,
-): (WeeklyTradeBreakdown & {identityKey:string;eligibleTradeIds:readonly string[]})[]{
-  const groups=new Map<string,JournalTradeRow[]>();
+type HistoricalAnalyticsGroup=WeeklyTradeBreakdown & {identityKey:string;eligibleTradeIds:readonly string[]};
+function historicalGroupBreakdown(rows:readonly JournalTradeRow[],weekStart:string,refsFor:(row:JournalTradeRow)=>{key:string;label:string}[]):HistoricalAnalyticsGroup[]{
+  const groups=new Map<string,{label:string;items:JournalTradeRow[]}>();
   for(const row of rows){
     if(journalWeekStart(row.session_date)!==weekStart)continue;
-    const labels=row.level_source_snapshot_missing
-      ? ['Decision-time provenance unknown']
-      : row.level_sources.length>0
-        ? [...new Set(row.level_sources.map(label=>label.trim()).filter(Boolean))]
-        : ['No source recorded at decision'];
-    for(const label of labels.length?labels:['No source recorded at decision']){
-      const group=groups.get(label)||[];
-      group.push(row);groups.set(label,group);
+    const unique=new Map(refsFor(row).map(ref=>[ref.key,ref.label]));
+    for(const [key,label] of unique){
+      const group=groups.get(key)||{label,items:[]};
+      group.items.push(row);groups.set(key,group);
     }
   }
-  return [...groups].map(([label,items])=>{
+  const labelCounts=new Map<string,number>();
+  for(const group of groups.values())labelCounts.set(group.label,(labelCounts.get(group.label)||0)+1);
+  return [...groups.entries()].map(([key,{label,items}])=>{
     const closed=items.filter(row=>row.status==='CLOSED');
     const eligible=closed.filter(row=>row.realized_r!=null&&Number.isFinite(row.realized_r));
-    return {identityKey:label,eligibleTradeIds:eligible.map(row=>row.trade_id),label,tradeCount:items.length,closedCount:closed.length,
-      eligibleRCount:eligible.length,
+    return {identityKey:key,eligibleTradeIds:eligible.map(row=>row.trade_id),
+      label:(labelCounts.get(label)||0)>1?label+' · '+key:label,
+      tradeCount:items.length,closedCount:closed.length,eligibleRCount:eligible.length,
       netR:eligible.length?eligible.reduce((sum,row)=>sum+(row.realized_r as number),0):null,
-      ruleViolationCount:items.filter(row=>row.rule_status==='VIOLATED').length,
-    };
+      ruleViolationCount:items.filter(row=>row.rule_status==='VIOLATED').length};
   }).sort((a,b)=>b.tradeCount-a.tradeCount||a.label.localeCompare(b.label));
+}
+function weeklyLevelSourceBreakdownWithMembership(rows:readonly JournalTradeRow[],weekStart:string):HistoricalAnalyticsGroup[]{
+  return historicalGroupBreakdown(rows,weekStart,row=>{
+    if(row.level_source_snapshot_missing)return [{key:'Decision-time provenance unknown',label:'Decision-time provenance unknown'}];
+    if(row.level_source_refs!==undefined){
+      const refs=row.level_source_refs.filter(ref=>ref.source_type_id.trim()).map(ref=>({key:'source:'+ref.source_type_id,label:ref.label}));
+      if(refs.length)return refs;
+      if(row.level_source_refs.length)return [{key:'source:unknown-identity',label:'Recorded source identity unknown'}];
+      return [{key:'No source recorded at decision',label:'No source recorded at decision'}];
+    }
+    const labels=[...new Set(row.level_sources.map(label=>label.trim()).filter(Boolean))];
+    return labels.length?labels.map(label=>({key:label,label})):[{key:'No source recorded at decision',label:'No source recorded at decision'}];
+  });
 }
 
 export function weeklyLevelSourceBreakdown(rows:readonly JournalTradeRow[],weekStart:string):WeeklyTradeBreakdown[]{
   return weeklyLevelSourceBreakdownWithMembership(rows,weekStart).map(({identityKey,eligibleTradeIds,...group})=>group);
 }
 
-/** Count only observed records whose event time is at or before the
- * original persisted Decision. Missing/invalid/post-Decision events are not
- * automatically treated as confirmations. Groups can overlap on one Trade.
- */
-function weeklyObservedEvidenceBreakdownWithMembership(
-  rows:readonly JournalTradeRow[],weekStart:string,
-): (WeeklyTradeBreakdown & {identityKey:string;eligibleTradeIds:readonly string[]})[]{
-  const groups=new Map<string,JournalTradeRow[]>();
-  for(const row of rows){
-    if(journalWeekStart(row.session_date)!==weekStart)continue;
-    const observed=[...new Set((row.evidence_observed_at_decision??[])
-      .map(x=>x.trim()).filter(Boolean))];
-    // Distinguish absent verified pre-decision evidence from observed events
-    // whose recorded time is later or unknown. These are coverage categories,
-    // NOT evidence that any event confirmed the Decision. A trade can appear
-    // in several categories; never add group counts as distinct trades.
-    const labels=observed.length?[...observed]:[];
-    if(!observed.length){
-      labels.push('No timestamp-verified evidence at Decision');
+/** Presence, absence, role and clock are independent saved facts. A later
+ * observation is never interpreted as contemporaneous entry confirmation. */
+function weeklyObservedEvidenceBreakdownWithMembership(rows:readonly JournalTradeRow[],weekStart:string):HistoricalAnalyticsGroup[]{
+  return historicalGroupBreakdown(rows,weekStart,row=>{
+    const refs:{key:string;label:string}[]=[];
+    const coverage=(label:string)=>refs.push({key:label,label});
+    if(row.evidence_refs!==undefined){
+      for(const ref of row.evidence_refs){
+        const timing=ref.timing==='AT_DECISION'?'At/before Decision':ref.timing==='AFTER_DECISION'?'After Decision':'Timing unknown';
+        const presence=ref.present?'Present':'Explicitly absent';
+        refs.push({key:'evidence:'+JSON.stringify([ref.evidence_type_id,ref.role,ref.timing,ref.present]),
+          label:ref.role+': '+ref.label+' · '+presence+' · '+timing});
+      }
+      if(!row.evidence_refs.some(ref=>ref.present&&ref.timing==='AT_DECISION'))coverage('No timestamp-verified evidence at Decision');
+    }else{
+      const observed=[...new Set((row.evidence_observed_at_decision??[]).map(x=>x.trim()).filter(Boolean))];
+      for(const label of observed)coverage(label);
+      if(!observed.length)coverage('No timestamp-verified evidence at Decision');
     }
-    if((row.evidence_post_decision_count??0)>0){
-      labels.push('Evidence recorded after Decision (not entry confirmation)');
-    }
-    if((row.evidence_unknown_timing_count??0)>0){
-      labels.push('Evidence with unknown timing (not verified at Decision)');
-    }
-    for(const label of labels){
-      const group=groups.get(label)||[];group.push(row);groups.set(label,group);
-    }
-  }
-  return [...groups].map(([label,items])=>{
-    const closed=items.filter(row=>row.status==='CLOSED');
-    const eligible=closed.filter(row=>row.realized_r!=null&&Number.isFinite(row.realized_r));
-    return {identityKey:label,eligibleTradeIds:eligible.map(row=>row.trade_id),label,tradeCount:items.length,closedCount:closed.length,
-      eligibleRCount:eligible.length,
-      netR:eligible.length?eligible.reduce((total,row)=>total+(row.realized_r as number),0):null,
-      ruleViolationCount:items.filter(row=>row.rule_status==='VIOLATED').length};
-  }).sort((a,b)=>b.tradeCount-a.tradeCount||a.label.localeCompare(b.label));
+    if((row.evidence_post_decision_count??0)>0)coverage('Evidence recorded after Decision (not entry confirmation)');
+    if((row.evidence_unknown_timing_count??0)>0)coverage('Evidence with unknown timing (not verified at Decision)');
+    return refs;
+  });
 }
 
 export function weeklyObservedEvidenceBreakdown(rows:readonly JournalTradeRow[],weekStart:string):WeeklyTradeBreakdown[]{
