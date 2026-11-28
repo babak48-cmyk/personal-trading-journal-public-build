@@ -2504,11 +2504,20 @@ function DecisionHeatmap({metrics,scope,rows,openTrade}:{metrics:readonly Weekly
   </section>;
 }
 
-function DecisionOnlyCaseCard({item,index,date,symbol,kind}:{item:{decision_id:string;session_id:string};index:number;date:string;symbol:string;kind:string}){
+function DecisionOnlyCaseCard({item,index,date,symbol,kind}:{item:import('./services/localApi').DecisionReasonCaseRef;index:number;date:string;symbol:string;kind:string}){
   return <div className="weeklyBreakdownRow">
     <strong>{date} · {symbol} · {kind} · Recorded case {index+1}</strong>
     <span>Opportunity validity: not independently established. No execution outcome or hypothetical P&amp;L assigned.</span>
-    <details><summary>Original record reference</summary><span>Decision ID: {item.decision_id}</span><br/><span>Session ID: {item.session_id}</span></details>
+    <details><summary>Inspect saved Decision</summary>
+      <div className="weeklyBreakdownRow">
+        <span>Original decision time: {item.occurred_at||'UNKNOWN'}</span>
+        <span>Recorded decision quality: {item.decision_quality||'Not recorded'}</span>
+        <span>Recorded plan alignment: {item.plan_alignment||'Not recorded'}</span>
+        <span>Original reason note: {item.reason_note?.trim()?item.reason_note:'Not recorded'}</span>
+        <small>These are saved decision attributes, not a retrospective assessment of opportunity validity.</small>
+      </div>
+      <details><summary>Original record and revision references</summary><span>Decision ID: {item.decision_id}</span><br/><span>Session ID: {item.session_id}</span><br/><span>Zone ID: {item.candidate_id||'Not recorded'}</span><br/><span>Decision-time Zone revision: {item.based_on_candidate_revision_id||'Not recorded'}</span><br/><span>Decision-time Plan revision: {item.based_on_plan_revision_id||'Not recorded'}</span></details>
+    </details>
   </div>;
 }
 function AnalyticsPanel({filter,appliedFilter,analyticsLoading,analyticsError,patchFilter,apply,rows,instruments,decisionOnlyRows,decisionReasonRows,decisionOnlyError,summary,mistakes,sources,evidenceTypes,openTrade,quickMode,fieldVisibility,fieldPlacements,fieldText,fieldOrder}:{filter:JournalFilter;appliedFilter:JournalFilter;analyticsLoading:boolean;analyticsError:string;patchFilter:(p:Partial<JournalFilter>)=>void;apply:()=>void;rows:JournalTradeRow[];instruments:Instrument[];decisionOnlyRows:DecisionOnlyAnalyticsRow[];decisionReasonRows:DecisionReasonAnalyticsRow[];decisionOnlyError:string;summary:AnalyticsSummary|null;mistakes:MistakeSummary[];sources:LevelSourceType[];evidenceTypes:EvidenceType[];openTrade:(id:string)=>void;quickMode:boolean;fieldVisibility:Record<string,boolean>;fieldPlacements:Record<string,FieldPlacement>;fieldText:Record<string,{label?:string;help?:string}>;fieldOrder:Record<string,number>}){
