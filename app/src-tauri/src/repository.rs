@@ -2282,6 +2282,12 @@ pub struct DecisionReasonAnalyticsDto {
     /// Raw free-text reason notes are never returned in aggregated analytics.
     pub reason_code: String,
     pub decision_count: i64,
+    pub cases:Vec<DecisionReasonCaseRef>,
+}
+#[derive(Debug, Serialize, Clone)]
+pub struct DecisionReasonCaseRef {
+    pub decision_id:String,
+    pub session_id:String,
 }
 
 /// Read-only descriptive aggregation. Never infer missed validity from a reason.
@@ -2289,6 +2295,8 @@ pub fn list_decision_reason_analytics(
     conn: &Connection,
     filter: JournalFilterInput,
 )->Result<Vec<DecisionReasonAnalyticsDto>,AppError>{
+    // Derive the count and contributing records from the same saved events.
+    // No hypothetical return, inferred validity, or free-text classification.
     let mut stmt=conn.prepare(
         "SELECT s.session_date, COALESCE(s.instrument_symbol_snapshot,i.symbol),
                 cd.decision_type,
@@ -2297,7 +2305,7 @@ pub fn list_decision_reason_analytics(
                   WHEN TRIM(COALESCE(cd.reason_note,''))<>'' THEN '[FREE_TEXT_ONLY]'
                   ELSE '[NO_REASON]'
                 END AS reason_group,
-                COUNT(*)
+                cd.decision_id,cd.session_id
          FROM candidate_decisions cd
          JOIN sessions s ON s.session_id=cd.session_id
          JOIN instruments i ON i.instrument_id=s.instrument_id
@@ -2305,18 +2313,23 @@ pub fn list_decision_reason_analytics(
            AND (?1 IS NULL OR s.session_date>=?1)
            AND (?2 IS NULL OR s.session_date<=?2)
            AND (?3 IS NULL OR COALESCE(s.instrument_symbol_snapshot,i.symbol)=?3)
-         GROUP BY s.session_date,COALESCE(s.instrument_symbol_snapshot,i.symbol),
-                  cd.decision_type,reason_group
-         ORDER BY s.session_date DESC,COUNT(*) DESC,cd.decision_type,reason_group"
+         ORDER BY s.session_date DESC,cd.rowid"
     )?;
-    let rows=stmt.query_map(
-        params![filter.date_from,filter.date_to,filter.instrument_symbol],
-        |row|Ok(DecisionReasonAnalyticsDto{
-            session_date:row.get(0)?,instrument_symbol:row.get(1)?,
-            decision_type:row.get(2)?,reason_code:row.get(3)?,
-            decision_count:row.get(4)?,
-        })
-    )?.collect::<Result<Vec<_>,_>>()?;
+    let events=stmt.query_map(params![filter.date_from,filter.date_to,filter.instrument_symbol],
+        |row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,
+                 row.get::<_,String>(2)?,row.get::<_,String>(3)?,
+                 row.get::<_,String>(4)?,row.get::<_,String>(5)?)))?;
+    let mut groups=std::collections::BTreeMap::<(String,String,String,String),Vec<DecisionReasonCaseRef>>::new();
+    for event in events{
+        let (date,symbol,kind,reason,decision_id,session_id)=event?;
+        groups.entry((date,symbol,kind,reason)).or_default().push(DecisionReasonCaseRef{decision_id,session_id});
+    }
+    let mut rows:Vec<_>=groups.into_iter().map(|((session_date,instrument_symbol,decision_type,reason_code),cases)|
+        DecisionReasonAnalyticsDto{session_date,instrument_symbol,decision_type,reason_code,
+            decision_count:cases.len() as i64,cases}).collect();
+    rows.sort_by(|a,b|b.session_date.cmp(&a.session_date).then_with(||b.decision_count.cmp(&a.decision_count))
+        .then_with(||a.decision_type.cmp(&b.decision_type)).then_with(||a.reason_code.cmp(&b.reason_code))
+        .then_with(||a.instrument_symbol.cmp(&b.instrument_symbol)));
     Ok(rows)
 }
 
@@ -3685,6 +3698,10 @@ mod decision_only_analytics_tests {
         assert!(rows.iter().any(|x|x.decision_type=="MISSED"&&x.reason_code=="[NO_REASON]"&&x.decision_count==1));
         assert!(rows.iter().all(|x|x.instrument_symbol=="ES"&&x.session_date=="2026-11-09"));
         assert!(rows.iter().all(|x|!x.reason_code.contains("Discretionary note")));
+        let group=rows.iter().find(|x|x.reason_code=="MISSING_CONFIRMATION").unwrap();
+        assert_eq!(group.cases.iter().map(|c|c.decision_id.as_str()).collect::<Vec<_>>(),vec!["d1","d2"]);
+        assert!(group.cases.iter().all(|c|c.session_id=="s1"));
+        assert!(rows.iter().all(|x|x.decision_count==x.cases.len() as i64));
     }
 
     #[test]
