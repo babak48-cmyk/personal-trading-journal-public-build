@@ -2288,6 +2288,13 @@ pub struct DecisionReasonAnalyticsDto {
 pub struct DecisionReasonCaseRef {
     pub decision_id:String,
     pub session_id:String,
+    pub candidate_id:Option<String>,
+    pub occurred_at:Option<String>,
+    pub decision_quality:Option<String>,
+    pub plan_alignment:Option<String>,
+    pub reason_note:Option<String>,
+    pub based_on_candidate_revision_id:Option<String>,
+    pub based_on_plan_revision_id:Option<String>,
 }
 
 /// Read-only descriptive aggregation. Never infer missed validity from a reason.
@@ -2305,7 +2312,8 @@ pub fn list_decision_reason_analytics(
                   WHEN TRIM(COALESCE(cd.reason_note,''))<>'' THEN '[FREE_TEXT_ONLY]'
                   ELSE '[NO_REASON]'
                 END AS reason_group,
-                cd.decision_id,cd.session_id
+                cd.decision_id,cd.session_id,cd.candidate_id,cd.occurred_at,cd.decision_quality,
+                cd.plan_alignment,cd.reason_note,cd.based_on_candidate_revision_id,cd.based_on_plan_revision_id
          FROM candidate_decisions cd
          JOIN sessions s ON s.session_id=cd.session_id
          JOIN instruments i ON i.instrument_id=s.instrument_id
@@ -2318,11 +2326,13 @@ pub fn list_decision_reason_analytics(
     let events=stmt.query_map(params![filter.date_from,filter.date_to,filter.instrument_symbol],
         |row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,
                  row.get::<_,String>(2)?,row.get::<_,String>(3)?,
-                 row.get::<_,String>(4)?,row.get::<_,String>(5)?)))?;
+                 row.get::<_,String>(4)?,row.get::<_,String>(5)?,
+                 row.get::<_,Option<String>>(6)?,row.get::<_,Option<String>>(7)?,row.get::<_,Option<String>>(8)?,
+                 row.get::<_,Option<String>>(9)?,row.get::<_,Option<String>>(10)?,row.get::<_,Option<String>>(11)?,row.get::<_,Option<String>>(12)?)))?;
     let mut groups=std::collections::BTreeMap::<(String,String,String,String),Vec<DecisionReasonCaseRef>>::new();
     for event in events{
-        let (date,symbol,kind,reason,decision_id,session_id)=event?;
-        groups.entry((date,symbol,kind,reason)).or_default().push(DecisionReasonCaseRef{decision_id,session_id});
+        let (date,symbol,kind,reason,decision_id,session_id,candidate_id,occurred_at,decision_quality,plan_alignment,reason_note,based_on_candidate_revision_id,based_on_plan_revision_id)=event?;
+        groups.entry((date,symbol,kind,reason)).or_default().push(DecisionReasonCaseRef{decision_id,session_id,candidate_id,occurred_at,decision_quality,plan_alignment,reason_note,based_on_candidate_revision_id,based_on_plan_revision_id});
     }
     let mut rows:Vec<_>=groups.into_iter().map(|((session_date,instrument_symbol,decision_type,reason_code),cases)|
         DecisionReasonAnalyticsDto{session_date,instrument_symbol,decision_type,reason_code,
@@ -3688,6 +3698,7 @@ mod decision_only_analytics_tests {
                 ('d6','s1','TRADE','MISSING_CONFIRMATION',NULL),
                 ('d7','s3','NO_TRADE','PRIOR_WEEK',NULL);
         ").unwrap();
+        db.execute_batch("ALTER TABLE candidate_decisions ADD COLUMN candidate_id TEXT; ALTER TABLE candidate_decisions ADD COLUMN occurred_at TEXT; ALTER TABLE candidate_decisions ADD COLUMN decision_quality TEXT; ALTER TABLE candidate_decisions ADD COLUMN plan_alignment TEXT; ALTER TABLE candidate_decisions ADD COLUMN based_on_candidate_revision_id TEXT; ALTER TABLE candidate_decisions ADD COLUMN based_on_plan_revision_id TEXT; UPDATE candidate_decisions SET candidate_id='zone-a', occurred_at='2026-11-09T10:00:00Z',decision_quality='A',plan_alignment='ALIGNED',based_on_candidate_revision_id='rev-a' WHERE decision_id='d1';").unwrap();
         let rows=list_decision_reason_analytics(&db,JournalFilterInput{
             date_from:Some("2026-11-09".into()),date_to:Some("2026-11-15".into()),
             instrument_symbol:Some("ES".into()),..JournalFilterInput::default()
@@ -3702,6 +3713,11 @@ mod decision_only_analytics_tests {
         assert_eq!(group.cases.iter().map(|c|c.decision_id.as_str()).collect::<Vec<_>>(),vec!["d1","d2"]);
         assert!(group.cases.iter().all(|c|c.session_id=="s1"));
         assert!(rows.iter().all(|x|x.decision_count==x.cases.len() as i64));
+        assert_eq!(group.cases[0].candidate_id.as_deref(),Some("zone-a"));
+        assert_eq!(group.cases[0].decision_quality.as_deref(),Some("A"));
+        assert_eq!(group.cases[0].based_on_candidate_revision_id.as_deref(),Some("rev-a"));
+        assert!(group.cases[1].decision_quality.is_none());
+        assert_eq!(rows.iter().find(|x|x.reason_code=="[FREE_TEXT_ONLY]").unwrap().cases[0].reason_note.as_deref(),Some("Discretionary note retained in source only"));
     }
 
     #[test]
