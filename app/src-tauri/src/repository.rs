@@ -2222,6 +2222,34 @@ fn trade_has_evidence(conn:&Connection,trade_id:&str,candidate_id:&Option<String
 }
 
 #[cfg(test)]
+mod evidence_ownership_analytics_tests {
+    use super::*;
+    #[test]
+    fn trade_owned_evidence_does_not_leak_across_reentries(){
+        let conn=Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE evidence_types(evidence_type_id TEXT,label TEXT);
+          CREATE TABLE evidence_observations(evidence_type_id TEXT,role TEXT,occurred_at TEXT,present INTEGER,trade_id TEXT,candidate_id TEXT);
+          INSERT INTO evidence_types VALUES ('shared','Delta'),('private','Delta'),('absent','Absorption');
+          INSERT INTO evidence_observations VALUES
+          ('shared','SETUP_SUPPORT','2026-11-12T09:00:00Z',1,NULL,'zone'),
+          ('private','ENTRY_CONFIRMATION','2026-11-12T09:01:00Z',1,'trade-a','zone'),
+          ('absent','ENTRY_CONFIRMATION','2026-11-12T09:02:00Z',0,'trade-b','zone');").unwrap();
+        let zone=Some("zone".to_string());
+        let at=Some("2026-11-12T10:00:00Z");
+        let refs=trade_evidence_refs(&conn,"trade-b",&zone,at).unwrap();
+        assert_eq!(refs.len(),2);
+        assert!(refs.iter().any(|r|r.evidence_type_id=="shared"&&r.present));
+        assert!(refs.iter().any(|r|r.evidence_type_id=="absent"&&!r.present&&r.timing=="AT_DECISION"));
+        assert!(!refs.iter().any(|r|r.evidence_type_id=="private"));
+        assert!(!trade_has_evidence(&conn,"trade-b",&zone,"private",at,true).unwrap());
+        assert!(!trade_has_evidence(&conn,"trade-b",&zone,"absent",at,false).unwrap());
+        assert!(trade_has_evidence(&conn,"trade-a",&zone,"private",at,true).unwrap());
+        let snapshot=trade_evidence_temporal_snapshot(&conn,"trade-b",&zone,at).unwrap();
+        assert_eq!(snapshot.0,vec!["SETUP_SUPPORT: Delta".to_string()]);
+    }
+}
+
+#[cfg(test)]
 mod strict_evidence_timing_tests {
     use super::*;
     #[test]
