@@ -600,3 +600,26 @@ describe('realized R point contributors',()=>{
     expect(realizedRPointContributors(initial,'t0','drawdownR')).toMatchObject({tradeIds:['t0'],peakTradeId:null});
   });
 });
+
+describe('stable historical source and evidence analytics',()=>{
+  it('preserves type identity, separates explicit absence and clocks, and deduplicates repeated observations',()=>{
+    const evidence=(id:string,label:string,present:boolean,timing:'AT_DECISION'|'AFTER_DECISION'|'UNKNOWN')=>({evidence_type_id:id,label,role:'ENTRY_CONFIRMATION',present,timing});
+    const rows=[
+      row('a','2026-11-09',{level_source_refs:[{source_type_id:'s1',label:'High'},{source_type_id:'s1',label:'High'}],evidence_refs:[evidence('e1','Delta',true,'AT_DECISION'),evidence('e1','Delta',true,'AT_DECISION')],realized_r:2}),
+      row('b','2026-11-10',{level_source_refs:[{source_type_id:'s2',label:'High'}],evidence_refs:[evidence('e2','Delta',true,'AT_DECISION'),evidence('e1','Delta',false,'AT_DECISION')],realized_r:-1}),
+      row('c','2026-11-11',{level_source_refs:[{source_type_id:'s1',label:'Renamed'}],evidence_refs:[evidence('e1','Renamed',true,'AFTER_DECISION'),evidence('e1','Renamed',true,'UNKNOWN')],realized_r:3}),
+    ];
+    const sources=weeklyProvenanceChartMetrics(rows,'2026-11-09','source');
+    expect(sources.find(g=>g.key==='source:s1')).toMatchObject({value:2.5,tradeIds:['a','c']});
+    expect(sources.find(g=>g.key==='source:s2')).toMatchObject({value:-1,tradeIds:['b']});
+    expect(new Set(sources.map(g=>g.label)).size).toBe(sources.length);
+    const groups=weeklyProvenanceChartMetrics(rows,'2026-11-09','evidence');
+    const key=(id:string,timing:string,present:boolean)=>'evidence:'+JSON.stringify([id,'ENTRY_CONFIRMATION',timing,present]);
+    expect(groups.find(g=>g.key===key('e1','AT_DECISION',true))).toMatchObject({value:2,tradeIds:['a']});
+    expect(groups.find(g=>g.key===key('e2','AT_DECISION',true))).toMatchObject({value:-1,tradeIds:['b']});
+    expect(groups.find(g=>g.key===key('e1','AT_DECISION',false))).toMatchObject({value:-1,tradeIds:['b']});
+    expect(groups.find(g=>g.key===key('e1','AFTER_DECISION',true))).toMatchObject({value:3,tradeIds:['c']});
+    expect(groups.find(g=>g.key===key('e1','UNKNOWN',true))).toMatchObject({value:3,tradeIds:['c']});
+    expect(groups.find(g=>g.key==='No timestamp-verified evidence at Decision')?.tradeIds).toEqual(['c']);
+  });
+});
