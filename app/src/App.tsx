@@ -2504,6 +2504,13 @@ function DecisionHeatmap({metrics,scope,rows,openTrade}:{metrics:readonly Weekly
   </section>;
 }
 
+function DecisionOnlyCaseCard({item,index,date,symbol,kind}:{item:{decision_id:string;session_id:string};index:number;date:string;symbol:string;kind:string}){
+  return <div className="weeklyBreakdownRow">
+    <strong>{date} · {symbol} · {kind} · Recorded case {index+1}</strong>
+    <span>Opportunity validity: not independently established. No execution outcome or hypothetical P&amp;L assigned.</span>
+    <details><summary>Original record reference</summary><span>Decision ID: {item.decision_id}</span><br/><span>Session ID: {item.session_id}</span></details>
+  </div>;
+}
 function AnalyticsPanel({filter,appliedFilter,analyticsLoading,analyticsError,patchFilter,apply,rows,instruments,decisionOnlyRows,decisionReasonRows,decisionOnlyError,summary,mistakes,sources,evidenceTypes,openTrade,quickMode,fieldVisibility,fieldPlacements,fieldText,fieldOrder}:{filter:JournalFilter;appliedFilter:JournalFilter;analyticsLoading:boolean;analyticsError:string;patchFilter:(p:Partial<JournalFilter>)=>void;apply:()=>void;rows:JournalTradeRow[];instruments:Instrument[];decisionOnlyRows:DecisionOnlyAnalyticsRow[];decisionReasonRows:DecisionReasonAnalyticsRow[];decisionOnlyError:string;summary:AnalyticsSummary|null;mistakes:MistakeSummary[];sources:LevelSourceType[];evidenceTypes:EvidenceType[];openTrade:(id:string)=>void;quickMode:boolean;fieldVisibility:Record<string,boolean>;fieldPlacements:Record<string,FieldPlacement>;fieldText:Record<string,{label?:string;help?:string}>;fieldOrder:Record<string,number>}){
   const [exportMessage,setExportMessage]=useState('');
   const filtersPending=JSON.stringify(filter)!==JSON.stringify(appliedFilter);
@@ -2759,6 +2766,9 @@ function AnalyticsPanel({filter,appliedFilter,analyticsLoading,analyticsError,pa
             <strong>{reason.decision_type} · {reason.reason_code==='[FREE_TEXT_ONLY]'?'Free-text reason (not classified)':reason.reason_code==='[NO_REASON]'?'Reason not recorded':reason.reason_code}</strong>
             <span>{reason.instrument_symbol} · {reason.session_date}</span>
             <span>{reason.decision_count} recorded decision(s)</span>
+            {reason.cases&&<details><summary>Inspect contributing original decisions · {reason.cases.length}</summary>
+              {reason.cases.map((item,index)=><DecisionOnlyCaseCard key={item.decision_id} item={item} index={index} date={reason.session_date} symbol={reason.instrument_symbol} kind={reason.decision_type}/>)}
+            </details>}
           </div>)}
         </div>}
       </details>
