@@ -2298,6 +2298,9 @@ pub struct DecisionReasonCaseRef {
     pub historical_plan:Option<DecisionHistoricalPlan>,
     pub historical_zone:Option<DecisionHistoricalZone>,
     pub candidate_evidence:Vec<DecisionHistoricalEvidence>,
+    pub latest_validity:Option<String>,
+    pub latest_observed_context:Option<String>,
+    pub latest_observed_at:Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -2377,7 +2380,10 @@ pub fn list_decision_reason_analytics(
                   ELSE '[NO_REASON]'
                 END AS reason_group,
                 cd.decision_id,cd.session_id,cd.candidate_id,cd.occurred_at,cd.decision_quality,
-                cd.plan_alignment,cd.reason_note,cd.based_on_candidate_revision_id,cd.based_on_plan_revision_id
+                cd.plan_alignment,cd.reason_note,cd.based_on_candidate_revision_id,cd.based_on_plan_revision_id,
+                (SELECT validity FROM decision_review_events e WHERE e.decision_id=cd.decision_id AND e.validity IS NOT NULL ORDER BY e.rowid DESC LIMIT 1),
+                (SELECT observed_context FROM decision_review_events e WHERE e.decision_id=cd.decision_id AND e.observed_context IS NOT NULL ORDER BY e.rowid DESC LIMIT 1),
+                (SELECT observed_at FROM decision_review_events e WHERE e.decision_id=cd.decision_id AND e.observed_context IS NOT NULL ORDER BY e.rowid DESC LIMIT 1)
          FROM candidate_decisions cd
          JOIN sessions s ON s.session_id=cd.session_id
          JOIN instruments i ON i.instrument_id=s.instrument_id
@@ -2392,11 +2398,11 @@ pub fn list_decision_reason_analytics(
                  row.get::<_,String>(2)?,row.get::<_,String>(3)?,
                  row.get::<_,String>(4)?,row.get::<_,String>(5)?,
                  row.get::<_,Option<String>>(6)?,row.get::<_,Option<String>>(7)?,row.get::<_,Option<String>>(8)?,
-                 row.get::<_,Option<String>>(9)?,row.get::<_,Option<String>>(10)?,row.get::<_,Option<String>>(11)?,row.get::<_,Option<String>>(12)?)))?;
+                 row.get::<_,Option<String>>(9)?,row.get::<_,Option<String>>(10)?,row.get::<_,Option<String>>(11)?,row.get::<_,Option<String>>(12)?,row.get::<_,Option<String>>(13)?,row.get::<_,Option<String>>(14)?,row.get::<_,Option<String>>(15)?)))?;
     let mut groups=std::collections::BTreeMap::<(String,String,String,String),Vec<DecisionReasonCaseRef>>::new();
     for event in events{
-        let (date,symbol,kind,reason,decision_id,session_id,candidate_id,occurred_at,decision_quality,plan_alignment,reason_note,based_on_candidate_revision_id,based_on_plan_revision_id)=event?;
-        let mut case=DecisionReasonCaseRef{decision_id,session_id,candidate_id,occurred_at,decision_quality,plan_alignment,reason_note,based_on_candidate_revision_id,based_on_plan_revision_id,historical_plan:None,historical_zone:None,candidate_evidence:vec![]};
+        let (date,symbol,kind,reason,decision_id,session_id,candidate_id,occurred_at,decision_quality,plan_alignment,reason_note,based_on_candidate_revision_id,based_on_plan_revision_id,latest_validity,latest_observed_context,latest_observed_at)=event?;
+        let mut case=DecisionReasonCaseRef{decision_id,session_id,candidate_id,occurred_at,decision_quality,plan_alignment,reason_note,based_on_candidate_revision_id,based_on_plan_revision_id,historical_plan:None,historical_zone:None,candidate_evidence:vec![],latest_validity,latest_observed_context,latest_observed_at};
         populate_decision_history(conn,&mut case)?;
         groups.entry((date,symbol,kind,reason)).or_default().push(case);
     }
@@ -3774,6 +3780,7 @@ mod decision_only_analytics_tests {
           INSERT INTO candidate_revisions VALUES ('rev-a','zone-a',1,'LONG','SINGLE',NULL,NULL,100,'Original'),('rev-later','zone-a',2,'SHORT','SINGLE',NULL,NULL,200,'Later');
           INSERT INTO evidence_types VALUES ('delta','Delta');
           INSERT INTO evidence_observations VALUES ('before','delta','SETUP_SUPPORT','2026-11-09T09:00:00Z',1,NULL,'s1','zone-a',NULL),('after','delta','ENTRY_CONFIRMATION','2026-11-09T11:00:00Z',1,NULL,'s1','zone-a',NULL),('private','delta','ENTRY_CONFIRMATION','2026-11-09T09:00:00Z',1,NULL,'s1','zone-a','other-trade');").unwrap();
+        db.execute_batch("CREATE TABLE decision_review_events(decision_id TEXT,validity TEXT,observed_context TEXT,observed_at TEXT); INSERT INTO decision_review_events VALUES('d1','VALID',NULL,NULL),('d1',NULL,'Observed rejection','2026-11-09T10:00:00Z'),('d2','VALID',NULL,NULL),('d2','UNKNOWN',NULL,NULL),('d3','INVALID','Observed sweep',NULL),('d3',NULL,'Later observation',NULL);").unwrap();
         let rows=list_decision_reason_analytics(&db,JournalFilterInput{
             date_from:Some("2026-11-09".into()),date_to:Some("2026-11-15".into()),
             instrument_symbol:Some("ES".into()),..JournalFilterInput::default()
@@ -3792,6 +3799,14 @@ mod decision_only_analytics_tests {
         assert_eq!(group.cases[0].decision_quality.as_deref(),Some("A"));
         assert_eq!(group.cases[0].based_on_candidate_revision_id.as_deref(),Some("rev-a"));
         assert!(group.cases[1].decision_quality.is_none());
+        assert_eq!(group.cases[0].latest_validity.as_deref(),Some("VALID"));
+        assert_eq!(group.cases[0].latest_observed_context.as_deref(),Some("Observed rejection"));
+        assert_eq!(group.cases[1].latest_validity.as_deref(),Some("UNKNOWN"));
+        let missed=&rows.iter().find(|x|x.reason_code=="[FREE_TEXT_ONLY]").unwrap().cases[0];
+        assert_eq!(missed.latest_validity.as_deref(),Some("INVALID"));
+        assert_eq!(missed.latest_observed_context.as_deref(),Some("Later observation"));
+        assert!(missed.latest_observed_at.is_none());
+        assert!(rows.iter().find(|x|x.reason_code=="[NO_REASON]").unwrap().cases[0].latest_validity.is_none());
         assert_eq!(rows.iter().find(|x|x.reason_code=="[FREE_TEXT_ONLY]").unwrap().cases[0].reason_note.as_deref(),Some("Discretionary note retained in source only"));
         assert_eq!(group.cases[0].historical_zone.as_ref().unwrap().reference_price,Some(100.0));
         assert_eq!(group.cases[0].candidate_evidence.len(),2);

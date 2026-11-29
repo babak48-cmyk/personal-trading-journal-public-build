@@ -2568,7 +2568,8 @@ function IndependentDecisionReview({item}:{item:import('./services/localApi').De
 function DecisionOnlyCaseCard({item,index,date,symbol,kind}:{item:import('./services/localApi').DecisionReasonCaseRef;index:number;date:string;symbol:string;kind:string}){
   return <div className="weeklyBreakdownRow">
     <strong>{date} · {symbol} · {kind} · Recorded case {index+1}</strong>
-    <span>Opportunity validity: not independently established. No execution outcome or hypothetical P&amp;L assigned.</span>
+    <span>Independent assessment: {item.latest_validity??'UNASSESSED'} · No execution outcome or hypothetical P&amp;L assigned.</span>
+    {item.latest_observed_context&&<span>Latest recorded observed context: {item.latest_observed_context} · {item.latest_observed_at||'Time unknown'}</span>}
     <details><summary>Inspect saved Decision</summary>
       <div className="weeklyBreakdownRow">
         <span>Original decision time: {item.occurred_at||'UNKNOWN'}</span>
@@ -2592,6 +2593,15 @@ function DecisionOnlyCaseCard({item,index,date,symbol,kind}:{item:import('./serv
       <details><summary>Original record and revision references</summary><span>Decision ID: {item.decision_id}</span><br/><span>Session ID: {item.session_id}</span><br/><span>Zone ID: {item.candidate_id||'Not recorded'}</span><br/><span>Decision-time Zone revision: {item.based_on_candidate_revision_id||'Not recorded'}</span><br/><span>Decision-time Plan revision: {item.based_on_plan_revision_id||'Not recorded'}</span></details>
     </details>
   </div>;
+}
+function DecisionAssessmentSummary({reasons,expected}:{reasons:DecisionReasonAnalyticsRow[];expected:number}){
+  const cases=reasons.flatMap(group=>(group.cases??[]).map(item=>({item,group})));
+  if(cases.length!==expected||new Set(cases.map(c=>c.item.decision_id)).size!==cases.length||cases.some(c=>c.item.latest_validity===undefined))return <p role="alert" className="warningBox">Independent assessment coverage unavailable; original case membership does not reconcile.</p>;
+  const states=['VALID','INVALID','UNKNOWN','UNASSESSED'] as const;
+  return <details className="guidedMore"><summary>Independent opportunity assessments and observed context · {expected} decisions</summary>
+    <p className="subtle">Latest recorded independent validity per original decision; context-only updates do not erase assessments. Retrospective user judgments, not verified profitability. Counts use the selected week and date/instrument scope. Apply filters to refresh after a saved review.</p>
+    {['NO_TRADE','MISSED'].map(kind=>{const members=cases.filter(c=>c.group.decision_type===kind);return <div key={kind} className="weeklyBreakdownRow"><strong>{kind} · {members.length} original decisions</strong>{states.map(state=>{const selected=members.filter(c=>(c.item.latest_validity??'UNASSESSED')===state);return <details key={state}><summary>{state} · {selected.length}/{members.length}</summary>{selected.map(({item,group},index)=><DecisionOnlyCaseCard key={item.decision_id} item={item} index={index} date={group.session_date} symbol={group.instrument_symbol} kind={kind}/>)}</details>})}<span>Observed context recorded: {members.filter(c=>!!c.item.latest_observed_context).length}/{members.length}</span><details><summary>Observed context cases (verbatim, not inferred categories)</summary>{members.filter(c=>!!c.item.latest_observed_context).map(({item,group},index)=><DecisionOnlyCaseCard key={item.decision_id} item={item} index={index} date={group.session_date} symbol={group.instrument_symbol} kind={kind}/>)}</details></div>})}
+  </details>;
 }
 function AnalyticsPanel({filter,appliedFilter,analyticsLoading,analyticsError,patchFilter,apply,rows,instruments,decisionOnlyRows,decisionReasonRows,decisionOnlyError,summary,mistakes,sources,evidenceTypes,openTrade,quickMode,fieldVisibility,fieldPlacements,fieldText,fieldOrder}:{filter:JournalFilter;appliedFilter:JournalFilter;analyticsLoading:boolean;analyticsError:string;patchFilter:(p:Partial<JournalFilter>)=>void;apply:()=>void;rows:JournalTradeRow[];instruments:Instrument[];decisionOnlyRows:DecisionOnlyAnalyticsRow[];decisionReasonRows:DecisionReasonAnalyticsRow[];decisionOnlyError:string;summary:AnalyticsSummary|null;mistakes:MistakeSummary[];sources:LevelSourceType[];evidenceTypes:EvidenceType[];openTrade:(id:string)=>void;quickMode:boolean;fieldVisibility:Record<string,boolean>;fieldPlacements:Record<string,FieldPlacement>;fieldText:Record<string,{label?:string;help?:string}>;fieldOrder:Record<string,number>}){
   const [exportMessage,setExportMessage]=useState('');
@@ -2841,6 +2851,7 @@ function AnalyticsPanel({filter,appliedFilter,analyticsLoading,analyticsError,pa
         <span>{item.no_trade_count} NO_TRADE · {item.missed_count} MISSED</span>
         {item.reason_missing_count>0&&<small>{item.reason_missing_count} decision(s) missing an explicit reason</small>}
       </div>)}</div>
+      <DecisionAssessmentSummary reasons={weeklyReasons} expected={decisionWeekSummary.noTrade+decisionWeekSummary.missed}/>
       <details className="guidedMore"><summary>Recorded decision reasons · {weeklyReasons.length} group(s)</summary>
         <p className="subtle">Only original structured reason codes are grouped. Free-text-only explanations remain a separate uncoded category; the program does not infer or invent their meaning.</p>
         {weeklyReasons.length===0?<p className="subtle">No decision reasons recorded for this week and these date/instrument filters.</p>:<div className="weeklyBreakdown">
