@@ -121,6 +121,7 @@ pub struct EvidenceTypeDto {
 
 #[derive(Debug, Deserialize)]
 pub struct EvidenceObservationInput {
+    pub present: Option<bool>,
     pub session_id: String,
     pub candidate_id: Option<String>,
     pub evidence_type_id: String,
@@ -134,6 +135,7 @@ pub struct EvidenceObservationInput {
 
 #[derive(Debug, Serialize)]
 pub struct EvidenceObservationDto {
+    pub present: bool,
     pub evidence_id: String,
     pub occurred_at: String,
     pub candidate_id: Option<String>,
@@ -798,8 +800,8 @@ pub fn add_evidence_observation(conn:&Connection,input:EvidenceObservationInput)
     let exists:i64=conn.query_row("SELECT COUNT(*) FROM evidence_types WHERE evidence_type_id=?1 AND active=1",[&input.evidence_type_id],|r|r.get(0))?;
     if exists==0 { return Err(AppError::Validation("unknown or inactive evidence type".into())); }
     let id=Uuid::new_v4().to_string(); let now=Utc::now().to_rfc3339();
-    conn.execute("INSERT INTO evidence_observations(evidence_id,session_id,candidate_id,evidence_type_id,role,occurred_at,direction,price,numeric_value,strength,present,note,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,?11,'NATIVE')",
-        params![id,input.session_id,input.candidate_id,input.evidence_type_id,input.role,now,input.direction,input.price,input.numeric_value,input.strength,input.note])?;
+    conn.execute("INSERT INTO evidence_observations(evidence_id,session_id,candidate_id,evidence_type_id,role,occurred_at,direction,price,numeric_value,strength,present,note,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'NATIVE')",
+        params![id,input.session_id,input.candidate_id,input.evidence_type_id,input.role,now,input.direction,input.price,input.numeric_value,input.strength,if input.present.unwrap_or(true){1}else{0},input.note])?;
     Ok(id)
 }
 
@@ -818,8 +820,8 @@ pub fn add_evidence_observations_atomic(conn:&mut Connection,inputs:Vec<Evidence
 }
 
 pub fn list_candidate_evidence(conn:&Connection,candidate_id:&str)->Result<Vec<EvidenceObservationDto>,AppError>{
-    let mut stmt=conn.prepare("SELECT eo.evidence_id,COALESCE(eo.occurred_at,''),eo.candidate_id,eo.evidence_type_id,et.label,eo.role,eo.direction,eo.price,eo.numeric_value,eo.strength,eo.note FROM evidence_observations eo JOIN evidence_types et ON et.evidence_type_id=eo.evidence_type_id WHERE eo.candidate_id=?1 ORDER BY eo.occurred_at DESC,eo.rowid DESC")?;
-    let rows=stmt.query_map([candidate_id],|r|Ok(EvidenceObservationDto{evidence_id:r.get(0)?,occurred_at:r.get(1)?,candidate_id:r.get(2)?,evidence_type_id:r.get(3)?,evidence_label:r.get(4)?,role:r.get(5)?,direction:r.get(6)?,price:r.get(7)?,numeric_value:r.get(8)?,strength:r.get(9)?,note:r.get(10)?}))?;
+    let mut stmt=conn.prepare("SELECT eo.evidence_id,COALESCE(eo.occurred_at,''),eo.candidate_id,eo.evidence_type_id,et.label,eo.role,eo.direction,eo.price,eo.numeric_value,eo.strength,eo.note,eo.present FROM evidence_observations eo JOIN evidence_types et ON et.evidence_type_id=eo.evidence_type_id WHERE eo.candidate_id=?1 ORDER BY eo.occurred_at DESC,eo.rowid DESC")?;
+    let rows=stmt.query_map([candidate_id],|r|Ok(EvidenceObservationDto{evidence_id:r.get(0)?,occurred_at:r.get(1)?,candidate_id:r.get(2)?,evidence_type_id:r.get(3)?,evidence_label:r.get(4)?,role:r.get(5)?,direction:r.get(6)?,price:r.get(7)?,numeric_value:r.get(8)?,strength:r.get(9)?,note:r.get(10)?,present:r.get::<_,i64>(11)?==1}))?;
     Ok(rows.collect::<Result<Vec<_>,_>>()?)
 }
 
@@ -2845,7 +2847,7 @@ mod evidence_atomic_batch_tests {
 
     fn observation(evidence_type_id:&str)->EvidenceObservationInput {
         EvidenceObservationInput {
-            session_id:"s1".into(),candidate_id:None,
+            session_id:"s1".into(),candidate_id:None,present:None,
             evidence_type_id:evidence_type_id.into(),role:"GENERAL_OBSERVATION".into(),
             direction:None,price:None,numeric_value:None,strength:None,note:None
         }
@@ -2861,6 +2863,13 @@ mod evidence_atomic_batch_tests {
         assert_eq!(count,2);
     }
 
+    #[test]
+    fn explicit_absence_is_persisted_without_reclassifying_legacy_present() {
+        let mut db=memory_db();let mut absent=observation("valid");absent.present=Some(false);
+        let ids=add_evidence_observations_atomic(&mut db,vec![observation("valid"),absent]).unwrap();
+        let values:Vec<i64>=ids.iter().map(|id|db.query_row("SELECT present FROM evidence_observations WHERE evidence_id=?1",[id],|r|r.get(0)).unwrap()).collect();
+        assert_eq!(values,vec![1,0]);
+    }
     #[test]
     fn atomic_evidence_batch_rolls_back_all_rows_if_later_item_fails() {
         let mut db=memory_db();
@@ -3026,7 +3035,7 @@ mod decision_mismatch_persistence_tests {
         ").expect("two-Zone isolated fixture");
 
         let observation=|zone:&str,kind:&str,role:&str| EvidenceObservationInput {
-            session_id:"s1".into(),candidate_id:Some(zone.into()),
+            session_id:"s1".into(),candidate_id:Some(zone.into()),present:None,
             evidence_type_id:kind.into(),role:role.into(),
             direction:None,price:None,numeric_value:None,strength:None,note:None,
         };
