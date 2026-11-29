@@ -2041,6 +2041,7 @@ pub struct JournalTradeRowDto {
     pub setup_attribution: String,
     /// Definition context for the saved version; never market conditions observed at execution.
     pub setup_defined_market_context: Option<String>,
+    pub observed_market_context: Option<crate::market_context::ContextEvent>,
     /// Only stored observed events with a parsable event timestamp <= original Decision instant.
     /// Distinct from planned source provenance and setup-defined context.
     pub evidence_observed_at_decision: Vec<String>,
@@ -2303,6 +2304,7 @@ pub struct DecisionReasonCaseRef {
     pub latest_validity:Option<String>,
     pub latest_observed_context:Option<String>,
     pub latest_observed_at:Option<String>,
+    pub observed_market_context:Option<crate::market_context::ContextEvent>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -2404,7 +2406,8 @@ pub fn list_decision_reason_analytics(
     let mut groups=std::collections::BTreeMap::<(String,String,String,String),Vec<DecisionReasonCaseRef>>::new();
     for event in events{
         let (date,symbol,kind,reason,decision_id,session_id,candidate_id,occurred_at,decision_quality,plan_alignment,reason_note,based_on_candidate_revision_id,based_on_plan_revision_id,latest_validity,latest_observed_context,latest_observed_at)=event?;
-        let mut case=DecisionReasonCaseRef{decision_id,session_id,candidate_id,occurred_at,decision_quality,plan_alignment,reason_note,based_on_candidate_revision_id,based_on_plan_revision_id,historical_plan:None,historical_zone:None,candidate_evidence:vec![],latest_validity,latest_observed_context,latest_observed_at};
+        let observed_market_context=crate::market_context::at_decision(conn,&session_id,occurred_at.as_deref())?;
+        let mut case=DecisionReasonCaseRef{observed_market_context,decision_id,session_id,candidate_id,occurred_at,decision_quality,plan_alignment,reason_note,based_on_candidate_revision_id,based_on_plan_revision_id,historical_plan:None,historical_zone:None,candidate_evidence:vec![],latest_validity,latest_observed_context,latest_observed_at};
         populate_decision_history(conn,&mut case)?;
         groups.entry((date,symbol,kind,reason)).or_default().push(case);
     }
@@ -2589,7 +2592,8 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
         let mistake_refs=trade_mistake_refs(conn,&metrics.trade_id)?;
         let evidence_refs=trade_evidence_refs(conn,&trade_id,&candidate_id,decision_at.as_deref())?;
         let final_exit_utc=if status=="CLOSED"{complete_exit_instant(conn,&trade_id)?.map(|at|at.to_rfc3339_opts(chrono::SecondsFormat::Nanos,true))}else{None};
-        out.push(JournalTradeRowDto{
+        let observed_market_context=crate::market_context::at_decision(conn,&session_id,decision_at.as_deref())?;
+        out.push(JournalTradeRowDto{observed_market_context,
             session_trade_number:numbers.get(&trade_id).copied(),
             trade_id,session_id,session_date,
             decision_occurred_at:decision_at,final_exit_utc,session_timezone_id,
@@ -3790,6 +3794,8 @@ mod decision_only_analytics_tests {
           INSERT INTO evidence_types VALUES ('delta','Delta');
           INSERT INTO evidence_observations VALUES ('before','delta','SETUP_SUPPORT','2026-11-09T09:00:00Z',1,NULL,'s1','zone-a',NULL),('after','delta','ENTRY_CONFIRMATION','2026-11-09T11:00:00Z',1,NULL,'s1','zone-a',NULL),('private','delta','ENTRY_CONFIRMATION','2026-11-09T09:00:00Z',1,NULL,'s1','zone-a','other-trade');").unwrap();
         db.execute_batch("CREATE TABLE decision_review_events(decision_id TEXT,validity TEXT,observed_context TEXT,observed_at TEXT); INSERT INTO decision_review_events VALUES('d1','VALID',NULL,NULL),('d1',NULL,'Observed rejection','2026-11-09T10:00:00Z'),('d2','VALID',NULL,NULL),('d2','UNKNOWN',NULL,NULL),('d3','INVALID','Observed sweep',NULL),('d3',NULL,'Later observation',NULL);").unwrap();
+        db.execute_batch(include_str!("../migrations/017_market_context_events.sql")).unwrap();
+        db.execute_batch("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure) VALUES ('ctx','s1','2026-11-09T08:00:00Z','2026-11-09T09:00:00Z','TREND'); INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,previous_event_id) VALUES ('late','s1','2026-11-09T09:30:00Z','2026-11-09T11:00:00Z','RANGE','ctx');").unwrap();
         let rows=list_decision_reason_analytics(&db,JournalFilterInput{
             date_from:Some("2026-11-09".into()),date_to:Some("2026-11-15".into()),
             instrument_symbol:Some("ES".into()),..JournalFilterInput::default()
@@ -3804,6 +3810,7 @@ mod decision_only_analytics_tests {
         assert_eq!(group.cases.iter().map(|c|c.decision_id.as_str()).collect::<Vec<_>>(),vec!["d1","d2"]);
         assert!(group.cases.iter().all(|c|c.session_id=="s1"));
         assert!(rows.iter().all(|x|x.decision_count==x.cases.len() as i64));
+        assert_eq!(group.cases[0].observed_market_context.as_ref().unwrap().event_id,"ctx");assert!(group.cases[1].observed_market_context.is_none());
         assert_eq!(group.cases[0].candidate_id.as_deref(),Some("zone-a"));
         assert_eq!(group.cases[0].decision_quality.as_deref(),Some("A"));
         assert_eq!(group.cases[0].based_on_candidate_revision_id.as_deref(),Some("rev-a"));

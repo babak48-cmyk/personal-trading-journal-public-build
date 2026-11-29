@@ -34,6 +34,13 @@ pub fn save(conn:&mut Connection,input:ContextInput)->Result<ContextEvent,AppErr
  tx.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,volatility,phase,news,note,previous_event_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![event.event_id,event.session_id,event.observed_at,event.recorded_at,event.structure,event.volatility,event.phase,event.news,event.note,event.previous_event_id])?;
  tx.commit()?;Ok(event)
 }
+/// Only observations both made and recorded by the original Decision instant are eligible.
+pub fn at_decision(conn:&Connection,session:&str,decision:Option<&str>)->Result<Option<ContextEvent>,AppError>{
+ let Some(cutoff)=decision.and_then(|v|DateTime::parse_from_rfc3339(v).ok()) else{return Ok(None)};
+ let mut best=None;let mut best_time=None;
+ for event in list(conn,session)?{let (Ok(observed),Ok(recorded))=(DateTime::parse_from_rfc3339(&event.observed_at),DateTime::parse_from_rfc3339(&event.recorded_at)) else{continue};if observed<=recorded&&recorded<=cutoff&&best_time.as_ref().map_or(true,|t|&observed>=t){best_time=Some(observed);best=Some(event);}}
+ Ok(best)
+}
 pub fn verify_all(conn:&Connection)->Result<(),AppError>{
  let mut q=conn.prepare("SELECT DISTINCT session_id FROM market_context_events")?;
  let sessions=q.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
@@ -55,6 +62,6 @@ mod tests{
  c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE sessions(session_id TEXT PRIMARY KEY,status TEXT); INSERT INTO sessions VALUES('s','ACTIVE');").unwrap();
  c.execute_batch(include_str!("../migrations/017_market_context_events.sql")).unwrap();
  let mut input=ContextInput{session_id:"s".into(),observed_at:"2020-01-01T00:00:00Z".into(),structure:Some("TREND".into()),volatility:None,phase:None,news:None,note:None,previous_event_id:None};
- let first=save(&mut c,input.clone()).unwrap();assert!(save(&mut c,input.clone()).is_err());input.previous_event_id=Some(first.event_id.clone());input.structure=Some("RANGE".into());let second=save(&mut c,input).unwrap();assert_eq!(list(&c,"s").unwrap(),vec![first,second]);verify_all(&c).unwrap();assert!(c.execute("DELETE FROM market_context_events",[]).is_err());
+ let first=save(&mut c,input.clone()).unwrap();assert!(save(&mut c,input.clone()).is_err());input.previous_event_id=Some(first.event_id.clone());input.structure=Some("RANGE".into());let second=save(&mut c,input).unwrap();assert_eq!(list(&c,"s").unwrap(),vec![first,second]);verify_all(&c).unwrap();assert!(c.execute("DELETE FROM market_context_events",[]).is_err());assert!(at_decision(&c,"s",Some("2021-01-01T00:00:00Z")).unwrap().is_none());assert!(at_decision(&c,"s",None).unwrap().is_none());assert_eq!(at_decision(&c,"s",Some("9999-01-01T00:00:00Z")).unwrap().unwrap().structure.as_deref(),Some("RANGE"));
  }
 }
