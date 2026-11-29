@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react';
 import {open} from '@tauri-apps/plugin-dialog';
+import {hasJournalDrafts} from './reviewDraftSafety';
 import {localApi, type DemoTransferPreview, type RestoreResult} from './services/localApi';
 
 /** The import commands are available ONLY in the explicitly separate
@@ -7,7 +8,7 @@ import {localApi, type DemoTransferPreview, type RestoreResult} from './services
  * normal journal. The user selects an external backup and must confirm
  * the exact preview of that same ZIP before the backend may write.
  */
-export function PackageCTransferPanel(){
+export function PackageCTransferPanel({databasePath}:{databasePath:string}){
   const [isDemo,setIsDemo]=useState(false);
   const [checking,setChecking]=useState(true);
   const [busy,setBusy]=useState(false);
@@ -48,6 +49,7 @@ export function PackageCTransferPanel(){
   }
   async function importApproved(){
     if(busy||unverified||receipt||!isDemo||!confirmed||!preview||!path)return;
+    try{if(!databasePath||hasJournalDrafts(window.localStorage,databasePath))throw Error('Resolve all retained journal drafts in this database before importing.');}catch(e){setMessage(String(e));return;}
     const fixedPath=path, fixedHash=preview.archive_sha256;
     setBusy(true);setConfirmed(false);setMessage('Importing into isolated Package C DEMO…');
     // IPC failure may happen AFTER a transactional commit. Never retry
