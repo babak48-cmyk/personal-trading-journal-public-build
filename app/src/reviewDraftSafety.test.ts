@@ -1,0 +1,23 @@
+import {describe,it,expect} from 'vitest';
+import {journalDraftKey,hasJournalDrafts,parseReviewDraft,type ReviewDraft} from './reviewDraftSafety';
+const receipt={review_event_id:'r1',decision_id:'d1',recorded_at_utc:'2026-11-29T01:00:00Z',actor:'USER',validity:'VALID' as const,validity_reason:'Rules met',observed_context:null,observed_at:null,evidence_ids:['e1'],based_on_event_id:null};
+const draft:ReviewDraft={validity:'VALID',reason:'Rules met',context:'',at:'',offset:'',evidence:['e1'],pending:{base:null,receipt}};
+describe('database scoped journal drafts',()=>{
+ it('isolates same owner across database paths and editor kinds',()=>{
+  expect(journalDraftKey('C:/demo/db','context','d1')).not.toBe(journalDraftKey('C:/live/db','context','d1'));
+  expect(journalDraftKey('C:/demo/db','context','d1')).not.toBe(journalDraftKey('C:/demo/db','review','d1'));
+  expect(()=>journalDraftKey('','review','d1')).toThrow();
+ });
+ it('blocks transfer with retained current database or legacy draft, not a different database',()=>{
+  const keys=[journalDraftKey('C:/live/db','review','d1')];const storage={get length(){return keys.length;},key:(i:number)=>keys[i]??null};
+  expect(hasJournalDrafts(storage,'C:/demo/db')).toBe(false);
+  expect(hasJournalDrafts(storage,'C:/live/db')).toBe(true);
+  keys.push('ptj.contextDraft.v1:s1');expect(hasJournalDrafts(storage,'C:/demo/db')).toBe(true);
+ });
+ it('restores valid review receipt but refuses wrong decision, chain or malformed fields',()=>{
+  expect(parseReviewDraft(JSON.stringify(draft),'d1')).toEqual(draft);
+  expect(()=>parseReviewDraft(JSON.stringify(draft),'d2')).toThrow();
+  expect(()=>parseReviewDraft(JSON.stringify({...draft,pending:{base:'wrong',receipt}}),'d1')).toThrow();
+  expect(()=>parseReviewDraft(JSON.stringify({...draft,evidence:[42]}),'d1')).toThrow();
+ });
+});
