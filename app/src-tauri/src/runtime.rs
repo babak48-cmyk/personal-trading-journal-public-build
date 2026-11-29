@@ -10,6 +10,7 @@ pub struct RuntimeReadiness {
     pub integrity: String,
     pub foreign_key_violations: u64,
     pub database_path: String,
+    pub draft_namespace: String,
     pub database_size_bytes: u64,
     pub data_path: String,
     pub attachments_path: String,
@@ -64,6 +65,9 @@ pub fn readiness(paths: &AppPaths) -> Result<RuntimeReadiness, AppError> {
     let schema_version = db::schema_version(&conn)?;
     let integrity = db::integrity_check(&conn)?;
     let foreign_key_violations = db::foreign_key_violation_count(&conn)?;
+    let generation: String = conn.query_row("SELECT COALESCE((SELECT value FROM app_settings WHERE key='draft_restore_generation_v1'),'')",[],|r|r.get(0))?;
+    let mut draft_namespace=paths.database().to_string_lossy().to_string();
+    if !generation.is_empty(){draft_namespace.push_str("#ptj-restore-generation=");draft_namespace.push_str(&generation);}
     drop(conn);
 
     let database_size_bytes = fs::metadata(paths.database()).map(|m| m.len()).unwrap_or(0);
@@ -104,6 +108,7 @@ pub fn readiness(paths: &AppPaths) -> Result<RuntimeReadiness, AppError> {
         integrity,
         foreign_key_violations,
         database_path: paths.database().to_string_lossy().to_string(),
+        draft_namespace,
         database_size_bytes,
         data_path: paths.data.to_string_lossy().to_string(),
         attachments_path: paths.attachments.to_string_lossy().to_string(),
