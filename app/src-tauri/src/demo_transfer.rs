@@ -144,6 +144,7 @@ fn ensure_pristine_reference_catalog(conn:&Connection)->Result<(),AppError>{
       ("instruments","SELECT instrument_id,symbol,display_name,tick_size,point_value,currency,active,market_type,display_order,user_defined,workspace_id FROM instruments"),
       ("level_source_types","SELECT source_type_id,code,label,source_group,active,user_defined,description,display_order,manager_group,workspace_id FROM level_source_types"),
       ("evidence_types","SELECT evidence_type_id,code,label,family,active,research_status,user_defined,workspace_id FROM evidence_types"),
+      ("market_context_options","SELECT dimension||':'||option_key,dimension,option_key,label,active,builtin FROM market_context_options"),
     ]{
         let collect=|c:&Connection|->Result<HashMap<String,Vec<Value>>,AppError>{
             let mut statement=c.prepare(sql)?;
@@ -556,6 +557,7 @@ mod isolated_transfer_tests {
              VALUES ('review1','t1','COMPLETED','2026-11-22','2026-11-22','2026-11-22','C'),
                     ('review2','t2','COMPLETED','2026-11-22','2026-11-22','2026-11-22','A');
            DROP TABLE market_context_events;
+            DROP TABLE market_context_options;
            DROP TABLE decision_review_events;
            DROP TABLE weekly_learning_action_events;
            DROP TABLE initial_risk_correction_events;
