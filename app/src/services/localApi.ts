@@ -367,6 +367,9 @@ export const localApi = {
 
   listWeeklyActions: (weekStart:string,filterSnapshotJson:string) => invoke<WeeklyActionEvent[]>('list_weekly_actions',{weekStart,filterSnapshotJson}),
   saveWeeklyAction: (input:SaveWeeklyActionInput) => invoke<WeeklyActionEvent>('save_weekly_action',{input}),
+  listMarketContextOptions: () => invoke<MarketContextOption[]>('list_market_context_options'),
+  addMarketContextOption: (dimension:string,label:string) => invoke<MarketContextOption>('add_market_context_option',{dimension,label}),
+  setMarketContextOptionActive: (dimension:string,key:string,active:boolean) => invoke<void>('set_market_context_option_active',{dimension,key,active}),
   listMarketContext: (sessionId:string) => invoke<MarketContextEvent[]>('list_market_context',{sessionId}),
   saveMarketContext: (input:MarketContextInput) => invoke<MarketContextEvent>('save_market_context',{input}),
   listDecisionReviews: (decisionId:string) => invoke<DecisionReviewEvent[]>('list_decision_reviews',{decisionId}),
@@ -388,3 +391,5 @@ export const localApi = {
 
 export type MarketContextInput={session_id:string;observed_at:string;structure:string|null;volatility:string|null;phase:string|null;news:string|null;note:string|null;previous_event_id:string|null};
 export type MarketContextEvent=MarketContextInput&{event_id:string;recorded_at:string};
+
+export type MarketContextOption={dimension:string;option_key:string;label:string;active:boolean;builtin:boolean};
