@@ -278,6 +278,9 @@ where F:FnOnce(&rusqlite::Connection)->Result<(),AppError> {
     crate::decision_reviews::verify_all(&conn)?;
     crate::market_context::verify_all(&conn)?;
         postcheck(&conn)?;
+        // A restored database is a new draft generation even at the same path.
+        // Only local editor namespace metadata changes; journal history remains untouched.
+        conn.execute("INSERT INTO app_settings(key,value) VALUES('draft_restore_generation_v1',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[uuid::Uuid::new_v4().to_string()])?;
         Ok(integrity)
     })();
 
@@ -364,6 +367,8 @@ mod backup_integrity_tests {
         let archive=crate::backup::create_backup(&source).unwrap();let bytes=fs::read(&archive).unwrap();
         let receipt=replace_live_from_backup(&target,&archive).unwrap();assert_eq!(receipt.integrity,"ok");
         let restored=db::open_database(&target.database()).unwrap();
+        let generation:String=restored.query_row("SELECT value FROM app_settings WHERE key='draft_restore_generation_v1'",[],|r|r.get(0)).unwrap();
+        assert!(uuid::Uuid::parse_str(&generation).is_ok());
         assert_eq!(serde_json::to_value(list(&restored,"d").unwrap()).unwrap(),expected);
         assert_eq!(restored.query_row("SELECT decision_type FROM candidate_decisions WHERE decision_id='d'",[],|r|r.get::<_,String>(0)).unwrap(),"MISSED");
         assert_eq!(crate::market_context::list(&restored,"s").unwrap(),expected_context);
