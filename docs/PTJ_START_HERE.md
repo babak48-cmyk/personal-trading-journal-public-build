@@ -1,3 +1,9 @@
+## PTJ-C9-V18-MIGRATION-FIXTURE-2026-11-29
+
+PUBLIC PR #17 verified OPEN, HEAD b91d39234716d0f2a294ed3ce4def1b7e627491b. Source bfdbbdd6ffd9716dcad6fe77974d667e13013d0b explicitly removes old event triggers inside migration transaction before table replacement; b91d39234716d0f2a294ed3ce4def1b7e627491b adds native V17-to-V18 nonempty-chain fixture covering original snapshots, foreign key check, protected UNKNOWN, retained inactive custom option, rejection of subsequent inactive capture and as-of decision selection. Both source commits independently read back. CI 46234242061 observed IN_PROGRESS, no PASS claimed; earlier run 46233326477 CANCELLED. V18 remains staged, not wired into db.rs; Rust option catalog commands, frontend, historical labels, restore/transfer integrity, draft restart recovery and remaining Set 2 gates OPEN. NEXT verify fixture result and complete cohesive V18 integration. No real DB changes, merge, PRIVATE writes or intermediate DEMO. No known unsaved source work.
+
+---
+
 ## PTJ-C9-V18-MIGRATION-STAGED-2026-11-29
 
 Source commit d1a18b4872384df013c6bb3a4966c46e93bee7d3 independently read back: app/src-tauri/migrations/018_market_context_options.sql staged only; NOT wired into db.rs or executed. Proposed dimension-specific immutable option identities/labels, protected built-ins, custom activation, preservation of original event IDs/rowids and append-only triggers. Must test nonempty self-referencing V17 chain migration under foreign_keys=ON before activation, and verify rollback, historical inactive options, backup/restore and destination catalog protection. Rust commands, UI, analytics labels, schema version integration and tests remain OPEN. Previous HEAD 6e31dfdbd394e260a087b815ecf2caceaff3409a CI 46233326477 last observed IN_PROGRESS; do not infer success. No actual database changed, no merge/private write/DEMO. NEXT finish and validate V18 as cohesive capability before final CI; other outstanding gates remain unchanged.
