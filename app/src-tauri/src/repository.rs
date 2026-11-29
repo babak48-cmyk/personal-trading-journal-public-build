@@ -2295,6 +2295,70 @@ pub struct DecisionReasonCaseRef {
     pub reason_note:Option<String>,
     pub based_on_candidate_revision_id:Option<String>,
     pub based_on_plan_revision_id:Option<String>,
+    pub historical_plan:Option<DecisionHistoricalPlan>,
+    pub historical_zone:Option<DecisionHistoricalZone>,
+    pub candidate_evidence:Vec<DecisionHistoricalEvidence>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct DecisionHistoricalPlan {
+    pub revision_number:i64,
+    pub initial_bias:Option<String>,
+    pub market_posture:Option<String>,
+    pub main_scenario:Option<String>,
+    pub alternative_scenario:Option<String>,
+}
+#[derive(Debug, Serialize, Clone)]
+pub struct DecisionHistoricalZone {
+    pub revision_number:i64,
+    pub directional_intent:String,
+    pub price_mode:String,
+    pub price_from:Option<f64>,
+    pub price_to:Option<f64>,
+    pub reference_price:Option<f64>,
+    pub notes:Option<String>,
+    pub level_sources:Vec<JournalLevelSourceRef>,
+}
+#[derive(Debug, Serialize, Clone)]
+pub struct DecisionHistoricalEvidence {
+    pub evidence_id:String,
+    pub evidence_type_id:String,
+    pub label:String,
+    pub role:String,
+    pub occurred_at:Option<String>,
+    pub timing:String,
+    pub present:bool,
+    pub note:Option<String>,
+}
+fn populate_decision_history(conn:&Connection,case:&mut DecisionReasonCaseRef)->Result<(),AppError>{
+    if let Some(ref rev)=case.based_on_plan_revision_id{
+        case.historical_plan=conn.query_row("SELECT revision_number,initial_bias,market_posture,main_scenario,alternative_scenario
+            FROM session_plan_revisions WHERE revision_id=?1 AND session_id=?2",
+            params![rev,case.session_id],|r|Ok(DecisionHistoricalPlan{revision_number:r.get(0)?,initial_bias:r.get(1)?,
+            market_posture:r.get(2)?,main_scenario:r.get(3)?,alternative_scenario:r.get(4)?})).optional()?;
+    }
+    if let (Some(rev),Some(candidate))=(&case.based_on_candidate_revision_id,&case.candidate_id){
+        case.historical_zone=conn.query_row("SELECT cr.revision_number,cr.directional_intent,cr.price_mode,cr.price_from,cr.price_to,cr.reference_price,cr.notes
+            FROM candidate_revisions cr JOIN candidates c ON c.candidate_id=cr.candidate_id
+            WHERE cr.candidate_revision_id=?1 AND cr.candidate_id=?2 AND c.session_id=?3",
+            params![rev,candidate,case.session_id],|r|Ok(DecisionHistoricalZone{revision_number:r.get(0)?,directional_intent:r.get(1)?,
+            price_mode:r.get(2)?,price_from:r.get(3)?,price_to:r.get(4)?,reference_price:r.get(5)?,notes:r.get(6)?,level_sources:vec![]})).optional()?;
+        if let Some(ref mut zone)=case.historical_zone{
+            zone.level_sources=trade_level_sources(conn,&case.based_on_candidate_revision_id)?.into_iter()
+                .map(|(source_type_id,label)|JournalLevelSourceRef{source_type_id,label}).collect();
+        }
+    }
+    if let Some(ref candidate)=case.candidate_id{
+        let mut stmt=conn.prepare("SELECT eo.evidence_id,eo.evidence_type_id,et.label,eo.role,eo.occurred_at,eo.present,eo.note
+            FROM evidence_observations eo JOIN evidence_types et ON et.evidence_type_id=eo.evidence_type_id
+            WHERE eo.session_id=?1 AND eo.candidate_id=?2 AND eo.trade_id IS NULL ORDER BY eo.rowid")?;
+        case.candidate_evidence=stmt.query_map(params![case.session_id,candidate],|r|{
+            let at:Option<String>=r.get(4)?;
+            Ok(DecisionHistoricalEvidence{evidence_id:r.get(0)?,evidence_type_id:r.get(1)?,label:r.get(2)?,role:r.get(3)?,
+                timing:evidence_timing(at.as_deref(),case.occurred_at.as_deref()).to_string(),occurred_at:at,present:r.get::<_,i64>(5)?==1,note:r.get(6)?})
+        })?.collect::<Result<Vec<_>,_>>()?;
+    }
+    Ok(())
 }
 
 /// Read-only descriptive aggregation. Never infer missed validity from a reason.
@@ -2332,7 +2396,9 @@ pub fn list_decision_reason_analytics(
     let mut groups=std::collections::BTreeMap::<(String,String,String,String),Vec<DecisionReasonCaseRef>>::new();
     for event in events{
         let (date,symbol,kind,reason,decision_id,session_id,candidate_id,occurred_at,decision_quality,plan_alignment,reason_note,based_on_candidate_revision_id,based_on_plan_revision_id)=event?;
-        groups.entry((date,symbol,kind,reason)).or_default().push(DecisionReasonCaseRef{decision_id,session_id,candidate_id,occurred_at,decision_quality,plan_alignment,reason_note,based_on_candidate_revision_id,based_on_plan_revision_id});
+        let mut case=DecisionReasonCaseRef{decision_id,session_id,candidate_id,occurred_at,decision_quality,plan_alignment,reason_note,based_on_candidate_revision_id,based_on_plan_revision_id,historical_plan:None,historical_zone:None,candidate_evidence:vec![]};
+        populate_decision_history(conn,&mut case)?;
+        groups.entry((date,symbol,kind,reason)).or_default().push(case);
     }
     let mut rows:Vec<_>=groups.into_iter().map(|((session_date,instrument_symbol,decision_type,reason_code),cases)|
         DecisionReasonAnalyticsDto{session_date,instrument_symbol,decision_type,reason_code,
@@ -3699,6 +3765,15 @@ mod decision_only_analytics_tests {
                 ('d7','s3','NO_TRADE','PRIOR_WEEK',NULL);
         ").unwrap();
         db.execute_batch("ALTER TABLE candidate_decisions ADD COLUMN candidate_id TEXT; ALTER TABLE candidate_decisions ADD COLUMN occurred_at TEXT; ALTER TABLE candidate_decisions ADD COLUMN decision_quality TEXT; ALTER TABLE candidate_decisions ADD COLUMN plan_alignment TEXT; ALTER TABLE candidate_decisions ADD COLUMN based_on_candidate_revision_id TEXT; ALTER TABLE candidate_decisions ADD COLUMN based_on_plan_revision_id TEXT; UPDATE candidate_decisions SET candidate_id='zone-a', occurred_at='2026-11-09T10:00:00Z',decision_quality='A',plan_alignment='ALIGNED',based_on_candidate_revision_id='rev-a' WHERE decision_id='d1';").unwrap();
+        db.execute_batch("CREATE TABLE candidates(candidate_id TEXT,session_id TEXT);
+          CREATE TABLE candidate_revisions(candidate_revision_id TEXT,candidate_id TEXT,revision_number INTEGER,directional_intent TEXT,price_mode TEXT,price_from REAL,price_to REAL,reference_price REAL,notes TEXT);
+          CREATE TABLE candidate_sources(candidate_source_id TEXT,source_type_id TEXT,candidate_revision_id TEXT,is_primary INTEGER);
+          CREATE TABLE evidence_types(evidence_type_id TEXT,label TEXT);
+          CREATE TABLE evidence_observations(evidence_id TEXT,evidence_type_id TEXT,role TEXT,occurred_at TEXT,present INTEGER,note TEXT,session_id TEXT,candidate_id TEXT,trade_id TEXT);
+          INSERT INTO candidates VALUES ('zone-a','s1');
+          INSERT INTO candidate_revisions VALUES ('rev-a','zone-a',1,'LONG','SINGLE',NULL,NULL,100,'Original'),('rev-later','zone-a',2,'SHORT','SINGLE',NULL,NULL,200,'Later');
+          INSERT INTO evidence_types VALUES ('delta','Delta');
+          INSERT INTO evidence_observations VALUES ('before','delta','SETUP_SUPPORT','2026-11-09T09:00:00Z',1,NULL,'s1','zone-a',NULL),('after','delta','ENTRY_CONFIRMATION','2026-11-09T11:00:00Z',1,NULL,'s1','zone-a',NULL),('private','delta','ENTRY_CONFIRMATION','2026-11-09T09:00:00Z',1,NULL,'s1','zone-a','other-trade');").unwrap();
         let rows=list_decision_reason_analytics(&db,JournalFilterInput{
             date_from:Some("2026-11-09".into()),date_to:Some("2026-11-15".into()),
             instrument_symbol:Some("ES".into()),..JournalFilterInput::default()
@@ -3718,6 +3793,10 @@ mod decision_only_analytics_tests {
         assert_eq!(group.cases[0].based_on_candidate_revision_id.as_deref(),Some("rev-a"));
         assert!(group.cases[1].decision_quality.is_none());
         assert_eq!(rows.iter().find(|x|x.reason_code=="[FREE_TEXT_ONLY]").unwrap().cases[0].reason_note.as_deref(),Some("Discretionary note retained in source only"));
+        assert_eq!(group.cases[0].historical_zone.as_ref().unwrap().reference_price,Some(100.0));
+        assert_eq!(group.cases[0].candidate_evidence.len(),2);
+        assert_eq!(group.cases[0].candidate_evidence[0].timing,"AT_DECISION");
+        assert_eq!(group.cases[0].candidate_evidence[1].timing,"AFTER_DECISION");
     }
 
     #[test]
