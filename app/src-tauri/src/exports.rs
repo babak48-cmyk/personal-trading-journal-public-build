@@ -399,6 +399,9 @@ mod decision_only_html_export_tests{
                   ('missed','s-es','2026-11-23T10:01:00Z','MISSED',NULL,'Opportunity needs review'),
                   ('other','s-gc','2026-11-23T10:02:00Z','MISSED',NULL,NULL);
         ").unwrap();
+        let option=crate::market_context::add_option(&conn,"structure","Compression <custom>").unwrap();
+        conn.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure) VALUES('context-export','s-es','2026-11-23T10:30:00Z','2026-11-23T10:30:00Z',?1)",[&option.option_key]).unwrap();
+        crate::market_context::set_option_active(&conn,"structure",&option.option_key,false).unwrap();
         // Native writes establish typed history. Decisions use future/past
         // synthetic instants relative to the saved event, without editing it.
         let mut conn=conn;
@@ -463,6 +466,10 @@ mod decision_only_html_export_tests{
         assert!(no_line.contains("answer-zero"));
         assert!(no_line.contains("\"\"number_value\"\":0.0"));
         assert!(!missed_line.contains("answer-zero"),"later answers must not appear on historical missed decisions");
+        assert!(html.contains("Compression &lt;custom&gt;"));
+        assert!(no_line.contains("Compression <custom>"));
+        assert!(!missed_line.contains("Compression"),"later context must not retrofit historical decisions");
+        assert!(!html.contains(&option.option_key)&&!csv.contains(&option.option_key),"user-facing context must not expose technical option keys");
 
 
         std::fs::remove_dir_all(root).unwrap();
