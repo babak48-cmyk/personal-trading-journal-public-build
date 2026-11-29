@@ -68,3 +68,31 @@ mod tests{
  let first=save(&mut c,input.clone()).unwrap();assert!(save(&mut c,input.clone()).is_err());input.previous_event_id=Some(first.event_id.clone());input.structure=Some("RANGE".into());let second=save(&mut c,input).unwrap();assert_eq!(list(&c,"s").unwrap(),vec![first,second]);verify_all(&c).unwrap();assert!(c.execute("DELETE FROM market_context_events",[]).is_err());assert!(at_decision(&c,"s",Some("2021-01-01T00:00:00Z")).unwrap().is_none());assert!(at_decision(&c,"s",None).unwrap().is_none());assert_eq!(at_decision(&c,"s",Some("9999-01-01T00:00:00Z")).unwrap().unwrap().structure.as_deref(),Some("RANGE"));
  }
 }
+
+#[cfg(test)]
+mod migration18_tests {
+ use super::*;
+ #[test]
+ fn v18_preserves_nonempty_chain_and_inactive_history(){
+  let c=Connection::open_in_memory().unwrap();
+  c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE sessions(session_id TEXT PRIMARY KEY); INSERT INTO sessions VALUES('s');").unwrap();
+  c.execute_batch(include_str!("../migrations/017_market_context_events.sql")).unwrap();
+  c.execute_batch("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure) VALUES('e1','s','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','TREND');
+  INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,previous_event_id) VALUES('e2','s','2026-01-01T01:00:00Z','2026-01-01T01:00:00Z','UNKNOWN','e1');").unwrap();
+  let before=list(&c,"s").unwrap();
+  let tx=c.unchecked_transaction().unwrap();
+  tx.execute_batch(include_str!("../migrations/018_market_context_options.sql")).unwrap();
+  tx.commit().unwrap();
+  assert_eq!(list(&c,"s").unwrap(),before);
+  assert_eq!(c.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+  assert!(c.execute("DELETE FROM market_context_events WHERE event_id='e1'",[]).is_err());
+  assert!(c.execute("UPDATE market_context_options SET active=0 WHERE dimension='structure' AND option_key='UNKNOWN'",[]).is_err());
+  c.execute_batch("INSERT INTO market_context_options(dimension,option_key,label) VALUES('structure','custom-1','Compression');
+   INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,previous_event_id) VALUES('e3','s','2026-01-01T02:00:00Z','2026-01-01T02:00:00Z','custom-1','e2');
+   UPDATE market_context_options SET active=0 WHERE dimension='structure' AND option_key='custom-1';").unwrap();
+  assert_eq!(list(&c,"s").unwrap().last().unwrap().structure.as_deref(),Some("custom-1"));
+  assert!(c.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,previous_event_id) VALUES('e4','s','2026-01-01T03:00:00Z','2026-01-01T03:00:00Z','custom-1','e3')",[]).is_err());
+  assert!(c.execute("DELETE FROM market_context_options WHERE option_key='custom-1'",[]).is_err());
+  assert_eq!(at_decision(&c,"s",Some("2026-01-01T02:00:00Z")).unwrap().unwrap().event_id,"e3");
+ }
+}
