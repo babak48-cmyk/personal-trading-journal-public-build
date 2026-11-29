@@ -29,6 +29,8 @@ CREATE TABLE market_context_events_v18 (
 );
 INSERT INTO market_context_events_v18(rowid,event_id,session_id,observed_at,recorded_at,structure,volatility,phase,news,note,previous_event_id)
  SELECT rowid,event_id,session_id,observed_at,recorded_at,structure,volatility,phase,news,note,previous_event_id FROM market_context_events ORDER BY rowid;
+DROP TRIGGER market_context_no_delete;
+DROP TRIGGER market_context_no_update;
 DROP TABLE market_context_events;
 ALTER TABLE market_context_events_v18 RENAME TO market_context_events;
 CREATE INDEX market_context_session_idx ON market_context_events(session_id,recorded_at);
