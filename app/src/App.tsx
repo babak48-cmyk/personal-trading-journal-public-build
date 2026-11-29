@@ -157,8 +157,14 @@ export function App(){
   const requiredFocusRequestRef=useRef(0);
   const requiredFocusTargetRef=useRef('');
   const dirtyCustomEditorsRef=useRef<Set<string>>(new Set());
+  const decisionReviewDrafts=useRef<Set<string>>(new Set());
+  const [reviewDraftBlocked,setReviewDraftBlocked]=useState(false);
+  const reportDecisionReviewDraft=useMemo(()=>(id:string,dirty:boolean)=>{if(dirty)decisionReviewDrafts.current.add(id);else decisionReviewDrafts.current.delete(id);setReviewDraftBlocked(decisionReviewDrafts.current.size>0);},[]);
+  const updateVerifiedDecisionReview=useMemo(()=>(id:string,history:import('./services/localApi').DecisionReviewEvent[])=>{const validity=[...history].reverse().find(e=>e.validity!==null);const context=[...history].reverse().find(e=>e.observed_context!==null);setDecisionReasonRows(old=>old.map(g=>({...g,cases:g.cases?.map(c=>c.decision_id===id?{...c,latest_validity:validity?.validity??null,latest_observed_context:context?.observed_context??null,latest_observed_at:context?.observed_at??null}:c)})));},[]);
+  function allowDecisionReviewLeave(){if(!decisionReviewDrafts.current.size)return true;setMessage('Finish or explicitly discard the independent review draft before changing view, week or filters.');return false;}
   const customAdminLockedRef=useRef(false);
   function allowCustomAdminLeave():boolean{
+    if(!allowDecisionReviewLeave())return false;
     if(!customAdminLockedRef.current)return true;
     setMessage('Custom Field settings are saving or not verified. Finish the operation or Refresh custom fields before leaving Settings.');
     return false;
@@ -643,6 +649,7 @@ export function App(){
     finally{setBetaSelfTestBusy(false);}
   }
   async function refreshAnalytics(filter:JournalFilter=journalFilter){
+    if(!allowDecisionReviewLeave())return;
     const request=++analyticsRequestRef.current;
     const applied={...filter};
     setAppliedJournalFilter(applied);
@@ -2057,7 +2064,7 @@ export function App(){
     <div className="layout">
       <aside className="sidebar">
         <button onClick={newSession}><JournalIcon name="session"/>New session</button>
-        <button onClick={()=>{setShowAnalysis(false);refresh()}}><JournalIcon name="refresh"/>Refresh sessions</button>
+        <button onClick={()=>{if(!allowDecisionReviewLeave())return;setShowAnalysis(false);refresh()}}><JournalIcon name="refresh"/>Refresh sessions</button>
         <button className={showAnalysis?'activeMode':''} onClick={openAnalysis}><JournalIcon name="analytics"/>Analyze</button>
         <button className={showSafety?'activeMode':''} onClick={async()=>{if(!allowCustomEditorTransition('opening Safety'))return;setShowAnalysis(false);setShowSettings(false);setShowSafety(true);window.scrollTo(0,0);await refreshSafety();}}><JournalIcon name="safety"/>Safety</button>
         <button className={showSettings?'activeMode':''} onClick={()=>{if(!allowCustomAdminLeave())return;setShowAnalysis(false);setShowSafety(false);setSettingsSection('APPEARANCE');setShowSettings(true);window.scrollTo(0,0)}}><JournalIcon name="settings"/>Settings</button>
@@ -2169,7 +2176,7 @@ export function App(){
           <small className="subtle">Selecting a decision does not create an entry or fill; save it in the decision form.</small>
         </section>}
         {active&&<div className="sessionContextBar"><span><b><JournalIcon name="session"/>Session</b>{active.session_date}</span><span><b><JournalIcon name="zone"/>Instrument</b>{active.instrument_symbol}</span><span><b><JournalIcon name="settings"/>Environment</b>{active.environment.replaceAll('_',' ')}</span><small>{active.status==='DRAFT'?'Draft: session setup can still be edited before plan confirmation.':'Confirmed session: identity is preserved in history; plan changes use revisions.'}</small></div>}
-        {showRoadmap ? <FeatureRoadmapPanel onClose={()=>setShowRoadmap(false)}/> : showAnalysis ? <AnalyticsPanel filter={journalFilter} appliedFilter={appliedJournalFilter} analyticsLoading={analyticsLoading} analyticsError={analyticsError} patchFilter={patchJournalFilter} apply={()=>refreshAnalytics()} rows={journalRows} instruments={instruments} decisionOnlyRows={decisionOnlyRows} decisionReasonRows={decisionReasonRows} decisionOnlyError={decisionOnlyError} summary={analytics} mistakes={mistakeSummary} sources={sources} evidenceTypes={evidenceTypes} openTrade={async(id)=>{try{const d=await localApi.getTradeDetail(id);const sess=sessions.find(x=>x.session_id===d.metrics.session_id);if(!sess)throw new Error('Trade journal owner Session not found. Refresh sessions before opening the Trade.');await loadActive(sess,d.metrics.trade_id,true);}catch(e){setMessage(String(e));}}} quickMode={quickMode} fieldVisibility={fieldVisibility} fieldPlacements={fieldPlacements} fieldText={fieldText} fieldOrder={fieldOrder}/> : showSafety ? (<>{<div className="panel" aria-label="Backup location and drive selection">
+        {showRoadmap ? <FeatureRoadmapPanel onClose={()=>setShowRoadmap(false)}/> : showAnalysis ? <AnalyticsPanel reviewDraftBlocked={reviewDraftBlocked} onReviewVerified={updateVerifiedDecisionReview} onReviewDraft={reportDecisionReviewDraft} filter={journalFilter} appliedFilter={appliedJournalFilter} analyticsLoading={analyticsLoading} analyticsError={analyticsError} patchFilter={patchJournalFilter} apply={()=>refreshAnalytics()} rows={journalRows} instruments={instruments} decisionOnlyRows={decisionOnlyRows} decisionReasonRows={decisionReasonRows} decisionOnlyError={decisionOnlyError} summary={analytics} mistakes={mistakeSummary} sources={sources} evidenceTypes={evidenceTypes} openTrade={async(id)=>{try{const d=await localApi.getTradeDetail(id);const sess=sessions.find(x=>x.session_id===d.metrics.session_id);if(!sess)throw new Error('Trade journal owner Session not found. Refresh sessions before opening the Trade.');await loadActive(sess,d.metrics.trade_id,true);}catch(e){setMessage(String(e));}}} quickMode={quickMode} fieldVisibility={fieldVisibility} fieldPlacements={fieldPlacements} fieldText={fieldText} fieldOrder={fieldOrder}/> : showSafety ? (<>{<div className="panel" aria-label="Backup location and drive selection">
         <div className="panelTitle"><div><h2><JournalIcon name="backup"/>Backup folder and drive</h2>
           <p className="subtle">Choose any existing accessible folder on C:, D:, E: or an external drive. Each backup also retains a separate internal recovery copy.</p></div></div>
         <p style={{overflowWrap:'anywhere'}}><strong>Saved destination:</strong> {backupDestination??'App-managed default'}.</p>
@@ -2537,35 +2544,43 @@ function DecisionCaseAttachments({decisionId,candidateId,sessionId}:{decisionId:
     {current?.items.map(a=><div className="weeklyBreakdownRow" key={a.attachment_id}><strong>{a.original_filename||'Saved attachment'} · {a.stage}</strong><span>{a.owner_type} · {a.occurred_at||'Observation time unknown'} · {a.caption||'No caption'}</span>{a.media_type?.startsWith('image/')&&<button disabled={busy} onClick={()=>void show(a.attachment_id)}>View image</button>}{preview?.scope===scope&&preview.id===a.attachment_id&&<><img src={preview.url} alt={a.caption||a.original_filename||'Saved attachment'} style={{maxWidth:'100%',maxHeight:'70vh',objectFit:'contain'}}/><button onClick={()=>setPreview(null)}>Close image</button></>}</div>)}
   </details>;
 }
-function IndependentDecisionReview({item}:{item:import('./services/localApi').DecisionReasonCaseRef}){
+function IndependentDecisionReview({item,onVerified,onDraft}:{item:import('./services/localApi').DecisionReasonCaseRef;onVerified:(id:string,history:import('./services/localApi').DecisionReviewEvent[])=>void;onDraft:(id:string,dirty:boolean)=>void}){
   type Event=import('./services/localApi').DecisionReviewEvent;
   const [history,setHistory]=useState<Event[]|null>(null);
   const [validity,setValidity]=useState<''|'VALID'|'INVALID'|'UNKNOWN'>('');
   const [reason,setReason]=useState('');const [context,setContext]=useState('');const [at,setAt]=useState('');
   const [evidence,setEvidence]=useState<string[]>([]);const [busy,setBusy]=useState(false);const [message,setMessage]=useState('');
-  async function load(){setBusy(true);try{setHistory(await localApi.listDecisionReviews(item.decision_id));setMessage('');}catch(e){setHistory(null);setMessage(String(e));}finally{setBusy(false);}}
-  async function save(){if(!history||busy)return;setBusy(true);try{
+  const saving=useRef(false);const uncertain=useRef(false);
+  const dirty=!!(validity||reason.trim()||context.trim()||at.trim()||evidence.length);
+  useEffect(()=>{onDraft(item.decision_id,dirty||busy||uncertain.current);},[dirty,busy,item.decision_id,onDraft]);
+  async function load(){if(saving.current)return; saving.current=true;setBusy(true);try{const fresh=await localApi.listDecisionReviews(item.decision_id);setHistory(fresh);onVerified(item.decision_id,fresh);setMessage(uncertain.current?'History reloaded. Compare your retained inputs with saved history; discard the draft if already saved.':'');}catch(e){setHistory(null);setMessage(String(e));}finally{saving.current=false;setBusy(false);}}
+  function discard(){if(busy||!history)return;if(!window.confirm('Discard only the unsaved review inputs? Saved history is retained.'))return;uncertain.current=false;setValidity('');setReason('');setContext('');setAt('');setEvidence([]);setMessage('Draft discarded; saved history unchanged.');onDraft(item.decision_id,false);}
+  async function save(){if(!history||busy||saving.current||uncertain.current)return;saving.current=true;setBusy(true);onDraft(item.decision_id,true);try{
     const event=await localApi.saveDecisionReview({decision_id:item.decision_id,validity:validity||null,validity_reason:validity?(reason.trim()||null):null,observed_context:context.trim()||null,observed_at:context.trim()?(at.trim()||null):null,evidence_ids:evidence,based_on_event_id:history.length?history[history.length-1].review_event_id:null});
-    setHistory([...history,event]);setValidity('');setReason('');setContext('');setAt('');setEvidence([]);setMessage('Saved as a new review event. Original Decision unchanged.');
-  }catch(e){setHistory(null);setMessage('Save outcome not verified. Reload history before retrying. '+String(e));}finally{setBusy(false);}}
+    const fresh=await localApi.listDecisionReviews(item.decision_id);
+    const saved=fresh.find(e=>e.review_event_id===event.review_event_id);
+    if(!saved||JSON.stringify(saved)!==JSON.stringify(event))throw new Error('Saved event readback did not match the receipt');
+    setHistory(fresh);onVerified(item.decision_id,fresh);uncertain.current=false;setValidity('');setReason('');setContext('');setAt('');setEvidence([]);setMessage('Saved and independently read back. Original Decision unchanged.');
+  }catch(e){uncertain.current=true;setHistory(null);setMessage('Save outcome not verified. Reload and inspect history; discard the retained draft if already saved. '+String(e));}finally{saving.current=false;setBusy(false);}}
   const latest=history?.slice().reverse().find(e=>e.validity!==null);
   return <details><summary>Independent opportunity assessment and observed market context</summary>
     <p className="subtle">Retrospective user assessment, not a prediction or actual trade result. Only classify an opportunity on documented criteria; observed context is not the planned scenario.</p>
     <button disabled={busy} onClick={()=>void load()}>{busy?'Working…':'Load / refresh saved review history'}</button>
     {message&&<p role="status">{message}</p>}
     {history!==null&&<>
-      <strong>Latest recorded assessment: {latest?.validity||'UNKNOWN (not assessed)'}</strong>
+      <strong>Latest recorded assessment: {latest?.validity||'UNASSESSED'}</strong>
       {history.map(e=><div className="weeklyBreakdownRow" key={e.review_event_id}><strong>{e.validity||'Context observation'} · {e.recorded_at_utc}</strong>{e.validity_reason&&<span>{e.validity_reason}</span>}{e.observed_context&&<span>Observed context: {e.observed_context} · {e.observed_at||'Observation time unknown'}</span>}<small>Linked evidence: {e.evidence_ids.map(id=>item.candidate_evidence?.find(v=>v.evidence_id===id)?.label||'Historical reference').join(' · ')||'None linked'}</small></div>)}
       <label>Independent validity<select value={validity} disabled={busy} onChange={e=>setValidity(e.target.value as typeof validity)}><option value="">No new validity assessment</option><option value="VALID">Valid opportunity</option><option value="INVALID">Invalid opportunity</option><option value="UNKNOWN">Unknown / insufficient evidence</option></select></label>
       {validity&&<label>Assessment reason<textarea value={reason} maxLength={2000} disabled={busy} onChange={e=>setReason(e.target.value)}/></label>}
       <label>Actually observed market context<textarea value={context} maxLength={2000} disabled={busy} onChange={e=>setContext(e.target.value)}/></label>
       {context.trim()&&<label>Observation time (optional, RFC3339 with offset)<input value={at} disabled={busy} placeholder="2026-11-29T10:30:00+11:00" onChange={e=>setAt(e.target.value)}/></label>}
       <details><summary>Link saved supporting or contrary evidence</summary>{item.candidate_evidence?.map(e=><label key={e.evidence_id}><input type="checkbox" disabled={busy} checked={evidence.includes(e.evidence_id)} onChange={v=>setEvidence(old=>v.target.checked?[...old,e.evidence_id]:old.filter(id=>id!==e.evidence_id))}/>{e.label} · {e.role} · {e.timing} · {e.present?'Present':'Absent'}</label>)}</details>
-      <button disabled={busy||(!validity&&!context.trim())||((validity==='VALID'||validity==='INVALID')&&!reason.trim())} onClick={()=>void save()}>Append independent review</button>
+      <button disabled={busy||uncertain.current||(!validity&&!context.trim())||((validity==='VALID'||validity==='INVALID')&&!reason.trim())} onClick={()=>void save()}>Append independent review</button>
+      <button disabled={busy||(!dirty&&!uncertain.current)} onClick={discard}>Discard unsaved review inputs</button>
     </>}
   </details>;
 }
-function DecisionOnlyCaseCard({item,index,date,symbol,kind}:{item:import('./services/localApi').DecisionReasonCaseRef;index:number;date:string;symbol:string;kind:string}){
+function DecisionOnlyCaseCard({item,index,date,symbol,kind,onVerified,onDraft}:{item:import('./services/localApi').DecisionReasonCaseRef;index:number;date:string;symbol:string;kind:string;onVerified?:(id:string,history:import('./services/localApi').DecisionReviewEvent[])=>void;onDraft?:(id:string,dirty:boolean)=>void}){
   return <div className="weeklyBreakdownRow">
     <strong>{date} · {symbol} · {kind} · Recorded case {index+1}</strong>
     <span>Independent assessment: {item.latest_validity??'UNASSESSED'} · No execution outcome or hypothetical P&amp;L assigned.</span>
@@ -2588,7 +2603,7 @@ function DecisionOnlyCaseCard({item,index,date,symbol,kind}:{item:import('./serv
           {item.candidate_evidence===undefined?<p>Evidence unavailable.</p>:item.candidate_evidence.length===0?<p>No candidate-scoped evidence recorded.</p>:item.candidate_evidence.map(e=><div className="weeklyBreakdownRow" key={e.evidence_id}><strong>{e.label} · {e.role}</strong><span>{e.present?'Present':'Explicitly absent'} · {e.timing==='AT_DECISION'?'At/before Decision':e.timing==='AFTER_DECISION'?'After Decision':'Timing unknown'}</span><span>{e.occurred_at||'Unknown clock'} · {e.note||'No note'}</span></div>)}
         </details>
         <DecisionCaseAttachments decisionId={item.decision_id} candidateId={item.candidate_id} sessionId={item.session_id}/>
-        <IndependentDecisionReview key={item.decision_id} item={item}/>
+        {onVerified&&onDraft?<IndependentDecisionReview key={item.decision_id} item={item} onVerified={onVerified} onDraft={onDraft}/>:<p className="subtle">To append a review, open this decision in Recorded decision reasons below.</p>}
       </div>
       <details><summary>Original record and revision references</summary><span>Decision ID: {item.decision_id}</span><br/><span>Session ID: {item.session_id}</span><br/><span>Zone ID: {item.candidate_id||'Not recorded'}</span><br/><span>Decision-time Zone revision: {item.based_on_candidate_revision_id||'Not recorded'}</span><br/><span>Decision-time Plan revision: {item.based_on_plan_revision_id||'Not recorded'}</span></details>
     </details>
@@ -2599,11 +2614,11 @@ function DecisionAssessmentSummary({reasons,expected}:{reasons:DecisionReasonAna
   if(cases.length!==expected||new Set(cases.map(c=>c.item.decision_id)).size!==cases.length||cases.some(c=>c.item.latest_validity===undefined))return <p role="alert" className="warningBox">Independent assessment coverage unavailable; original case membership does not reconcile.</p>;
   const states=['VALID','INVALID','UNKNOWN','UNASSESSED'] as const;
   return <details className="guidedMore"><summary>Independent opportunity assessments and observed context · {expected} decisions</summary>
-    <p className="subtle">Latest recorded independent validity per original decision; context-only updates do not erase assessments. Retrospective user judgments, not verified profitability. Counts use the selected week and date/instrument scope. Apply filters to refresh after a saved review.</p>
+    <p className="subtle">Latest recorded independent validity per original decision; context-only updates do not erase assessments. Retrospective user judgments, not verified profitability. Counts use the selected week and date/instrument scope. Verified saved review history updates these counts automatically.</p>
     {['NO_TRADE','MISSED'].map(kind=>{const members=cases.filter(c=>c.group.decision_type===kind);return <div key={kind} className="weeklyBreakdownRow"><strong>{kind} · {members.length} original decisions</strong>{states.map(state=>{const selected=members.filter(c=>(c.item.latest_validity??'UNASSESSED')===state);return <details key={state}><summary>{state} · {selected.length}/{members.length}</summary>{selected.map(({item,group},index)=><DecisionOnlyCaseCard key={item.decision_id} item={item} index={index} date={group.session_date} symbol={group.instrument_symbol} kind={kind}/>)}</details>})}<span>Observed context recorded: {members.filter(c=>!!c.item.latest_observed_context).length}/{members.length}</span><details><summary>Observed context cases (verbatim, not inferred categories)</summary>{members.filter(c=>!!c.item.latest_observed_context).map(({item,group},index)=><DecisionOnlyCaseCard key={item.decision_id} item={item} index={index} date={group.session_date} symbol={group.instrument_symbol} kind={kind}/>)}</details></div>})}
   </details>;
 }
-function AnalyticsPanel({filter,appliedFilter,analyticsLoading,analyticsError,patchFilter,apply,rows,instruments,decisionOnlyRows,decisionReasonRows,decisionOnlyError,summary,mistakes,sources,evidenceTypes,openTrade,quickMode,fieldVisibility,fieldPlacements,fieldText,fieldOrder}:{filter:JournalFilter;appliedFilter:JournalFilter;analyticsLoading:boolean;analyticsError:string;patchFilter:(p:Partial<JournalFilter>)=>void;apply:()=>void;rows:JournalTradeRow[];instruments:Instrument[];decisionOnlyRows:DecisionOnlyAnalyticsRow[];decisionReasonRows:DecisionReasonAnalyticsRow[];decisionOnlyError:string;summary:AnalyticsSummary|null;mistakes:MistakeSummary[];sources:LevelSourceType[];evidenceTypes:EvidenceType[];openTrade:(id:string)=>void;quickMode:boolean;fieldVisibility:Record<string,boolean>;fieldPlacements:Record<string,FieldPlacement>;fieldText:Record<string,{label?:string;help?:string}>;fieldOrder:Record<string,number>}){
+function AnalyticsPanel({reviewDraftBlocked,onReviewVerified,onReviewDraft,filter,appliedFilter,analyticsLoading,analyticsError,patchFilter,apply,rows,instruments,decisionOnlyRows,decisionReasonRows,decisionOnlyError,summary,mistakes,sources,evidenceTypes,openTrade,quickMode,fieldVisibility,fieldPlacements,fieldText,fieldOrder}:{reviewDraftBlocked:boolean;onReviewVerified:(id:string,history:import('./services/localApi').DecisionReviewEvent[])=>void;onReviewDraft:(id:string,dirty:boolean)=>void;filter:JournalFilter;appliedFilter:JournalFilter;analyticsLoading:boolean;analyticsError:string;patchFilter:(p:Partial<JournalFilter>)=>void;apply:()=>void;rows:JournalTradeRow[];instruments:Instrument[];decisionOnlyRows:DecisionOnlyAnalyticsRow[];decisionReasonRows:DecisionReasonAnalyticsRow[];decisionOnlyError:string;summary:AnalyticsSummary|null;mistakes:MistakeSummary[];sources:LevelSourceType[];evidenceTypes:EvidenceType[];openTrade:(id:string)=>void;quickMode:boolean;fieldVisibility:Record<string,boolean>;fieldPlacements:Record<string,FieldPlacement>;fieldText:Record<string,{label?:string;help?:string}>;fieldOrder:Record<string,number>}){
   const [exportMessage,setExportMessage]=useState('');
   const filtersPending=JSON.stringify(filter)!==JSON.stringify(appliedFilter);
   const weeks=[...new Set([...journalWeeks(rows),...decisionOnlyRows.map(item=>journalWeekStart(item.session_date)).filter((week):week is string=>week!==null)])].sort().reverse();
@@ -2661,7 +2676,7 @@ function AnalyticsPanel({filter,appliedFilter,analyticsLoading,analyticsError,pa
   <section className="panel" aria-label="Weekly learning summary">
     <div className="panelTitle"><div><h2><JournalIcon name="analytics"/>Weekly learning · recorded trades</h2><p className="subtle">A short process review from the currently applied journal filters. No manual re-entry or speculative signals.</p></div></div>
     {weeklyTradeReadiness(analyticsLoading,analyticsError,weeks.length)==='LOADING'?<p className="subtle">Loading weekly records…</p>:weeklyTradeReadiness(analyticsLoading,analyticsError,weeks.length)==='TRADE_UNAVAILABLE'?<p role="alert" className="warningBox">Weekly Trade metrics and action commitments are unavailable because the Trade read failed. This is UNKNOWN, not zero; independently loaded NO_TRADE/MISSED decisions remain visible in their separate section below.</p>:weeklyTradeReadiness(analyticsLoading,analyticsError,weeks.length)==='EMPTY'?<p className="subtle">No recorded trades or decision-only records under the currently applied filters.</p>:<>
-      <div className="formGrid"><label>Week beginning (Monday)<select aria-label="Select journal week" value={activeWeek} onChange={e=>setSelectedWeek(e.target.value)}>{weeks.map(week=><option value={week} key={week}>{week}</option>)}</select></label></div>
+      <div className="formGrid"><label>Week beginning (Monday)<select aria-label="Select journal week" value={activeWeek} disabled={reviewDraftBlocked} onChange={e=>setSelectedWeek(e.target.value)}>{weeks.map(week=><option value={week} key={week}>{week}</option>)}</select></label></div>
       {weekly&&<>
         <p className="subtle">{weekly.observation}</p>
         <div className="summaryStrip">
@@ -2851,6 +2866,7 @@ function AnalyticsPanel({filter,appliedFilter,analyticsLoading,analyticsError,pa
         <span>{item.no_trade_count} NO_TRADE · {item.missed_count} MISSED</span>
         {item.reason_missing_count>0&&<small>{item.reason_missing_count} decision(s) missing an explicit reason</small>}
       </div>)}</div>
+      {reviewDraftBlocked&&<p role="status" className="warningBox">An independent review is unfinished. Save and verify it, or reload and explicitly discard the draft, before switching views or weeks.</p>}
       <DecisionAssessmentSummary reasons={weeklyReasons} expected={decisionWeekSummary.noTrade+decisionWeekSummary.missed}/>
       <details className="guidedMore"><summary>Recorded decision reasons · {weeklyReasons.length} group(s)</summary>
         <p className="subtle">Only original structured reason codes are grouped. Free-text-only explanations remain a separate uncoded category; the program does not infer or invent their meaning.</p>
@@ -2860,7 +2876,7 @@ function AnalyticsPanel({filter,appliedFilter,analyticsLoading,analyticsError,pa
             <span>{reason.instrument_symbol} · {reason.session_date}</span>
             <span>{reason.decision_count} recorded decision(s)</span>
             {reason.cases&&<details><summary>Inspect contributing original decisions · {reason.cases.length}</summary>
-              {reason.cases.map((item,index)=><DecisionOnlyCaseCard key={item.decision_id} item={item} index={index} date={reason.session_date} symbol={reason.instrument_symbol} kind={reason.decision_type}/>)}
+              {reason.cases.map((item,index)=><DecisionOnlyCaseCard key={item.decision_id} item={item} index={index} date={reason.session_date} symbol={reason.instrument_symbol} kind={reason.decision_type} onVerified={onReviewVerified} onDraft={onReviewDraft}/>)}
             </details>}
           </div>)}
         </div>}
