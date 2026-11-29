@@ -4,6 +4,7 @@ use serde::{Deserialize,Serialize};
 use crate::error::AppError;
 #[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
 pub struct ContextEvent{
+ #[serde(default)] pub labels:std::collections::BTreeMap<String,String>,
  pub event_id:String,pub session_id:String,pub observed_at:String,pub recorded_at:String,
  pub structure:Option<String>,pub volatility:Option<String>,pub phase:Option<String>,pub news:Option<String>,pub note:Option<String>,pub previous_event_id:Option<String>
 }
@@ -13,8 +14,22 @@ pub struct ContextInput{
 }
 pub fn list(conn:&Connection,session:&str)->Result<Vec<ContextEvent>,AppError>{
  let mut q=conn.prepare("SELECT event_id,session_id,observed_at,recorded_at,structure,volatility,phase,news,note,previous_event_id FROM market_context_events WHERE session_id=?1 ORDER BY rowid")?;
- let rows=q.query_map([session],|r|Ok(ContextEvent{event_id:r.get(0)?,session_id:r.get(1)?,observed_at:r.get(2)?,recorded_at:r.get(3)?,structure:r.get(4)?,volatility:r.get(5)?,phase:r.get(6)?,news:r.get(7)?,note:r.get(8)?,previous_event_id:r.get(9)?}))?;
- Ok(rows.collect::<Result<Vec<_>,_>>()?)
+ let rows=q.query_map([session],|r|Ok(ContextEvent{labels:Default::default(),event_id:r.get(0)?,session_id:r.get(1)?,observed_at:r.get(2)?,recorded_at:r.get(3)?,structure:r.get(4)?,volatility:r.get(5)?,phase:r.get(6)?,news:r.get(7)?,note:r.get(8)?,previous_event_id:r.get(9)?}))?;
+ let mut events=rows.collect::<Result<Vec<_>,_>>()?;
+ for event in &mut events{resolve_labels(conn,event)?;}
+ Ok(events)
+}
+fn resolve_labels(conn:&Connection,event:&mut ContextEvent)->Result<(),AppError>{
+ let has_catalog:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_context_options')",[],|r|r.get(0))?;
+ for (dimension,key) in [("structure",&event.structure),("volatility",&event.volatility),("phase",&event.phase),("news",&event.news)]{
+  if let Some(key)=key{let label=if has_catalog{conn.query_row("SELECT label FROM market_context_options WHERE dimension=?1 AND option_key=?2",params![dimension,key],|r|r.get::<_,String>(0))?}else{key.clone()};event.labels.insert(dimension.into(),label);}
+ }Ok(())
+}
+/// Human-facing report text excludes technical keys but preserves explicit unknown and absent values.
+pub fn display_context(event:Option<&ContextEvent>)->String{
+ let Some(event)=event else{return "Not recorded".into()};
+ let mut parts=Vec::new();for (dimension,title,key) in [("structure","Market structure",&event.structure),("volatility","Volatility",&event.volatility),("phase","Session phase",&event.phase),("news","News",&event.news)]{let value=if key.is_none(){"Not recorded"}else{event.labels.get(dimension).map(String::as_str).unwrap_or("Label unavailable")};parts.push(format!("{title}: {value}"));}
+ if let Some(note)=&event.note{parts.push(format!("Note: {note}"));}parts.push(format!("Observed: {}",event.observed_at));parts.join(" | ")
 }
 fn valid_value(v:&Option<String>,allowed:&[&str])->bool{v.as_deref().map_or(true,|x|allowed.contains(&x))}
 fn valid_fields(conn:&Connection,s:&Option<String>,v:&Option<String>,p:&Option<String>,n:&Option<String>,note:&Option<String>,active_only:bool)->Result<bool,AppError>{
@@ -58,8 +73,9 @@ pub fn save(conn:&mut Connection,input:ContextInput)->Result<ContextEvent,AppErr
  if observed<opened{return Err(AppError::Validation("Observation cannot precede Session opening".into()));}
  let history=list(&tx,&input.session_id)?;
  if history.last().map(|e|&e.event_id)!=input.previous_event_id.as_ref(){return Err(AppError::Validation("Context history changed; reload before capture".into()));}
- let event=ContextEvent{event_id:uuid::Uuid::new_v4().to_string(),session_id:input.session_id,observed_at:observed.to_rfc3339(),recorded_at:now.to_rfc3339(),structure:input.structure,volatility:input.volatility,phase:input.phase,news:input.news,note,previous_event_id:input.previous_event_id};
+ let mut event=ContextEvent{labels:Default::default(),event_id:uuid::Uuid::new_v4().to_string(),session_id:input.session_id,observed_at:observed.to_rfc3339(),recorded_at:now.to_rfc3339(),structure:input.structure,volatility:input.volatility,phase:input.phase,news:input.news,note,previous_event_id:input.previous_event_id};
  tx.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,volatility,phase,news,note,previous_event_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![event.event_id,event.session_id,event.observed_at,event.recorded_at,event.structure,event.volatility,event.phase,event.news,event.note,event.previous_event_id])?;
+ resolve_labels(&tx,&mut event)?;
  tx.commit()?;Ok(event)
 }
 /// Only observations both made and recorded by the original Decision instant are eligible.
@@ -116,7 +132,7 @@ mod migration18_tests {
   c.execute_batch("INSERT INTO market_context_options(dimension,option_key,label) VALUES('structure','custom-1','Compression');
    INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,previous_event_id) VALUES('e3','s','2026-01-01T02:00:00Z','2026-01-01T02:00:00Z','custom-1','e2');
    UPDATE market_context_options SET active=0 WHERE dimension='structure' AND option_key='custom-1';").unwrap();
-  assert_eq!(list(&c,"s").unwrap().last().unwrap().structure.as_deref(),Some("custom-1"));
+  let historical=list(&c,"s").unwrap().pop().unwrap();assert_eq!(historical.structure.as_deref(),Some("custom-1"));assert_eq!(historical.labels.get("structure").map(String::as_str),Some("Compression"));assert!(display_context(Some(&historical)).contains("Compression"));assert!(!display_context(Some(&historical)).contains("custom-1"));verify_all(&c).unwrap();
   assert!(c.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,previous_event_id) VALUES('e4','s','2026-01-01T03:00:00Z','2026-01-01T03:00:00Z','custom-1','e3')",[]).is_err());
   assert!(c.execute("DELETE FROM market_context_options WHERE option_key='custom-1'",[]).is_err());
   assert_eq!(at_decision(&c,"s",Some("2026-01-01T02:00:00Z")).unwrap().unwrap().event_id,"e3");
