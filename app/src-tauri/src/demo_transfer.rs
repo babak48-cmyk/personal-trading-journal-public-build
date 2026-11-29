@@ -557,6 +557,7 @@ mod isolated_transfer_tests {
              VALUES ('review1','t1','COMPLETED','2026-11-22','2026-11-22','2026-11-22','C'),
                     ('review2','t2','COMPLETED','2026-11-22','2026-11-22','2026-11-22','A');
            DROP TABLE market_context_events;
+            DROP TRIGGER market_context_option_no_delete;
             DROP TABLE market_context_options;
            DROP TABLE decision_review_events;
            DROP TABLE weekly_learning_action_events;
