@@ -324,8 +324,9 @@ pub fn run() -> Result<BetaSelfTestResult, AppError> {
         let restored_review = repository::get_trade_review(&restored, &entry.metrics.trade_id)?;
         if restored_plan.revision_id != confirmed.revision_id
             || restored_decisions.len() != 3
-            || restored_evidence.len() != 1
-            || restored_evidence[0].evidence_id != evidence_id
+            || restored_evidence.len() != 2
+            || !restored_evidence.iter().any(|e| e.evidence_id == evidence_id && e.present)
+            || !restored_evidence.iter().any(|e| e.evidence_id == absent_id && !e.present)
             || restored_trade.metrics.status != "CLOSED"
             || restored_trade.fills.len() != 3
             || (restored_trade.metrics.net_realized_pnl.unwrap_or_default() - 146.0).abs() > 1e-6
