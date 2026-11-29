@@ -2537,6 +2537,34 @@ function DecisionCaseAttachments({decisionId,candidateId,sessionId}:{decisionId:
     {current?.items.map(a=><div className="weeklyBreakdownRow" key={a.attachment_id}><strong>{a.original_filename||'Saved attachment'} · {a.stage}</strong><span>{a.owner_type} · {a.occurred_at||'Observation time unknown'} · {a.caption||'No caption'}</span>{a.media_type?.startsWith('image/')&&<button disabled={busy} onClick={()=>void show(a.attachment_id)}>View image</button>}{preview?.scope===scope&&preview.id===a.attachment_id&&<><img src={preview.url} alt={a.caption||a.original_filename||'Saved attachment'} style={{maxWidth:'100%',maxHeight:'70vh',objectFit:'contain'}}/><button onClick={()=>setPreview(null)}>Close image</button></>}</div>)}
   </details>;
 }
+function IndependentDecisionReview({item}:{item:import('./services/localApi').DecisionReasonCaseRef}){
+  type Event=import('./services/localApi').DecisionReviewEvent;
+  const [history,setHistory]=useState<Event[]|null>(null);
+  const [validity,setValidity]=useState<''|'VALID'|'INVALID'|'UNKNOWN'>('');
+  const [reason,setReason]=useState('');const [context,setContext]=useState('');const [at,setAt]=useState('');
+  const [evidence,setEvidence]=useState<string[]>([]);const [busy,setBusy]=useState(false);const [message,setMessage]=useState('');
+  async function load(){setBusy(true);try{setHistory(await localApi.listDecisionReviews(item.decision_id));setMessage('');}catch(e){setHistory(null);setMessage(String(e));}finally{setBusy(false);}}
+  async function save(){if(!history||busy)return;setBusy(true);try{
+    const event=await localApi.saveDecisionReview({decision_id:item.decision_id,validity:validity||null,validity_reason:validity?(reason.trim()||null):null,observed_context:context.trim()||null,observed_at:context.trim()?(at.trim()||null):null,evidence_ids:evidence,based_on_event_id:history.length?history[history.length-1].review_event_id:null});
+    setHistory([...history,event]);setValidity('');setReason('');setContext('');setAt('');setEvidence([]);setMessage('Saved as a new review event. Original Decision unchanged.');
+  }catch(e){setHistory(null);setMessage('Save outcome not verified. Reload history before retrying. '+String(e));}finally{setBusy(false);}}
+  const latest=history?.slice().reverse().find(e=>e.validity!==null);
+  return <details><summary>Independent opportunity assessment and observed market context</summary>
+    <p className="subtle">Retrospective user assessment, not a prediction or actual trade result. Only classify an opportunity on documented criteria; observed context is not the planned scenario.</p>
+    <button disabled={busy} onClick={()=>void load()}>{busy?'Working…':'Load / refresh saved review history'}</button>
+    {message&&<p role="status">{message}</p>}
+    {history!==null&&<>
+      <strong>Latest recorded assessment: {latest?.validity||'UNKNOWN (not assessed)'}</strong>
+      {history.map(e=><div className="weeklyBreakdownRow" key={e.review_event_id}><strong>{e.validity||'Context observation'} · {e.recorded_at_utc}</strong>{e.validity_reason&&<span>{e.validity_reason}</span>}{e.observed_context&&<span>Observed context: {e.observed_context} · {e.observed_at||'Observation time unknown'}</span>}<small>Linked evidence: {e.evidence_ids.map(id=>item.candidate_evidence?.find(v=>v.evidence_id===id)?.label||'Historical reference').join(' · ')||'None linked'}</small></div>)}
+      <label>Independent validity<select value={validity} disabled={busy} onChange={e=>setValidity(e.target.value as typeof validity)}><option value="">No new validity assessment</option><option value="VALID">Valid opportunity</option><option value="INVALID">Invalid opportunity</option><option value="UNKNOWN">Unknown / insufficient evidence</option></select></label>
+      {validity&&<label>Assessment reason<textarea value={reason} maxLength={2000} disabled={busy} onChange={e=>setReason(e.target.value)}/></label>}
+      <label>Actually observed market context<textarea value={context} maxLength={2000} disabled={busy} onChange={e=>setContext(e.target.value)}/></label>
+      {context.trim()&&<label>Observation time (optional, RFC3339 with offset)<input value={at} disabled={busy} placeholder="2026-11-29T10:30:00+11:00" onChange={e=>setAt(e.target.value)}/></label>}
+      <details><summary>Link saved supporting or contrary evidence</summary>{item.candidate_evidence?.map(e=><label key={e.evidence_id}><input type="checkbox" disabled={busy} checked={evidence.includes(e.evidence_id)} onChange={v=>setEvidence(old=>v.target.checked?[...old,e.evidence_id]:old.filter(id=>id!==e.evidence_id))}/>{e.label} · {e.role} · {e.timing} · {e.present?'Present':'Absent'}</label>)}</details>
+      <button disabled={busy||(!validity&&!context.trim())||((validity==='VALID'||validity==='INVALID')&&!reason.trim())} onClick={()=>void save()}>Append independent review</button>
+    </>}
+  </details>;
+}
 function DecisionOnlyCaseCard({item,index,date,symbol,kind}:{item:import('./services/localApi').DecisionReasonCaseRef;index:number;date:string;symbol:string;kind:string}){
   return <div className="weeklyBreakdownRow">
     <strong>{date} · {symbol} · {kind} · Recorded case {index+1}</strong>
@@ -2559,6 +2587,7 @@ function DecisionOnlyCaseCard({item,index,date,symbol,kind}:{item:import('./serv
           {item.candidate_evidence===undefined?<p>Evidence unavailable.</p>:item.candidate_evidence.length===0?<p>No candidate-scoped evidence recorded.</p>:item.candidate_evidence.map(e=><div className="weeklyBreakdownRow" key={e.evidence_id}><strong>{e.label} · {e.role}</strong><span>{e.present?'Present':'Explicitly absent'} · {e.timing==='AT_DECISION'?'At/before Decision':e.timing==='AFTER_DECISION'?'After Decision':'Timing unknown'}</span><span>{e.occurred_at||'Unknown clock'} · {e.note||'No note'}</span></div>)}
         </details>
         <DecisionCaseAttachments decisionId={item.decision_id} candidateId={item.candidate_id} sessionId={item.session_id}/>
+        <IndependentDecisionReview key={item.decision_id} item={item}/>
       </div>
       <details><summary>Original record and revision references</summary><span>Decision ID: {item.decision_id}</span><br/><span>Session ID: {item.session_id}</span><br/><span>Zone ID: {item.candidate_id||'Not recorded'}</span><br/><span>Decision-time Zone revision: {item.based_on_candidate_revision_id||'Not recorded'}</span><br/><span>Decision-time Plan revision: {item.based_on_plan_revision_id||'Not recorded'}</span></details>
     </details>
