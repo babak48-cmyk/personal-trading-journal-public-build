@@ -27,6 +27,7 @@ pub struct DemoTransferPreview {
     pub source_type_correction_events:i64,
     pub source_price_correction_events:i64,
     pub weekly_learning_action_events:i64,
+    pub decision_review_events:i64,
     pub attachments:usize,
     pub original_backup_untouched:bool,
 }
@@ -97,6 +98,7 @@ fn count(conn:&Connection,table:&str)->Result<i64,AppError>{
         "candidate_source_type_correction_events"=>"SELECT COUNT(*) FROM candidate_source_type_correction_events",
         "candidate_source_price_correction_events"=>"SELECT COUNT(*) FROM candidate_source_price_correction_events",
         "weekly_learning_action_events"=>"SELECT COUNT(*) FROM weekly_learning_action_events",
+        "decision_review_events"=>"SELECT COUNT(*) FROM decision_review_events",
         _=>return Err(AppError::Validation("invalid transfer inventory table".into())),
     };
     Ok(conn.query_row(sql,[],|r|r.get(0))?)
@@ -114,7 +116,7 @@ const JOURNAL_EVENT_TABLES:&[&str]=&[
     "user_defined_instruments","user_defined_setups","user_defined_level_sources",
     "setup_trade_links","fill_correction_events","initial_risk_correction_events",
     "candidate_source_type_correction_events","candidate_source_price_correction_events",
-    "weekly_learning_action_events",
+    "weekly_learning_action_events","decision_review_events",
 ];
 /// Refuse replacement of a destination whose built-in registries were
 /// edited, even when their user_defined flag remains false. Compare against
@@ -257,6 +259,7 @@ pub fn preview(paths:&AppPaths,archive:&Path)->Result<DemoTransferPreview,AppErr
         source_type_correction_events:count(&c,"candidate_source_type_correction_events")?,
         source_price_correction_events:count(&c,"candidate_source_price_correction_events")?,
         weekly_learning_action_events:count(&c,"weekly_learning_action_events")?,
+        decision_review_events:count(&c,"decision_review_events")?,
         attachments:info.attachment_count,
         original_backup_untouched:true,
     })
@@ -293,7 +296,8 @@ pub fn import_into_empty(paths:&AppPaths,archive:&Path,expected_archive_sha:&str
            count(c,"initial_risk_correction_events")?!=confirmed.initial_risk_correction_events||
            count(c,"candidate_source_type_correction_events")?!=confirmed.source_type_correction_events||
            count(c,"candidate_source_price_correction_events")?!=confirmed.source_price_correction_events||
-           count(c,"weekly_learning_action_events")?!=confirmed.weekly_learning_action_events{
+           count(c,"weekly_learning_action_events")?!=confirmed.weekly_learning_action_events||
+           count(c,"decision_review_events")?!=confirmed.decision_review_events{
             return Err(AppError::Validation(
               "Package C post-install record counts disagree with verified B preview; rollback required".into()));
         }
@@ -548,6 +552,7 @@ mod isolated_transfer_tests {
            INSERT INTO trade_reviews(review_id,trade_id,status,created_at,updated_at,completed_at,decision_quality)
              VALUES ('review1','t1','COMPLETED','2026-11-22','2026-11-22','2026-11-22','C'),
                     ('review2','t2','COMPLETED','2026-11-22','2026-11-22','2026-11-22','A');
+           DROP TABLE decision_review_events;
            DROP TABLE weekly_learning_action_events;
            DROP TABLE initial_risk_correction_events;
            DROP TABLE candidate_source_type_correction_events;
@@ -574,7 +579,7 @@ mod isolated_transfer_tests {
         let backup_bytes=fs::read(&backup).unwrap();
         let observed=preview(&new_c,&backup).unwrap();
         assert_eq!(observed.source_schema_version,11);
-        assert_eq!(observed.target_schema_version,15);
+        assert_eq!(observed.target_schema_version,db::CURRENT_SCHEMA_VERSION);
         assert_eq!((observed.sessions,observed.trades,observed.fills,observed.reviews,observed.attachments),(1,2,5,2,1));
         assert_eq!(observed.decisions,2);
         assert_eq!(observed.risk_snapshots,2);
@@ -582,6 +587,7 @@ mod isolated_transfer_tests {
         assert_eq!(observed.plan_revisions,0);
         assert_eq!(observed.evidence_events,0);
         assert_eq!(observed.weekly_learning_action_events,0);
+        assert_eq!(observed.decision_review_events,0);
         // The database is identical, but the attachment differs. A database-
         // only preview hash could not distinguish these two valid ZIP files.
         let changed_archive=source.join("B-TEST-changed-attachment.zip");
@@ -609,7 +615,7 @@ mod isolated_transfer_tests {
         assert_eq!(fs::read(&backup).unwrap(),backup_bytes,"old source ZIP must stay byte-identical");
         assert_eq!(fs::read(&old_path).unwrap(),old_bytes,"old Package B SQLite must stay byte-identical");
         let restored=db::open_database(&new_c.database()).unwrap();
-        assert_eq!(db::schema_version(&restored).unwrap(),15);
+        assert_eq!(db::schema_version(&restored).unwrap(),db::CURRENT_SCHEMA_VERSION);
         let first=crate::repository::get_trade_detail(&restored,"t1").unwrap();
         let second=crate::repository::get_trade_detail(&restored,"t2").unwrap();
         assert!((first.metrics.realized_r.unwrap()-1.46).abs()<0.00001);

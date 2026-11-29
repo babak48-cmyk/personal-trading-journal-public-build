@@ -237,7 +237,7 @@ mod tests{
  #[test]
  fn append_only_history_preserves_zone_and_source_and_blocks_stale_or_off_tick(){
    let mut c=fixture();
-   assert_eq!(db::schema_version(&c).unwrap(),15);
+   assert_eq!(db::schema_version(&c).unwrap(),db::CURRENT_SCHEMA_VERSION);
    let before=preview(&c,&req(0,Some(7000.0),7000.25)).unwrap();
    assert_eq!(before.related_decision_count,1);
    assert_eq!(before.related_trade_count,0);
