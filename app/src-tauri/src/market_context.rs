@@ -86,6 +86,18 @@ pub fn at_decision(conn:&Connection,session:&str,decision:Option<&str>)->Result<
  Ok(best)
 }
 pub fn verify_all(conn:&Connection)->Result<(),AppError>{
+ let has_catalog:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_context_options')",[],|r|r.get(0))?;
+ let has_meta:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_meta')",[],|r|r.get(0))?;
+ if has_meta&&!has_catalog&&crate::db::schema_version(conn)? >= 18{return Err(AppError::Validation("Missing market context option catalog".into()));}
+ if has_catalog{
+  let catalog=options(conn)?;
+  let builtins=[("structure",&["TREND","RANGE","ROTATION","TRANSITION","OTHER","UNKNOWN"][..]),("volatility",&["HIGH","NORMAL","LOW","UNKNOWN"][..]),("phase",&["OPEN","MID_SESSION","OTHER","UNKNOWN"][..]),("news",&["PRESENT","ABSENT","UNKNOWN"][..])];
+  for (dimension,keys) in builtins{
+   for key in keys{if !catalog.iter().any(|o|o.dimension==dimension&&o.option_key==*key&&o.label==*key&&o.builtin&&o.active){return Err(AppError::Validation("Missing or altered built-in context option".into()));}}
+  }
+  for o in &catalog{if !builtins.iter().any(|(d,keys)|*d==o.dimension&&(!o.builtin||keys.contains(&o.option_key.as_str())))||o.label.trim()!=o.label||o.label.is_empty()||o.label.chars().count()>100||o.label.chars().any(char::is_control){return Err(AppError::Validation("Invalid context option catalog entry".into()));}}
+ }
+
  let mut q=conn.prepare("SELECT DISTINCT session_id FROM market_context_events")?;
  let sessions=q.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
  for session in sessions{
