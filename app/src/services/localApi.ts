@@ -390,6 +390,6 @@ export const localApi = {
 };
 
 export type MarketContextInput={session_id:string;observed_at:string;structure:string|null;volatility:string|null;phase:string|null;news:string|null;note:string|null;previous_event_id:string|null};
-export type MarketContextEvent=MarketContextInput&{event_id:string;recorded_at:string};
+export type MarketContextEvent=MarketContextInput&{event_id:string;recorded_at:string;labels?:Record<string,string>};
 
 export type MarketContextOption={dimension:string;option_key:string;label:string;active:boolean;builtin:boolean};
