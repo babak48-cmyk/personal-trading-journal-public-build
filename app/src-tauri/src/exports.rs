@@ -442,6 +442,13 @@ mod decision_only_html_export_tests{
         assert!(!csv.contains("s-gc"));
         assert!(!csv.lines().next().unwrap().contains("realized_r"));
         assert!(csv.lines().next().unwrap().contains("custom_field_answers_json"));
+        assert!(csv.lines().next().unwrap().contains("observed_market_context_at_original_decision_json"));
+        assert!(html.contains("Observed structured context at original Decision"));
+        assert!(html.contains("Observed context at original Decision (verified)"));
+        let trade_export=export_csv(&conn,&paths,JournalFilterInput{instrument_symbol:Some("ES".into()),..JournalFilterInput::default()}).unwrap();
+        let trade_csv=std::fs::read_to_string(&trade_export.path).unwrap();
+        assert!(trade_csv.lines().next().unwrap().contains("observed_market_context_at_original_decision_json"));
+        assert_eq!(trade_csv.lines().count(),1,"decision-only records must not generate Trade CSV rows");
         assert!(html.contains("Readiness &lt;test&gt;"));
         assert!(html.contains("answer-zero"));
         assert!(html.contains("Not recorded / unavailable"));
