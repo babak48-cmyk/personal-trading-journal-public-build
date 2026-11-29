@@ -2,7 +2,7 @@ import type {DecisionReasonAnalyticsRow,DecisionReviewEvent} from './services/lo
 export const assessmentStates=['VALID','INVALID','UNKNOWN','UNASSESSED'] as const;
 export function assessmentCases(reasons:DecisionReasonAnalyticsRow[],expected:number){
  const cases=reasons.flatMap(group=>(group.cases??[]).map(item=>({item,group})));
- if(cases.length!==expected||new Set(cases.map(c=>c.item.decision_id)).size!==cases.length||cases.some(c=>c.item.latest_validity===undefined||!assessmentStates.includes(c.item.latest_validity??'UNASSESSED')||!['NO_TRADE','MISSED'].includes(c.group.decision_type)))return null;
+ if(cases.length!==expected||reasons.some(g=>g.decision_count!==(g.cases?.length??0))||new Set(cases.map(c=>c.item.decision_id)).size!==cases.length||cases.some(c=>c.item.latest_validity===undefined||!assessmentStates.includes(c.item.latest_validity??'UNASSESSED')||!['NO_TRADE','MISSED'].includes(c.group.decision_type)))return null;
  return cases;
 }
 export function assessmentSummaryText(reasons:DecisionReasonAnalyticsRow[],expected:number){
@@ -17,7 +17,19 @@ export function reviewReceiptMatches(saved:DecisionReviewEvent|undefined,event:D
 export function observationTimestamp(local:string,offset:string):string|null{
  if(!local&&!offset)return null;
  if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local)||!/^[+-](?:0\d|1[0-4]):[0-5]\d$/.test(offset)||(/^.[1]4:/.test(offset)&&!offset.endsWith(':00')))throw new Error('Enter both observation date/time and explicit UTC offset (e.g. +11:00).');
+ const [year,month,day,hour,minute]=local.match(/\d+/g)!.map(Number);
+ const leap=year%4===0&&(year%100!==0||year%400===0);
+ const days=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31];
+ if(year<1||month<1||month>12||day<1||day>days[month-1]||hour>23||minute>59)throw new Error('Invalid observation date/time.');
  const result=local+':00'+offset;
  if(!Number.isFinite(Date.parse(result)))throw new Error('Invalid observation date/time.');
  return result;
+}
+
+/** A failed transport is not proof that the write failed. Only exact event IDs
+ * from the subsequent saved chain can resolve a known receipt. */
+export function reviewRecoveryStatus(history:DecisionReviewEvent[],base:string|null,receipt:DecisionReviewEvent|null):'VERIFIED'|'UNCHANGED'|'AMBIGUOUS'{
+ if(receipt&&reviewReceiptMatches(history.find(e=>e.review_event_id===receipt.review_event_id),receipt))return 'VERIFIED';
+ if(!receipt&&(history.at(-1)?.review_event_id??null)===base)return 'UNCHANGED';
+ return 'AMBIGUOUS';
 }
