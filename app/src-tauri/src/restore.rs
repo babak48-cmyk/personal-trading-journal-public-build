@@ -354,6 +354,11 @@ mod backup_integrity_tests {
         use crate::decision_reviews::{save,list,SaveDecisionReviewInput};
         let first=save(&mut c,SaveDecisionReviewInput{decision_id:"d".into(),validity:Some("VALID".into()),validity_reason:Some("Synthetic reason".into()),observed_context:None,observed_at:None,evidence_ids:vec![],based_on_event_id:None}).unwrap();
         save(&mut c,SaveDecisionReviewInput{decision_id:"d".into(),validity:None,validity_reason:None,observed_context:Some("Synthetic observation".into()),observed_at:Some("2026-11-23T08:00:00Z".into()),evidence_ids:vec![],based_on_event_id:Some(first.review_event_id)}).unwrap();
+        let option=crate::market_context::add_option(&c,"structure","Compression custom").unwrap();
+        c.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure) VALUES('ctx1','s','2026-11-23T07:00:00Z','2026-11-23T07:01:00Z',?1)",[&option.option_key]).unwrap();
+        crate::market_context::set_option_active(&c,"structure",&option.option_key,false).unwrap();
+        let expected_context=crate::market_context::list(&c,"s").unwrap();
+        let expected_catalog=crate::market_context::options(&c).unwrap();
         let expected=serde_json::to_value(list(&c,"d").unwrap()).unwrap();drop(c);
         fs::write(source.attachments.join("synthetic.png"),b"synthetic image").unwrap();
         let archive=crate::backup::create_backup(&source).unwrap();let bytes=fs::read(&archive).unwrap();
@@ -361,9 +366,15 @@ mod backup_integrity_tests {
         let restored=db::open_database(&target.database()).unwrap();
         assert_eq!(serde_json::to_value(list(&restored,"d").unwrap()).unwrap(),expected);
         assert_eq!(restored.query_row("SELECT decision_type FROM candidate_decisions WHERE decision_id='d'",[],|r|r.get::<_,String>(0)).unwrap(),"MISSED");
+        assert_eq!(crate::market_context::list(&restored,"s").unwrap(),expected_context);
+        assert_eq!(crate::market_context::options(&restored).unwrap(),expected_catalog);
+        let context=crate::market_context::at_decision(&restored,"s",Some("2026-11-23T08:00:00Z")).unwrap().unwrap();
+        assert_eq!(context.structure.as_deref(),Some(option.option_key.as_str()));
+        assert_eq!(context.labels.get("structure").map(String::as_str),Some("Compression custom"));
+        assert!(restored.execute("DELETE FROM market_context_events",[]).is_err());
         assert!(restored.execute("DELETE FROM decision_review_events",[]).is_err());drop(restored);
         assert_eq!(fs::read(&archive).unwrap(),bytes);assert_eq!(fs::read(target.attachments.join("synthetic.png")).unwrap(),b"synthetic image");
-        let original=db::open_database(&source.database()).unwrap();assert_eq!(serde_json::to_value(list(&original,"d").unwrap()).unwrap(),expected);drop(original);
+        let original=db::open_database(&source.database()).unwrap();assert_eq!(serde_json::to_value(list(&original,"d").unwrap()).unwrap(),expected);assert_eq!(crate::market_context::list(&original,"s").unwrap(),expected_context);assert_eq!(crate::market_context::options(&original).unwrap(),expected_catalog);drop(original);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
