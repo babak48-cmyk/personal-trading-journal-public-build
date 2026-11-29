@@ -874,6 +874,16 @@ pub fn list_decision_only_analytics(app: AppHandle, filter: JournalFilterInput) 
 }
 
 #[tauri::command]
+pub fn list_decision_reviews(app:AppHandle,decision_id:String)->Result<Vec<crate::decision_reviews::DecisionReviewEvent>,AppError>{
+ let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;
+ crate::decision_reviews::list(&conn,&decision_id)
+}
+#[tauri::command]
+pub fn save_decision_review(app:AppHandle,input:crate::decision_reviews::SaveDecisionReviewInput)->Result<crate::decision_reviews::DecisionReviewEvent,AppError>{
+ let paths=AppPaths::from_app(&app)?;let mut conn=db::open_database(&paths.database())?;
+ crate::decision_reviews::save(&mut conn,input)
+}
+#[tauri::command]
 pub fn list_decision_reason_analytics(app: AppHandle, filter: JournalFilterInput) -> Result<Vec<DecisionReasonAnalyticsDto>, AppError> {
     let paths=AppPaths::from_app(&app)?;
     let conn=db::open_database(&paths.database())?;
