@@ -623,3 +623,12 @@ describe('stable historical source and evidence analytics',()=>{
     expect(groups.find(g=>g.key==='No timestamp-verified evidence at Decision')?.tradeIds).toEqual(['c']);
   });
 });
+
+ describe('unknown Setup attribution remains separate from original entry',()=>{
+  it('does not infer an entry snapshot from a version ID alone',()=>{
+   const rows=[row('known','2026-11-09',{setup_version_id:'v1',setup_attribution:'AT_ENTRY',setup_defined_market_context:'TREND'}),row('legacy','2026-11-09',{setup_version_id:'v1',setup_defined_market_context:'TREND'}),row('later','2026-11-09',{setup_version_id:'v1',setup_attribution:'RETROSPECTIVE',setup_defined_market_context:'TREND'})];
+   const groups=weeklySetupVersionBreakdown(rows,'2026-11-09');expect(groups).toHaveLength(3);expect(groups.find(g=>g.label.includes('Attribution unknown'))?.tradeCount).toBe(1);
+   expect(weeklyDefinedContextBreakdown(rows,'2026-11-09').find(g=>g.label==='TREND (attribution unknown)')?.tradeCount).toBe(1);
+   expect(weeklyProvenanceChartMetrics(rows,'2026-11-09','setup').find(g=>g.key==='Attribution unknown:v1')?.tradeIds).toEqual(['legacy']);
+  });
+ });

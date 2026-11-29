@@ -268,7 +268,7 @@ function weeklySetupVersionBreakdownWithMembership(
   for(const row of rows){
     if(journalWeekStart(row.session_date)!==weekStart)continue;
     const origin=row.setup_version_id
-      ? row.setup_attribution==='RETROSPECTIVE'?'Retrospective':'At entry'
+      ? row.setup_attribution==='RETROSPECTIVE'?'Retrospective':row.setup_attribution==='AT_ENTRY'?'At entry':'Attribution unknown'
       : 'Not recorded';
     const name=row.setup_version_name?.trim()||'Unnamed / legacy setup';
     const label=row.setup_version_id
@@ -302,7 +302,7 @@ export function weeklyDefinedContextBreakdown(
   for(const row of rows){
     if(journalWeekStart(row.session_date)!==weekStart)continue;
     const context=row.setup_defined_market_context?.trim()||'Setup context not recorded';
-    const scope=row.setup_attribution==='RETROSPECTIVE'?' (retrospective)':row.setup_version_id?' (at entry)':' (no linked version)';
+    const scope=!row.setup_version_id?' (no linked version)':row.setup_attribution==='RETROSPECTIVE'?' (retrospective)':row.setup_attribution==='AT_ENTRY'?' (at entry)':' (attribution unknown)';
     const key=context+scope;
     const group=groups.get(key)||[];group.push(row);groups.set(key,group);
   }
