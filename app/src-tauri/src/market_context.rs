@@ -1,0 +1,60 @@
+use chrono::{DateTime,Utc};
+use rusqlite::{params,Connection};
+use serde::{Deserialize,Serialize};
+use crate::error::AppError;
+#[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
+pub struct ContextEvent{
+ pub event_id:String,pub session_id:String,pub observed_at:String,pub recorded_at:String,
+ pub structure:Option<String>,pub volatility:Option<String>,pub phase:Option<String>,pub news:Option<String>,pub note:Option<String>,pub previous_event_id:Option<String>
+}
+#[derive(Debug,Clone,Deserialize)]
+pub struct ContextInput{
+ pub session_id:String,pub observed_at:String,pub structure:Option<String>,pub volatility:Option<String>,pub phase:Option<String>,pub news:Option<String>,pub note:Option<String>,pub previous_event_id:Option<String>
+}
+pub fn list(conn:&Connection,session:&str)->Result<Vec<ContextEvent>,AppError>{
+ let mut q=conn.prepare("SELECT event_id,session_id,observed_at,recorded_at,structure,volatility,phase,news,note,previous_event_id FROM market_context_events WHERE session_id=?1 ORDER BY rowid")?;
+ let rows=q.query_map([session],|r|Ok(ContextEvent{event_id:r.get(0)?,session_id:r.get(1)?,observed_at:r.get(2)?,recorded_at:r.get(3)?,structure:r.get(4)?,volatility:r.get(5)?,phase:r.get(6)?,news:r.get(7)?,note:r.get(8)?,previous_event_id:r.get(9)?}))?;
+ Ok(rows.collect::<Result<Vec<_>,_>>()?)
+}
+fn valid_value(v:&Option<String>,allowed:&[&str])->bool{v.as_deref().map_or(true,|x|allowed.contains(&x))}
+fn valid_fields(s:&Option<String>,v:&Option<String>,p:&Option<String>,n:&Option<String>,note:&Option<String>)->bool{
+ valid_value(s,&["TREND","RANGE","ROTATION","TRANSITION","OTHER","UNKNOWN"])&&valid_value(v,&["HIGH","NORMAL","LOW","UNKNOWN"])&&valid_value(p,&["OPEN","MID_SESSION","OTHER","UNKNOWN"])&&valid_value(n,&["PRESENT","ABSENT","UNKNOWN"])&&note.as_ref().map_or(true,|x|!x.trim().is_empty()&&x.chars().count()<=2000)&&(s.is_some()||v.is_some()||p.is_some()||n.is_some()||note.is_some())
+}
+pub fn save(conn:&mut Connection,input:ContextInput)->Result<ContextEvent,AppError>{
+ let note=input.note.map(|n|n.trim().to_string()).filter(|n|!n.is_empty());
+ if !valid_fields(&input.structure,&input.volatility,&input.phase,&input.news,&note){return Err(AppError::Validation("Invalid or empty observed market context".into()));}
+ let observed=DateTime::parse_from_rfc3339(&input.observed_at).map_err(|_|AppError::Validation("Observation requires time with UTC offset".into()))?;
+ let now=Utc::now();if observed.with_timezone(&Utc)>now{return Err(AppError::Validation("Observation cannot be in the future".into()));}
+ let tx=conn.transaction()?;
+ let status:String=tx.query_row("SELECT status FROM sessions WHERE session_id=?1",[&input.session_id],|r|r.get(0))?;
+ if status!="ACTIVE"{return Err(AppError::Validation("Live context capture requires an active Session".into()));}
+ let history=list(&tx,&input.session_id)?;
+ if history.last().map(|e|&e.event_id)!=input.previous_event_id.as_ref(){return Err(AppError::Validation("Context history changed; reload before capture".into()));}
+ let event=ContextEvent{event_id:uuid::Uuid::new_v4().to_string(),session_id:input.session_id,observed_at:observed.to_rfc3339(),recorded_at:now.to_rfc3339(),structure:input.structure,volatility:input.volatility,phase:input.phase,news:input.news,note,previous_event_id:input.previous_event_id};
+ tx.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,volatility,phase,news,note,previous_event_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![event.event_id,event.session_id,event.observed_at,event.recorded_at,event.structure,event.volatility,event.phase,event.news,event.note,event.previous_event_id])?;
+ tx.commit()?;Ok(event)
+}
+pub fn verify_all(conn:&Connection)->Result<(),AppError>{
+ let mut q=conn.prepare("SELECT DISTINCT session_id FROM market_context_events")?;
+ let sessions=q.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
+ for session in sessions{
+  let mut previous=None;
+  for e in list(conn,&session)?{
+   let observed=DateTime::parse_from_rfc3339(&e.observed_at);let recorded=DateTime::parse_from_rfc3339(&e.recorded_at);
+   if e.previous_event_id!=previous||!valid_fields(&e.structure,&e.volatility,&e.phase,&e.news,&e.note)||!matches!((observed,recorded),(Ok(o),Ok(r)) if o<=r){return Err(AppError::Validation("Invalid market context event chain".into()));}
+   previous=Some(e.event_id);
+  }
+ }Ok(())
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test]
+ fn preserves_snapshots_and_rejects_stale_append(){
+ let mut c=Connection::open_in_memory().unwrap();
+ c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE sessions(session_id TEXT PRIMARY KEY,status TEXT); INSERT INTO sessions VALUES('s','ACTIVE');").unwrap();
+ c.execute_batch(include_str!("../migrations/017_market_context_events.sql")).unwrap();
+ let mut input=ContextInput{session_id:"s".into(),observed_at:"2020-01-01T00:00:00Z".into(),structure:Some("TREND".into()),volatility:None,phase:None,news:None,note:None,previous_event_id:None};
+ let first=save(&mut c,input.clone()).unwrap();assert!(save(&mut c,input.clone()).is_err());input.previous_event_id=Some(first.event_id.clone());input.structure=Some("RANGE".into());let second=save(&mut c,input).unwrap();assert_eq!(list(&c,"s").unwrap(),vec![first,second]);verify_all(&c).unwrap();assert!(c.execute("DELETE FROM market_context_events",[]).is_err());
+ }
+}

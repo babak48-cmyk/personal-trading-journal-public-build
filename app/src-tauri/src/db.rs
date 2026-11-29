@@ -2,7 +2,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension};
 use crate::error::AppError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 16;
+pub const CURRENT_SCHEMA_VERSION: u32 = 17;
 const MIGRATION_001: &str = include_str!("../migrations/001_initial.sql");
 const MIGRATION_002: &str = include_str!("../migrations/002_decision_workflow.sql");
 const MIGRATION_003: &str = include_str!("../migrations/003_execution_core.sql");
@@ -19,6 +19,7 @@ const MIGRATION_013: &str = include_str!("../migrations/013_initial_risk_correct
 const MIGRATION_014: &str = include_str!("../migrations/014_candidate_source_type_corrections.sql");
 const MIGRATION_015: &str = include_str!("../migrations/015_candidate_source_price_corrections.sql");
 const MIGRATION_016: &str = include_str!("../migrations/016_decision_review_events.sql");
+const MIGRATION_017: &str = include_str!("../migrations/017_market_context_events.sql");
 
 // Refuse newer databases before changing connection journal settings or running
 // migrations. An older installer must never operate against a newer schema.
@@ -161,6 +162,13 @@ pub(crate) fn migrate(conn: &Connection) -> Result<(), AppError> {
         let tx=conn.unchecked_transaction()?;
         tx.execute_batch(MIGRATION_016).map_err(|_|AppError::Migration(16))?;
         tx.execute("UPDATE schema_meta SET schema_version=16 WHERE id=1", [])?;
+        tx.commit()?;
+    }
+    let version: u32 = conn.query_row("SELECT schema_version FROM schema_meta WHERE id=1", [], |r| r.get(0))?;
+    if version < 17 {
+        let tx=conn.unchecked_transaction()?;
+        tx.execute_batch(MIGRATION_017).map_err(|_|AppError::Migration(17))?;
+        tx.execute("UPDATE schema_meta SET schema_version=17 WHERE id=1", [])?;
         tx.commit()?;
     }
     Ok(())
@@ -652,7 +660,7 @@ mod decision_review_migration_tests {
         assert_eq!(schema_version(&c).unwrap(),15);
         assert_eq!(c.query_row("SELECT count(*) FROM sqlite_master WHERE name='decision_review_events'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
         migrate(&c).unwrap();migrate(&c).unwrap();
-        assert_eq!(schema_version(&c).unwrap(),16);
+        assert_eq!(schema_version(&c).unwrap(),CURRENT_SCHEMA_VERSION);
         assert_eq!(c.query_row("SELECT reason_code FROM candidate_decisions WHERE decision_id='d'",[],|r|r.get::<_,String>(0)).unwrap(),"HESITATION");
         assert_eq!(integrity_check(&c).unwrap(),"ok");
         assert_eq!(foreign_key_violation_count(&c).unwrap(),0);

@@ -28,6 +28,7 @@ pub struct DemoTransferPreview {
     pub source_price_correction_events:i64,
     pub weekly_learning_action_events:i64,
     pub decision_review_events:i64,
+    pub market_context_events:i64,
     pub attachments:usize,
     pub original_backup_untouched:bool,
 }
@@ -99,6 +100,7 @@ fn count(conn:&Connection,table:&str)->Result<i64,AppError>{
         "candidate_source_price_correction_events"=>"SELECT COUNT(*) FROM candidate_source_price_correction_events",
         "weekly_learning_action_events"=>"SELECT COUNT(*) FROM weekly_learning_action_events",
         "decision_review_events"=>"SELECT COUNT(*) FROM decision_review_events",
+        "market_context_events"=>"SELECT COUNT(*) FROM market_context_events",
         _=>return Err(AppError::Validation("invalid transfer inventory table".into())),
     };
     Ok(conn.query_row(sql,[],|r|r.get(0))?)
@@ -116,7 +118,7 @@ const JOURNAL_EVENT_TABLES:&[&str]=&[
     "user_defined_instruments","user_defined_setups","user_defined_level_sources",
     "setup_trade_links","fill_correction_events","initial_risk_correction_events",
     "candidate_source_type_correction_events","candidate_source_price_correction_events",
-    "weekly_learning_action_events","decision_review_events",
+    "weekly_learning_action_events","decision_review_events","market_context_events",
 ];
 /// Refuse replacement of a destination whose built-in registries were
 /// edited, even when their user_defined flag remains false. Compare against
@@ -260,6 +262,7 @@ pub fn preview(paths:&AppPaths,archive:&Path)->Result<DemoTransferPreview,AppErr
         source_price_correction_events:count(&c,"candidate_source_price_correction_events")?,
         weekly_learning_action_events:count(&c,"weekly_learning_action_events")?,
         decision_review_events:count(&c,"decision_review_events")?,
+        market_context_events:count(&c,"market_context_events")?,
         attachments:info.attachment_count,
         original_backup_untouched:true,
     })
@@ -297,7 +300,7 @@ pub fn import_into_empty(paths:&AppPaths,archive:&Path,expected_archive_sha:&str
            count(c,"candidate_source_type_correction_events")?!=confirmed.source_type_correction_events||
            count(c,"candidate_source_price_correction_events")?!=confirmed.source_price_correction_events||
            count(c,"weekly_learning_action_events")?!=confirmed.weekly_learning_action_events||
-           count(c,"decision_review_events")?!=confirmed.decision_review_events{
+           count(c,"decision_review_events")?!=confirmed.decision_review_events||count(c,"market_context_events")?!=confirmed.market_context_events{
             return Err(AppError::Validation(
               "Package C post-install record counts disagree with verified B preview; rollback required".into()));
         }
@@ -552,6 +555,7 @@ mod isolated_transfer_tests {
            INSERT INTO trade_reviews(review_id,trade_id,status,created_at,updated_at,completed_at,decision_quality)
              VALUES ('review1','t1','COMPLETED','2026-11-22','2026-11-22','2026-11-22','C'),
                     ('review2','t2','COMPLETED','2026-11-22','2026-11-22','2026-11-22','A');
+           DROP TABLE market_context_events;
            DROP TABLE decision_review_events;
            DROP TABLE weekly_learning_action_events;
            DROP TABLE initial_risk_correction_events;

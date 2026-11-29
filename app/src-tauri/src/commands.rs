@@ -1150,3 +1150,8 @@ pub fn import_package_b_demo_backup(app:AppHandle,backup_path:String,expected_ar
     let paths=AppPaths::from_app(&app)?;
     crate::demo_transfer::import_into_empty(&paths,&PathBuf::from(backup_path),&expected_archive_sha256)
 }
+
+#[tauri::command]
+pub fn list_market_context(app:AppHandle,session_id:String)->Result<Vec<crate::market_context::ContextEvent>,AppError>{let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;crate::market_context::list(&conn,&session_id)}
+#[tauri::command]
+pub fn save_market_context(app:AppHandle,input:crate::market_context::ContextInput)->Result<crate::market_context::ContextEvent,AppError>{let paths=AppPaths::from_app(&app)?;let mut conn=db::open_database(&paths.database())?;crate::market_context::save(&mut conn,input)}

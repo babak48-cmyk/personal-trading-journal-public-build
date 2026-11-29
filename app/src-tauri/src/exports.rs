@@ -36,6 +36,7 @@ fn verify_export_audit_chains(conn:&Connection)->Result<(),AppError>{
     source_type_corrections::verify_all_source_correction_chains(conn)?;
     source_price_corrections::verify_all(conn)?;
     crate::decision_reviews::verify_all(conn)?;
+    crate::market_context::verify_all(conn)?;
     Ok(())
 }
 

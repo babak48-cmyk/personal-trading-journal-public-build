@@ -27,7 +27,7 @@ export type BackupInfo = { backup_version: number; created_at_utc: string; schem
 export type RestoreResult = { restored_from: string; safety_backup: string; integrity: string; restored_at_utc: string };
 export type DemoTransferPreview = {
   source_schema_version:number;target_schema_version:number;database_sha256:string;archive_sha256:string;
-  sessions:number;trades:number;zones:number;decisions:number;plan_revisions:number;evidence_events:number;risk_snapshots:number;fills:number;reviews:number;correction_events:number;initial_risk_correction_events:number;source_type_correction_events:number;source_price_correction_events:number;weekly_learning_action_events:number;decision_review_events:number;
+  sessions:number;trades:number;zones:number;decisions:number;plan_revisions:number;evidence_events:number;risk_snapshots:number;fills:number;reviews:number;correction_events:number;initial_risk_correction_events:number;source_type_correction_events:number;source_price_correction_events:number;weekly_learning_action_events:number;decision_review_events:number;market_context_events:number;
   attachments:number;original_backup_untouched:boolean;
 };
 
@@ -367,6 +367,8 @@ export const localApi = {
 
   listWeeklyActions: (weekStart:string,filterSnapshotJson:string) => invoke<WeeklyActionEvent[]>('list_weekly_actions',{weekStart,filterSnapshotJson}),
   saveWeeklyAction: (input:SaveWeeklyActionInput) => invoke<WeeklyActionEvent>('save_weekly_action',{input}),
+  listMarketContext: (sessionId:string) => invoke<MarketContextEvent[]>('list_market_context',{sessionId}),
+  saveMarketContext: (input:MarketContextInput) => invoke<MarketContextEvent>('save_market_context',{input}),
   listDecisionReviews: (decisionId:string) => invoke<DecisionReviewEvent[]>('list_decision_reviews',{decisionId}),
   saveDecisionReview: (input:SaveDecisionReviewInput) => invoke<DecisionReviewEvent>('save_decision_review',{input}),
   listDecisionReasonAnalytics: (filter:JournalFilter={}) => invoke<DecisionReasonAnalyticsRow[]>('list_decision_reason_analytics',{filter}),  listDecisionOnlyAnalytics: (filter:JournalFilter={}) => invoke<DecisionOnlyAnalyticsRow[]>('list_decision_only_analytics',{filter}),
@@ -383,3 +385,6 @@ export const localApi = {
   exportJournalCsv: (filter:JournalFilter={}) => invoke<ExportResult>('export_journal_csv',{filter}),
   openExportFolder: () => invoke<void>('open_export_folder'),
 };
+
+export type MarketContextInput={session_id:string;observed_at:string;structure:string|null;volatility:string|null;phase:string|null;news:string|null;note:string|null;previous_event_id:string|null};
+export type MarketContextEvent=MarketContextInput&{event_id:string;recorded_at:string};

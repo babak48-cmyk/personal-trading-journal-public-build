@@ -53,7 +53,8 @@ fn validate_archived_sqlite(db_bytes:&[u8], declared_schema:u32)->Result<(),AppE
     if db::schema_version(&conn)?!=declared_schema {
         return Err(AppError::Validation("backup manifest schema differs from archived SQLite schema".into()));
     }
-    if declared_schema==16 { crate::decision_reviews::verify_all(&conn)?; }
+    if declared_schema>=16 { crate::decision_reviews::verify_all(&conn)?; }
+    if declared_schema>=17 { crate::market_context::verify_all(&conn)?; }
     Ok(())
 }
 
@@ -160,6 +161,7 @@ pub fn restore_to_staging(paths: &AppPaths, backup_path: &Path) -> Result<PathBu
     crate::source_type_corrections::verify_all_source_correction_chains(&conn)?;
     crate::source_price_corrections::verify_all(&conn)?;
     crate::decision_reviews::verify_all(&conn)?;
+    crate::market_context::verify_all(&conn)?;
     drop(conn);
     guard.0 = None;
     Ok(staging)
@@ -274,6 +276,7 @@ where F:FnOnce(&rusqlite::Connection)->Result<(),AppError> {
         crate::source_type_corrections::verify_all_source_correction_chains(&conn)?;
         crate::source_price_corrections::verify_all(&conn)?;
     crate::decision_reviews::verify_all(&conn)?;
+    crate::market_context::verify_all(&conn)?;
         postcheck(&conn)?;
         Ok(integrity)
     })();
