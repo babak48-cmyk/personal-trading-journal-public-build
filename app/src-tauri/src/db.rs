@@ -2,7 +2,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension};
 use crate::error::AppError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 15;
+pub const CURRENT_SCHEMA_VERSION: u32 = 16;
 const MIGRATION_001: &str = include_str!("../migrations/001_initial.sql");
 const MIGRATION_002: &str = include_str!("../migrations/002_decision_workflow.sql");
 const MIGRATION_003: &str = include_str!("../migrations/003_execution_core.sql");
@@ -18,6 +18,7 @@ const MIGRATION_012: &str = include_str!("../migrations/012_weekly_learning_acti
 const MIGRATION_013: &str = include_str!("../migrations/013_initial_risk_corrections.sql");
 const MIGRATION_014: &str = include_str!("../migrations/014_candidate_source_type_corrections.sql");
 const MIGRATION_015: &str = include_str!("../migrations/015_candidate_source_price_corrections.sql");
+const MIGRATION_016: &str = include_str!("../migrations/016_decision_review_events.sql");
 
 // Refuse newer databases before changing connection journal settings or running
 // migrations. An older installer must never operate against a newer schema.
@@ -155,6 +156,13 @@ pub(crate) fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.execute("UPDATE schema_meta SET schema_version=15 WHERE id=1", [])?;
         tx.commit()?;
     }
+    let version: u32 = conn.query_row("SELECT schema_version FROM schema_meta WHERE id=1", [], |r| r.get(0))?;
+    if version < 16 {
+        let tx=conn.unchecked_transaction()?;
+        tx.execute_batch(MIGRATION_016).map_err(|_|AppError::Migration(16))?;
+        tx.execute("UPDATE schema_meta SET schema_version=16 WHERE id=1", [])?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -206,7 +214,7 @@ mod custom_field_schema_tests {
         let before_sessions:i64 = conn.query_row("SELECT count(*) FROM sessions",[],|r|r.get(0)).unwrap();
         let before_trades:i64 = conn.query_row("SELECT count(*) FROM trades",[],|r|r.get(0)).unwrap();
         migrate(&conn).unwrap();
-        assert_eq!(schema_version(&conn).unwrap(),15);
+        assert_eq!(schema_version(&conn).unwrap(),CURRENT_SCHEMA_VERSION);
         assert_eq!(conn.query_row("SELECT session_date FROM sessions WHERE session_id='s-test'",[],|r|r.get::<_,String>(0)).unwrap(),"2026-10-15");
         assert_eq!(conn.query_row("SELECT direction FROM trades WHERE trade_id='t-test'",[],|r|r.get::<_,String>(0)).unwrap(),"LONG");
         assert_eq!(conn.query_row("SELECT price,commission FROM execution_fills WHERE execution_id='fill-test'",[],|r|Ok((r.get::<_,f64>(0)?,r.get::<_,f64>(1)?))).unwrap(),before_fill);
@@ -215,7 +223,7 @@ mod custom_field_schema_tests {
         assert_eq!(integrity_check(&conn).unwrap(),"ok");
         assert_eq!(foreign_key_violation_count(&conn).unwrap(),0);
         migrate(&conn).unwrap();
-        assert_eq!(schema_version(&conn).unwrap(),15);
+        assert_eq!(schema_version(&conn).unwrap(),CURRENT_SCHEMA_VERSION);
     }
     #[test]
     fn custom_field_schema_v9_transaction_failure_rolls_back_on_disposable_v8() {
@@ -306,7 +314,7 @@ mod audited_correction_migration_gate_tests {
             [],|r|r.get(0)).unwrap();
         assert_eq!(new_tables,0);
         migrate(&conn).unwrap();
-        assert_eq!(schema_version(&conn).unwrap(),15);
+        assert_eq!(schema_version(&conn).unwrap(),CURRENT_SCHEMA_VERSION);
         assert_eq!(conn.query_row("SELECT price FROM execution_fills WHERE execution_id='f'",[],|r|r.get::<_,f64>(0)).unwrap(),5000.0);
         assert_eq!(integrity_check(&conn).unwrap(),"ok");
         assert_eq!(foreign_key_violation_count(&conn).unwrap(),0);
@@ -349,7 +357,7 @@ mod setup_playbook_v11_migration_tests {
            "SELECT COUNT(*) FROM sqlite_master WHERE name='setup_playbook_details'",[],|r|r.get(0)).unwrap();
         assert_eq!(details,0);
         migrate(&c).unwrap();
-        assert_eq!(schema_version(&c).unwrap(),15);
+        assert_eq!(schema_version(&c).unwrap(),CURRENT_SCHEMA_VERSION);
         let saved:String=c.query_row("SELECT setup_version_id FROM setup_versions WHERE setup_id='original-setup'",[],
             |r|r.get(0)).unwrap();
         assert_eq!(saved,"original-version");
@@ -393,11 +401,11 @@ mod weekly_action_schema_v12_tests {
     fn v11_package_b_session_survives_v12_migration_idempotently(){
         let c=v11_database();
         migrate(&c).unwrap();
-        assert_eq!(schema_version(&c).unwrap(),15);
+        assert_eq!(schema_version(&c).unwrap(),CURRENT_SCHEMA_VERSION);
         assert_eq!(c.query_row("SELECT session_date FROM sessions WHERE session_id='s'",[],|r|r.get::<_,String>(0)).unwrap(),"2026-11-22");
         assert_eq!(c.query_row("SELECT count(*) FROM weekly_learning_action_events",[],|r|r.get::<_,i64>(0)).unwrap(),0);
         migrate(&c).unwrap();
-        assert_eq!(schema_version(&c).unwrap(),15);
+        assert_eq!(schema_version(&c).unwrap(),CURRENT_SCHEMA_VERSION);
         assert_eq!(integrity_check(&c).unwrap(),"ok");
         assert_eq!(foreign_key_violation_count(&c).unwrap(),0);
     }
@@ -418,7 +426,7 @@ mod weekly_action_schema_v12_tests {
         assert_eq!(table_count,0);
         assert_eq!(c.query_row("SELECT COUNT(*) FROM sessions",[],|r|r.get::<_,i64>(0)).unwrap(),1);
         migrate(&c).unwrap();
-        assert_eq!(schema_version(&c).unwrap(),15);
+        assert_eq!(schema_version(&c).unwrap(),CURRENT_SCHEMA_VERSION);
         assert_eq!(integrity_check(&c).unwrap(),"ok");
     }
 }
@@ -474,9 +482,9 @@ mod initial_risk_schema_v13_tests {
         let original:f64=c.query_row("SELECT risk_dollars FROM risk_snapshots WHERE risk_snapshot_id='r'",[],|r|r.get(0)).unwrap();
         assert_eq!(original,100.0);
         migrate(&c).unwrap();
-        assert_eq!(schema_version(&c).unwrap(),15);
+        assert_eq!(schema_version(&c).unwrap(),CURRENT_SCHEMA_VERSION);
         migrate(&c).unwrap();
-        assert_eq!(schema_version(&c).unwrap(),15);
+        assert_eq!(schema_version(&c).unwrap(),CURRENT_SCHEMA_VERSION);
         assert_eq!(c.query_row("SELECT risk_dollars FROM risk_snapshots WHERE risk_snapshot_id='r'",[],|r|r.get::<_,f64>(0)).unwrap(),100.0);
         assert_eq!(integrity_check(&c).unwrap(),"ok");
         assert_eq!(foreign_key_violation_count(&c).unwrap(),0);
@@ -540,9 +548,9 @@ mod source_type_schema_v14_tests {
         assert_eq!(created,0);
         assert_eq!(c.query_row("SELECT source_type_id FROM candidate_sources WHERE candidate_source_id='cs'",[],|r|r.get::<_,String>(0)).unwrap(),"source");
         migrate(&c).unwrap();
-        assert_eq!(schema_version(&c).unwrap(),15);
+        assert_eq!(schema_version(&c).unwrap(),CURRENT_SCHEMA_VERSION);
         migrate(&c).unwrap();
-        assert_eq!(schema_version(&c).unwrap(),15);
+        assert_eq!(schema_version(&c).unwrap(),CURRENT_SCHEMA_VERSION);
         assert_eq!(c.query_row("SELECT source_type_id FROM candidate_sources WHERE candidate_source_id='cs'",[],|r|r.get::<_,String>(0)).unwrap(),"source");
         assert_eq!(integrity_check(&c).unwrap(),"ok");
         assert_eq!(foreign_key_violation_count(&c).unwrap(),0);
@@ -599,7 +607,7 @@ mod source_price_schema_v15_tests {
    assert_eq!(c.query_row("SELECT source_price FROM candidate_sources WHERE candidate_source_id='source'",[],|r|r.get::<_,f64>(0)).unwrap(),6999.75);
    migrate(&c).unwrap();
    migrate(&c).unwrap();
-   assert_eq!(schema_version(&c).unwrap(),15);
+   assert_eq!(schema_version(&c).unwrap(),CURRENT_SCHEMA_VERSION);
    assert_eq!(c.query_row("SELECT source_price FROM candidate_sources WHERE candidate_source_id='source'",[],|r|r.get::<_,f64>(0)).unwrap(),6999.75);
    assert_eq!(c.query_row("SELECT reference_price FROM candidate_revisions WHERE candidate_revision_id='rev'",[],|r|r.get::<_,f64>(0)).unwrap(),7000.0);
    assert_eq!(integrity_check(&c).unwrap(),"ok");
@@ -625,5 +633,28 @@ mod future_schema_release_tests {
         assert!(err.to_string().contains("newer than supported"));
         assert_eq!(std::fs::read(&path).unwrap(), original);
         std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod decision_review_migration_tests {
+    use super::*;
+    #[test]
+    fn v15_upgrade_preserves_decision_and_rolls_back_failed_review_migration() {
+        let c=Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE schema_meta(id INTEGER PRIMARY KEY,schema_version INTEGER NOT NULL); INSERT INTO schema_meta VALUES(1,15);").unwrap();
+        for sql in [MIGRATION_001,MIGRATION_002,MIGRATION_003,MIGRATION_004,MIGRATION_005,MIGRATION_006,MIGRATION_007,MIGRATION_008,MIGRATION_009,MIGRATION_010,MIGRATION_011,MIGRATION_012,MIGRATION_013,MIGRATION_014,MIGRATION_015]{c.execute_batch(sql).unwrap();}
+        c.execute_batch("INSERT INTO workspaces(workspace_id,name,created_at) VALUES('w','Demo','2026-11-29');
+          INSERT INTO instruments(instrument_id,workspace_id,symbol,tick_size,point_value) VALUES('i','w','ES',0.25,50);
+          INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at) VALUES('s','w','i','2026-11-29','DEMO','2026-11-29','DRAFT','2026-11-29','2026-11-29');
+          INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,reason_code) VALUES('d','s','2026-11-29T00:00:00Z','MISSED','HESITATION');").unwrap();
+        { let tx=c.unchecked_transaction().unwrap();tx.execute_batch(MIGRATION_016).unwrap();assert!(tx.execute("INSERT INTO nonexistent_table VALUES(1)",[]).is_err()); }
+        assert_eq!(schema_version(&c).unwrap(),15);
+        assert_eq!(c.query_row("SELECT count(*) FROM sqlite_master WHERE name='decision_review_events'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        migrate(&c).unwrap();migrate(&c).unwrap();
+        assert_eq!(schema_version(&c).unwrap(),16);
+        assert_eq!(c.query_row("SELECT reason_code FROM candidate_decisions WHERE decision_id='d'",[],|r|r.get::<_,String>(0)).unwrap(),"HESITATION");
+        assert_eq!(integrity_check(&c).unwrap(),"ok");
+        assert_eq!(foreign_key_violation_count(&c).unwrap(),0);
     }
 }
