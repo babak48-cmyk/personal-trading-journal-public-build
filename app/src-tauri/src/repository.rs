@@ -2311,8 +2311,8 @@ pub struct DecisionHistoricalPlan {
 #[derive(Debug, Serialize, Clone)]
 pub struct DecisionHistoricalZone {
     pub revision_number:i64,
-    pub directional_intent:String,
-    pub price_mode:String,
+    pub directional_intent:Option<String>,
+    pub price_mode:Option<String>,
     pub price_from:Option<f64>,
     pub price_to:Option<f64>,
     pub reference_price:Option<f64>,
