@@ -35,6 +35,7 @@ fn verify_export_audit_chains(conn:&Connection)->Result<(),AppError>{
     initial_risk_corrections::verify_all_initial_risk_correction_chains(conn)?;
     source_type_corrections::verify_all_source_correction_chains(conn)?;
     source_price_corrections::verify_all(conn)?;
+    crate::decision_reviews::verify_all(conn)?;
     Ok(())
 }
 
@@ -173,6 +174,23 @@ pub fn export_html(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)
       html.push_str("<tr><td colspan='5'>No recorded decision reason groups for the selected date/instrument filters.</td></tr>");
     }
     html.push_str("</tbody></table>");
+    html.push_str("<h3>Independent opportunity assessments and observed market context</h3><p>Latest recorded assessment and latest recorded context are selected independently per original decision. UNKNOWN is an explicit assessment; UNASSESSED means no validity assessment was recorded. Context is retrospective text, not a classified market regime. Date/instrument scope only; no hypothetical profit.</p>");
+    let cases:Vec<_>=reason_rows.iter().flat_map(|g|g.cases.iter().map(move |c|(g,c))).collect();
+    let unique:std::collections::HashSet<_>=cases.iter().map(|(_,c)|c.decision_id.as_str()).collect();
+    if cases.len()!=unique.len() || cases.len() as i64!=no_trade_total+missed_total {
+        return Err(AppError::Validation("Independent assessment export membership mismatch".into()));
+    }
+    html.push_str("<table><thead><tr><th>Decision type</th><th>VALID</th><th>INVALID</th><th>UNKNOWN</th><th>UNASSESSED</th><th>Context recorded</th><th>Total</th></tr></thead><tbody>");
+    for kind in ["NO_TRADE","MISSED"] {
+        let members:Vec<_>=cases.iter().filter(|(g,_)|g.decision_type==kind).collect();
+        let count=|state:&str|members.iter().filter(|(_,c)|c.latest_validity.as_deref().unwrap_or("UNASSESSED")==state).count();
+        html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}/{}</td><td>{}</td></tr>",kind,count("VALID"),count("INVALID"),count("UNKNOWN"),count("UNASSESSED"),members.iter().filter(|(_,c)|c.latest_observed_context.is_some()).count(),members.len(),members.len()));
+    }
+    html.push_str("</tbody></table><table><thead><tr><th>Date</th><th>Instrument</th><th>Decision</th><th>Decision ID</th><th>Latest assessment</th><th>Latest observed context</th><th>Observation time</th></tr></thead><tbody>");
+    for (g,c) in cases {
+        html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",esc_html(&g.session_date),esc_html(&g.instrument_symbol),esc_html(&g.decision_type),esc_html(&c.decision_id),esc_html(c.latest_validity.as_deref().unwrap_or("UNASSESSED")),esc_html(c.latest_observed_context.as_deref().unwrap_or("Not recorded")),esc_html(c.latest_observed_at.as_deref().unwrap_or("UNKNOWN"))));
+    }
+    html.push_str("</tbody></table>");
     html.push_str("<h2>Custom field answers</h2><p>Current field titles, including inactive definitions. Planning/Zone values are as recorded by Decision time; execution and review values are retrospective. Missing answers are unavailable, not zero. Decision-only rows use date/instrument filters only.</p><table><thead><tr><th>Record type</th><th>Record ID</th><th>Field ID</th><th>Current label</th><th>Stage</th><th>Timing</th><th>Owner ID</th><th>Answer event ID</th><th>Recorded at</th><th>Answer</th></tr></thead><tbody>");
     for row in &rows{
         for value in custom_trade_answers(conn,&custom_fields,&row.trade_id,row.decision_occurred_at.as_deref())?{
@@ -304,7 +322,7 @@ pub fn export_decision_csv(conn:&Connection,paths:&AppPaths,filter:JournalFilter
             csv_cell(&format!("'{}",s))
         }else{csv_cell(s)}
     }
-    let mut out=String::from("decision_id,session_id,candidate_id,decision_type,occurred_at,session_date,instrument,reason_code,reason_note,custom_field_answers_json\n");
+    let mut out=String::from("decision_id,session_id,candidate_id,decision_type,occurred_at,session_date,instrument,reason_code,reason_note,custom_field_answers_json,latest_independent_validity,latest_observed_context,latest_observed_at,independent_review_history_json\n");
     for (id,session,candidate,kind,at,code,note,date,instrument) in &rows{
         let mut answers=Vec::new();
         for field in &fields{
@@ -317,7 +335,10 @@ pub fn export_decision_csv(conn:&Connection,paths:&AppPaths,filter:JournalFilter
             answers.push(ExportCustomAnswer{field_id:field.field_id.clone(),current_label:field.label.clone(),stage:field.stage.clone(),active:field.active,
                 timing:"AT_OR_BEFORE_DECISION".into(),owner_id,answer});
         }
-        let vals=[safe_text(id),safe_text(session),safe_text(candidate.as_deref().unwrap_or("")),csv_cell(kind),safe_text(at),safe_text(date),safe_text(instrument),safe_text(code.as_deref().unwrap_or("")),safe_text(note.as_deref().unwrap_or("")),csv_cell(&serde_json::to_string(&answers)?)];
+        let review_history=crate::decision_reviews::list(conn,id)?;
+        let latest_validity=review_history.iter().rev().find_map(|e|e.validity.as_deref()).unwrap_or("UNASSESSED");
+        let latest_context=review_history.iter().rev().find(|e|e.observed_context.is_some());
+        let vals=[safe_text(id),safe_text(session),safe_text(candidate.as_deref().unwrap_or("")),csv_cell(kind),safe_text(at),safe_text(date),safe_text(instrument),safe_text(code.as_deref().unwrap_or("")),safe_text(note.as_deref().unwrap_or("")),csv_cell(&serde_json::to_string(&answers)?),csv_cell(latest_validity),safe_text(latest_context.and_then(|e|e.observed_context.as_deref()).unwrap_or("")),safe_text(latest_context.and_then(|e|e.observed_at.as_deref()).unwrap_or("")),csv_cell(&serde_json::to_string(&review_history)?)];
         out.push_str(&vals.join(","));out.push('\n');
     }
     fs::create_dir_all(&paths.exports)?;
@@ -394,6 +415,7 @@ mod decision_only_html_export_tests{
           backups:root.join("backups"),exports:root.join("exports"),
           logs:root.join("logs"),root:root.clone()
         };
+        crate::decision_reviews::save(&mut conn,crate::decision_reviews::SaveDecisionReviewInput{decision_id:"missed".into(),validity:Some("UNKNOWN".into()),validity_reason:None,observed_context:Some("<Observed sweep>".into()),observed_at:None,evidence_ids:vec![],based_on_event_id:None}).unwrap();
         let report=export_html(&conn,&paths,JournalFilterInput{
           instrument_symbol:Some("ES".into()),..JournalFilterInput::default()
         }).unwrap();
@@ -423,6 +445,11 @@ mod decision_only_html_export_tests{
         assert!(html.contains("answer-zero"));
         assert!(html.contains("Not recorded / unavailable"));
         assert!(csv.contains("answer-zero"));
+        assert!(html.contains("&lt;Observed sweep&gt;"));
+        assert!(html.contains("UNASSESSED"));
+        assert!(csv.contains("independent_review_history_json"));
+        assert!(csv.contains("<Observed sweep>"));
+        assert!(csv.contains("UNKNOWN")&&csv.contains("UNASSESSED"));
         let no_line=csv.lines().find(|line|line.starts_with("\"no\",")).unwrap();
         let missed_line=csv.lines().find(|line|line.starts_with("\"missed\",")).unwrap();
         assert!(no_line.contains("answer-zero"));
