@@ -42,6 +42,29 @@ pub fn save(conn:&mut Connection,input:SaveDecisionReviewInput)->Result<Decision
  tx.execute("INSERT INTO decision_review_events(review_event_id,decision_id,recorded_at_utc,actor,validity,validity_reason,observed_context,observed_at,evidence_refs_json,based_on_event_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![event.review_event_id,event.decision_id,event.recorded_at_utc,event.actor,event.validity,event.validity_reason,event.observed_context,event.observed_at,serde_json::to_string(&event.evidence_ids)?,event.based_on_event_id])?;
  tx.commit()?;Ok(event)
 }
+/// Validate every persisted review chain, including JSON evidence ownership.
+/// Read-only: never repair or infer missing history during backup/restore.
+pub fn verify_all(conn:&Connection)->Result<(),AppError>{
+ let mut q=conn.prepare("SELECT DISTINCT decision_id FROM decision_review_events")?;
+ let ids=q.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
+ for id in ids{
+  let (session,candidate)=owner(conn,&id)?;
+  let mut previous:Option<String>=None;
+  for event in list(conn,&id)?{
+   if event.based_on_event_id!=previous || event.actor!="LOCAL_USER" || DateTime::parse_from_rfc3339(&event.recorded_at_utc).is_err() || event.validity.as_deref().is_some_and(|v|!matches!(v,"VALID"|"INVALID"|"UNKNOWN")) || (event.validity.is_none()&&event.observed_context.is_none()) || (matches!(event.validity.as_deref(),Some("VALID"|"INVALID"))&&event.validity_reason.as_ref().map_or(true,|v|v.trim().is_empty())) || (event.validity.is_none()&&event.validity_reason.is_some()) || event.observed_context.as_ref().is_some_and(|v|v.trim().is_empty()) || event.observed_at.as_ref().is_some_and(|v|event.observed_context.is_none()||DateTime::parse_from_rfc3339(v).is_err()){
+    return Err(AppError::Validation("Invalid decision review history chain".into()));
+   }
+   let mut seen=std::collections::HashSet::new();
+   if event.evidence_ids.len()>100{return Err(AppError::Validation("Too many decision review evidence references".into()));}
+   for evidence in &event.evidence_ids{
+    let valid:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM evidence_observations WHERE evidence_id=?1 AND session_id=?2 AND candidate_id=?3 AND trade_id IS NULL)",params![evidence,session,candidate],|r|r.get(0))?;
+    if !seen.insert(evidence)||!valid{return Err(AppError::Validation("Invalid decision review evidence ownership".into()));}
+   }
+   previous=Some(event.review_event_id);
+  }
+ }
+ Ok(())
+}
 #[cfg(test)]
 mod tests{
  use super::*;
@@ -53,6 +76,7 @@ mod tests{
  let mut req=SaveDecisionReviewInput{decision_id:"d".into(),validity:Some("VALID".into()),validity_reason:Some("Recorded reclaim and risk criteria met".into()),observed_context:None,observed_at:None,evidence_ids:vec!["foreign".into()],based_on_event_id:None};
  assert!(save(&mut c,req.clone()).is_err());req.evidence_ids=vec!["private".into()];assert!(save(&mut c,req.clone()).is_err());req.evidence_ids=vec!["e".into()];let first=save(&mut c,req.clone()).unwrap();assert!(save(&mut c,req.clone()).is_err());
  req.based_on_event_id=Some(first.review_event_id);req.validity=None;req.validity_reason=None;req.observed_context=Some("Observed rejection".into());req.observed_at=Some("2020-01-01T10:00:00Z".into());save(&mut c,req).unwrap();
- let events=list(&c,"d").unwrap();assert_eq!(events.len(),2);assert_eq!(events[0].validity.as_deref(),Some("VALID"));assert!(events[1].validity.is_none());assert!(list(&c,"t").is_err());assert!(c.execute("DELETE FROM decision_review_events",[]).is_err());assert_eq!(c.query_row("SELECT decision_type FROM candidate_decisions WHERE decision_id='d'",[],|r|r.get::<_,String>(0)).unwrap(),"MISSED");
+ let events=list(&c,"d").unwrap();assert_eq!(events.len(),2);assert_eq!(events[0].validity.as_deref(),Some("VALID"));assert!(events[1].validity.is_none());verify_all(&c).unwrap();assert!(list(&c,"t").is_err());assert!(c.execute("DELETE FROM decision_review_events",[]).is_err());assert_eq!(c.query_row("SELECT decision_type FROM candidate_decisions WHERE decision_id='d'",[],|r|r.get::<_,String>(0)).unwrap(),"MISSED");
+ c.execute_batch("DROP TRIGGER decision_review_no_update; UPDATE decision_review_events SET evidence_refs_json=\'[\"foreign\"]\' WHERE validity=\'VALID\';").unwrap();assert!(verify_all(&c).is_err());
  }
 }

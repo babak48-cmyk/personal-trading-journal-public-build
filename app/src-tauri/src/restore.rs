@@ -53,6 +53,7 @@ fn validate_archived_sqlite(db_bytes:&[u8], declared_schema:u32)->Result<(),AppE
     if db::schema_version(&conn)?!=declared_schema {
         return Err(AppError::Validation("backup manifest schema differs from archived SQLite schema".into()));
     }
+    if declared_schema==16 { crate::decision_reviews::verify_all(&conn)?; }
     Ok(())
 }
 
@@ -158,6 +159,7 @@ pub fn restore_to_staging(paths: &AppPaths, backup_path: &Path) -> Result<PathBu
     crate::initial_risk_corrections::verify_all_initial_risk_correction_chains(&conn)?;
     crate::source_type_corrections::verify_all_source_correction_chains(&conn)?;
     crate::source_price_corrections::verify_all(&conn)?;
+    crate::decision_reviews::verify_all(&conn)?;
     drop(conn);
     guard.0 = None;
     Ok(staging)
@@ -271,6 +273,7 @@ where F:FnOnce(&rusqlite::Connection)->Result<(),AppError> {
         crate::initial_risk_corrections::verify_all_initial_risk_correction_chains(&conn)?;
         crate::source_type_corrections::verify_all_source_correction_chains(&conn)?;
         crate::source_price_corrections::verify_all(&conn)?;
+    crate::decision_reviews::verify_all(&conn)?;
         postcheck(&conn)?;
         Ok(integrity)
     })();
@@ -338,6 +341,28 @@ mod backup_integrity_tests {
     use super::*;
     use zip::{write::SimpleFileOptions, ZipWriter};
 
+    #[test]
+    fn v16_review_history_backup_restore_roundtrip_preserves_original_and_events(){
+        let root=std::env::temp_dir().join(format!("ptj-v16-review-{}",uuid::Uuid::new_v4()));
+        let make=|root:PathBuf|{let p=AppPaths{data:root.join("data"),attachments:root.join("attachments"),backups:root.join("backups"),exports:root.join("exports"),logs:root.join("logs"),root};for dir in [&p.root,&p.data,&p.attachments,&p.backups,&p.exports,&p.logs]{fs::create_dir_all(dir).unwrap();}p};
+        let source=make(root.join("source"));let target=make(root.join("target"));
+        let mut c=db::open_database(&source.database()).unwrap();
+        c.execute_batch("INSERT INTO workspaces(workspace_id,name,created_at) VALUES('w','Synthetic','now'); INSERT INTO instruments(instrument_id,workspace_id,symbol,tick_size,point_value) VALUES('i','w','ES',0.25,50); INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at) VALUES('s','w','i','2026-11-23','DEMO','now','CLOSED','now','now'); INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction) VALUES('d','s','2026-11-23T08:00:00Z','MISSED','LONG');").unwrap();
+        use crate::decision_reviews::{save,list,SaveDecisionReviewInput};
+        let first=save(&mut c,SaveDecisionReviewInput{decision_id:"d".into(),validity:Some("VALID".into()),validity_reason:Some("Synthetic reason".into()),observed_context:None,observed_at:None,evidence_ids:vec![],based_on_event_id:None}).unwrap();
+        save(&mut c,SaveDecisionReviewInput{decision_id:"d".into(),validity:None,validity_reason:None,observed_context:Some("Synthetic observation".into()),observed_at:Some("2026-11-23T08:00:00Z".into()),evidence_ids:vec![],based_on_event_id:Some(first.review_event_id)}).unwrap();
+        let expected=serde_json::to_value(list(&c,"d").unwrap()).unwrap();drop(c);
+        fs::write(source.attachments.join("synthetic.png"),b"synthetic image").unwrap();
+        let archive=crate::backup::create_backup(&source).unwrap();let bytes=fs::read(&archive).unwrap();
+        let receipt=replace_live_from_backup(&target,&archive).unwrap();assert_eq!(receipt.integrity,"ok");
+        let restored=db::open_database(&target.database()).unwrap();
+        assert_eq!(serde_json::to_value(list(&restored,"d").unwrap()).unwrap(),expected);
+        assert_eq!(restored.query_row("SELECT decision_type FROM candidate_decisions WHERE decision_id='d'",[],|r|r.get::<_,String>(0)).unwrap(),"MISSED");
+        assert!(restored.execute("DELETE FROM decision_review_events",[]).is_err());drop(restored);
+        assert_eq!(fs::read(&archive).unwrap(),bytes);assert_eq!(fs::read(target.attachments.join("synthetic.png")).unwrap(),b"synthetic image");
+        let original=db::open_database(&source.database()).unwrap();assert_eq!(serde_json::to_value(list(&original,"d").unwrap()).unwrap(),expected);drop(original);
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn failing_final_postcopy_check_rolls_back_existing_target_and_preserves_original_archive(){
         let root=std::env::temp_dir().join(format!("ptj-post-restore-rollback-{}",uuid::Uuid::new_v4()));

@@ -39,6 +39,7 @@ pub fn create_backup(paths: &AppPaths) -> Result<PathBuf, AppError> {
     crate::initial_risk_corrections::verify_all_initial_risk_correction_chains(&conn)?;
     crate::source_type_corrections::verify_all_source_correction_chains(&conn)?;
     crate::source_price_corrections::verify_all(&conn)?;
+    crate::decision_reviews::verify_all(&conn)?;
     // Force committed WAL pages into the main database before packaging the file.
     // The app uses a single local database; backups are serialized through this command.
     checkpoint_for_backup(&conn)?;
