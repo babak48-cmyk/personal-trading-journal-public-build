@@ -15,6 +15,7 @@ mod source_price_corrections;
 mod import_readiness;
 mod setup_playbook;
 mod paths;
+mod decision_reviews;
 mod repository;
 mod restore;
 mod weekly_actions;
@@ -245,6 +246,8 @@ pub fn run() {
             commands::get_session_review,
             commands::list_journal_trades,
             commands::list_decision_only_analytics,
+            commands::list_decision_reviews,
+            commands::save_decision_review,
             commands::list_decision_reason_analytics,
             commands::get_analytics_summary,
             commands::list_mistake_summary,
