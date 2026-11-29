@@ -2504,6 +2504,26 @@ function DecisionHeatmap({metrics,scope,rows,openTrade}:{metrics:readonly Weekly
   </section>;
 }
 
+function DecisionCaseAttachments({decisionId}:{decisionId:string}){
+  const [state,setState]=useState<{id:string;items:import('./services/localApi').Attachment[];error:string}|null>(null);
+  const [preview,setPreview]=useState<{id:string;url:string}|null>(null);
+  const current=state?.id===decisionId?state:null;
+  async function load(){
+    try{const items=await localApi.listAttachments('DECISION',decisionId);setState({id:decisionId,items,error:''});}
+    catch(e){setState({id:decisionId,items:[],error:String(e)});}
+  }
+  async function show(id:string){
+    try{setPreview({id,url:await localApi.attachmentDataUrl(id)});}
+    catch(e){setState(prev=>prev?{...prev,error:String(e)}:prev);}
+  }
+  return <details><summary>Original Decision attachments (read-only)</summary>
+    <p className="subtle">Directly attached to this Decision. Attachment stage alone does not establish when the observation occurred.</p>
+    <button onClick={()=>void load()}>Load saved attachments</button>
+    {current?.error&&<p role="alert">{current.error}</p>}
+    {current&& !current.error&&current.items.length===0&&<p>No directly attached files recorded.</p>}
+    {current?.items.map(a=><div className="weeklyBreakdownRow" key={a.attachment_id}><strong>{a.original_filename||'Saved attachment'} · {a.stage}</strong><span>{a.occurred_at||'Observation time unknown'} · {a.caption||'No caption'}</span>{a.media_type?.startsWith('image/')&&<button onClick={()=>void show(a.attachment_id)}>View image</button>}{preview?.id===a.attachment_id&&<img src={preview.url} alt={a.caption||a.original_filename||'Decision attachment'} style={{maxWidth:'100%',maxHeight:'70vh',objectFit:'contain'}}/>}</div>)}
+  </details>;
+}
 function DecisionOnlyCaseCard({item,index,date,symbol,kind}:{item:import('./services/localApi').DecisionReasonCaseRef;index:number;date:string;symbol:string;kind:string}){
   return <div className="weeklyBreakdownRow">
     <strong>{date} · {symbol} · {kind} · Recorded case {index+1}</strong>
@@ -2515,6 +2535,17 @@ function DecisionOnlyCaseCard({item,index,date,symbol,kind}:{item:import('./serv
         <span>Recorded plan alignment: {item.plan_alignment||'Not recorded'}</span>
         <span>Original reason note: {item.reason_note?.trim()?item.reason_note:'Not recorded'}</span>
         <small>These are saved decision attributes, not a retrospective assessment of opportunity validity.</small>
+        <details><summary>Historical Plan at Decision</summary>
+          {item.historical_plan?<div className="weeklyBreakdownRow"><strong>Plan revision {item.historical_plan.revision_number}</strong><span>Planned bias: {item.historical_plan.initial_bias||'UNKNOWN'} · Planned posture: {item.historical_plan.market_posture||'Not recorded'}</span><span>Main scenario: {item.historical_plan.main_scenario||'Not recorded'}</span><span>Alternative scenario: {item.historical_plan.alternative_scenario||'Not recorded'}</span></div>:<p>Decision-time Plan revision unavailable; current Plan is not substituted.</p>}
+        </details>
+        <details><summary>Historical Zone at Decision</summary>
+          {item.historical_zone?<div className="weeklyBreakdownRow"><strong>Zone revision {item.historical_zone.revision_number} · {item.historical_zone.directional_intent}</strong><span>Price: {item.historical_zone.price_mode==='RANGE'?(item.historical_zone.price_from??'UNKNOWN')+' – '+(item.historical_zone.price_to??'UNKNOWN'):(item.historical_zone.reference_price??'UNKNOWN')}</span><span>Level sources: {item.historical_zone.level_sources.map(x=>x.label).join(' · ')||'Not recorded'}</span><span>Zone notes: {item.historical_zone.notes||'Not recorded'}</span></div>:<p>Decision-time Zone revision unavailable; current Zone is not substituted.</p>}
+        </details>
+        <details><summary>Recorded Zone evidence · {item.candidate_evidence?.length??'UNKNOWN'}</summary>
+          <p className="subtle">Candidate-scoped observations only. Later or unknown clocks are not decision-time confirmation. Trade-owned evidence is excluded.</p>
+          {item.candidate_evidence===undefined?<p>Evidence unavailable.</p>:item.candidate_evidence.length===0?<p>No candidate-scoped evidence recorded.</p>:item.candidate_evidence.map(e=><div className="weeklyBreakdownRow" key={e.evidence_id}><strong>{e.label} · {e.role}</strong><span>{e.present?'Present':'Explicitly absent'} · {e.timing==='AT_DECISION'?'At/before Decision':e.timing==='AFTER_DECISION'?'After Decision':'Timing unknown'}</span><span>{e.occurred_at||'Unknown clock'} · {e.note||'No note'}</span></div>)}
+        </details>
+        <DecisionCaseAttachments decisionId={item.decision_id}/>
       </div>
       <details><summary>Original record and revision references</summary><span>Decision ID: {item.decision_id}</span><br/><span>Session ID: {item.session_id}</span><br/><span>Zone ID: {item.candidate_id||'Not recorded'}</span><br/><span>Decision-time Zone revision: {item.based_on_candidate_revision_id||'Not recorded'}</span><br/><span>Decision-time Plan revision: {item.based_on_plan_revision_id||'Not recorded'}</span></details>
     </details>
