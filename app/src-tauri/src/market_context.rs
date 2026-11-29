@@ -17,15 +17,41 @@ pub fn list(conn:&Connection,session:&str)->Result<Vec<ContextEvent>,AppError>{
  Ok(rows.collect::<Result<Vec<_>,_>>()?)
 }
 fn valid_value(v:&Option<String>,allowed:&[&str])->bool{v.as_deref().map_or(true,|x|allowed.contains(&x))}
-fn valid_fields(s:&Option<String>,v:&Option<String>,p:&Option<String>,n:&Option<String>,note:&Option<String>)->bool{
- valid_value(s,&["TREND","RANGE","ROTATION","TRANSITION","OTHER","UNKNOWN"])&&valid_value(v,&["HIGH","NORMAL","LOW","UNKNOWN"])&&valid_value(p,&["OPEN","MID_SESSION","OTHER","UNKNOWN"])&&valid_value(n,&["PRESENT","ABSENT","UNKNOWN"])&&note.as_ref().map_or(true,|x|!x.trim().is_empty()&&x.chars().count()<=2000)&&(s.is_some()||v.is_some()||p.is_some()||n.is_some()||note.is_some())
+fn valid_fields(conn:&Connection,s:&Option<String>,v:&Option<String>,p:&Option<String>,n:&Option<String>,note:&Option<String>,active_only:bool)->Result<bool,AppError>{
+ let has_catalog:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_context_options')",[],|r|r.get(0))?;
+ if !has_catalog{return Ok(valid_value(s,&["TREND","RANGE","ROTATION","TRANSITION","OTHER","UNKNOWN"])&&valid_value(v,&["HIGH","NORMAL","LOW","UNKNOWN"])&&valid_value(p,&["OPEN","MID_SESSION","OTHER","UNKNOWN"])&&valid_value(n,&["PRESENT","ABSENT","UNKNOWN"])&&valid_note(s,v,p,n,note));}
+ for (dimension,value) in [("structure",s),("volatility",v),("phase",p),("news",n)]{
+  if let Some(key)=value{let known:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM market_context_options WHERE dimension=?1 AND option_key=?2 AND (?3=0 OR active=1))",params![dimension,key,active_only],|r|r.get(0))?;if !known{return Ok(false);}}
+ }
+ Ok(valid_note(s,v,p,n,note))
+}
+fn valid_note(s:&Option<String>,v:&Option<String>,p:&Option<String>,n:&Option<String>,note:&Option<String>)->bool{
+ note.as_ref().map_or(true,|x|!x.trim().is_empty()&&x.chars().count()<=2000)&&(s.is_some()||v.is_some()||p.is_some()||n.is_some()||note.is_some())
+}
+#[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
+pub struct ContextOption{pub dimension:String,pub option_key:String,pub label:String,pub active:bool,pub builtin:bool}
+pub fn options(conn:&Connection)->Result<Vec<ContextOption>,AppError>{
+ let mut q=conn.prepare("SELECT dimension,option_key,label,active,builtin FROM market_context_options ORDER BY dimension,builtin DESC,rowid")?;
+ let rows=q.query_map([],|r|Ok(ContextOption{dimension:r.get(0)?,option_key:r.get(1)?,label:r.get(2)?,active:r.get(3)?,builtin:r.get(4)?}))?;
+ Ok(rows.collect::<Result<Vec<_>,_>>()?)
+}
+pub fn add_option(conn:&Connection,dimension:&str,label:&str)->Result<ContextOption,AppError>{
+ let label=label.trim();
+ if !["structure","volatility","phase","news"].contains(&dimension)||label.is_empty()||label.chars().count()>100||label.chars().any(char::is_control){return Err(AppError::Validation("Invalid context option dimension or label".into()));}
+ let key=uuid::Uuid::new_v4().to_string();
+ conn.execute("INSERT INTO market_context_options(dimension,option_key,label) VALUES(?1,?2,?3)",params![dimension,key,label])?;
+ Ok(ContextOption{dimension:dimension.into(),option_key:key,label:label.into(),active:true,builtin:false})
+}
+pub fn set_option_active(conn:&Connection,dimension:&str,key:&str,active:bool)->Result<(),AppError>{
+ if conn.execute("UPDATE market_context_options SET active=?3 WHERE dimension=?1 AND option_key=?2 AND builtin=0",params![dimension,key,active])?!=1{return Err(AppError::Validation("Unknown or protected context option".into()));}Ok(())
 }
 pub fn save(conn:&mut Connection,input:ContextInput)->Result<ContextEvent,AppError>{
  let note=input.note.map(|n|n.trim().to_string()).filter(|n|!n.is_empty());
- if !valid_fields(&input.structure,&input.volatility,&input.phase,&input.news,&note){return Err(AppError::Validation("Invalid or empty observed market context".into()));}
+ 
  let observed=DateTime::parse_from_rfc3339(&input.observed_at).map_err(|_|AppError::Validation("Observation requires time with UTC offset".into()))?;
  let now=Utc::now();if observed.with_timezone(&Utc)>now{return Err(AppError::Validation("Observation cannot be in the future".into()));}
  let tx=conn.transaction()?;
+ if !valid_fields(&tx,&input.structure,&input.volatility,&input.phase,&input.news,&note,true)?{return Err(AppError::Validation("Invalid, inactive or empty observed market context".into()));}
  let (status,opened_at):(String,String)=tx.query_row("SELECT status,opened_at FROM sessions WHERE session_id=?1",[&input.session_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
  if status!="ACTIVE"{return Err(AppError::Validation("Live context capture requires an active Session".into()));}
  let opened=DateTime::parse_from_rfc3339(&opened_at).map_err(|_|AppError::Validation("Session opening time unavailable; context capture cannot verify observation bounds".into()))?;
@@ -50,7 +76,7 @@ pub fn verify_all(conn:&Connection)->Result<(),AppError>{
   let mut previous=None;
   for e in list(conn,&session)?{
    let observed=DateTime::parse_from_rfc3339(&e.observed_at);let recorded=DateTime::parse_from_rfc3339(&e.recorded_at);
-   if e.previous_event_id!=previous||!valid_fields(&e.structure,&e.volatility,&e.phase,&e.news,&e.note)||!matches!((observed,recorded),(Ok(o),Ok(r)) if o<=r){return Err(AppError::Validation("Invalid market context event chain".into()));}
+   if e.previous_event_id!=previous||!valid_fields(conn,&e.structure,&e.volatility,&e.phase,&e.news,&e.note,false)?||!matches!((observed,recorded),(Ok(o),Ok(r)) if o<=r){return Err(AppError::Validation("Invalid market context event chain".into()));}
    previous=Some(e.event_id);
   }
  }Ok(())
