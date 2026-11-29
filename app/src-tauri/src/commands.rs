@@ -1155,3 +1155,10 @@ pub fn import_package_b_demo_backup(app:AppHandle,backup_path:String,expected_ar
 pub fn list_market_context(app:AppHandle,session_id:String)->Result<Vec<crate::market_context::ContextEvent>,AppError>{let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;crate::market_context::list(&conn,&session_id)}
 #[tauri::command]
 pub fn save_market_context(app:AppHandle,input:crate::market_context::ContextInput)->Result<crate::market_context::ContextEvent,AppError>{let paths=AppPaths::from_app(&app)?;let mut conn=db::open_database(&paths.database())?;crate::market_context::save(&mut conn,input)}
+
+#[tauri::command]
+pub fn list_market_context_options(app:AppHandle)->Result<Vec<crate::market_context::ContextOption>,AppError>{let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;crate::market_context::options(&conn)}
+#[tauri::command]
+pub fn add_market_context_option(app:AppHandle,dimension:String,label:String)->Result<crate::market_context::ContextOption,AppError>{let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;crate::market_context::add_option(&conn,&dimension,&label)}
+#[tauri::command]
+pub fn set_market_context_option_active(app:AppHandle,dimension:String,key:String,active:bool)->Result<(),AppError>{let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;crate::market_context::set_option_active(&conn,&dimension,&key,active)}
