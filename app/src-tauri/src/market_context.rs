@@ -26,8 +26,10 @@ pub fn save(conn:&mut Connection,input:ContextInput)->Result<ContextEvent,AppErr
  let observed=DateTime::parse_from_rfc3339(&input.observed_at).map_err(|_|AppError::Validation("Observation requires time with UTC offset".into()))?;
  let now=Utc::now();if observed.with_timezone(&Utc)>now{return Err(AppError::Validation("Observation cannot be in the future".into()));}
  let tx=conn.transaction()?;
- let status:String=tx.query_row("SELECT status FROM sessions WHERE session_id=?1",[&input.session_id],|r|r.get(0))?;
+ let (status,opened_at):(String,String)=tx.query_row("SELECT status,opened_at FROM sessions WHERE session_id=?1",[&input.session_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
  if status!="ACTIVE"{return Err(AppError::Validation("Live context capture requires an active Session".into()));}
+ let opened=DateTime::parse_from_rfc3339(&opened_at).map_err(|_|AppError::Validation("Session opening time unavailable; context capture cannot verify observation bounds".into()))?;
+ if observed<opened{return Err(AppError::Validation("Observation cannot precede Session opening".into()));}
  let history=list(&tx,&input.session_id)?;
  if history.last().map(|e|&e.event_id)!=input.previous_event_id.as_ref(){return Err(AppError::Validation("Context history changed; reload before capture".into()));}
  let event=ContextEvent{event_id:uuid::Uuid::new_v4().to_string(),session_id:input.session_id,observed_at:observed.to_rfc3339(),recorded_at:now.to_rfc3339(),structure:input.structure,volatility:input.volatility,phase:input.phase,news:input.news,note,previous_event_id:input.previous_event_id};
@@ -59,9 +61,10 @@ mod tests{
  #[test]
  fn preserves_snapshots_and_rejects_stale_append(){
  let mut c=Connection::open_in_memory().unwrap();
- c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE sessions(session_id TEXT PRIMARY KEY,status TEXT); INSERT INTO sessions VALUES('s','ACTIVE');").unwrap();
+ c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE sessions(session_id TEXT PRIMARY KEY,status TEXT,opened_at TEXT); INSERT INTO sessions VALUES('s','ACTIVE','2020-01-01T00:00:00Z');").unwrap();
  c.execute_batch(include_str!("../migrations/017_market_context_events.sql")).unwrap();
  let mut input=ContextInput{session_id:"s".into(),observed_at:"2020-01-01T00:00:00Z".into(),structure:Some("TREND".into()),volatility:None,phase:None,news:None,note:None,previous_event_id:None};
+ let mut too_early=input.clone();too_early.observed_at="2019-12-31T23:59:59Z".into();assert!(save(&mut c,too_early).is_err());
  let first=save(&mut c,input.clone()).unwrap();assert!(save(&mut c,input.clone()).is_err());input.previous_event_id=Some(first.event_id.clone());input.structure=Some("RANGE".into());let second=save(&mut c,input).unwrap();assert_eq!(list(&c,"s").unwrap(),vec![first,second]);verify_all(&c).unwrap();assert!(c.execute("DELETE FROM market_context_events",[]).is_err());assert!(at_decision(&c,"s",Some("2021-01-01T00:00:00Z")).unwrap().is_none());assert!(at_decision(&c,"s",None).unwrap().is_none());assert_eq!(at_decision(&c,"s",Some("9999-01-01T00:00:00Z")).unwrap().unwrap().structure.as_deref(),Some("RANGE"));
  }
 }
