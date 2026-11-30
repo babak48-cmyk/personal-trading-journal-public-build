@@ -1,3 +1,16 @@
+## PTJ-SET3-WINDOWS-DECISION-REVIEW-READBACK-FAIL-2026-11-30
+
+PUBLIC Windows evidence delta, 23:15 Sydney. Tested baseline source e1a9f6b0e2c790499d5e1cc6e6824b434adb7325, CI 46243107390 SUCCESS as previously verified. Prior docs checkpoint 9d43e1affd61bc6a4cc0ae5f37fa9267f1bb9f00. No source changes, merge or PRIVATE modifications.
+
+- CTX-03 explicit Discard draft: user confirmed button existed and worked; retain earlier restart recovery PASS and missing visible navigation warning FAIL.
+- DEC-REV-01: Independent opportunity assessments panel located below weekly learning. Initially both available weeks displayed zero NO_TRADE/MISSED. User created one synthetic NO_TRADE decision in Test Zone 1, Session 2026-11-28 ES, reason CONTRADICTING_EVIDENCE. Screenshot verified one original NO_TRADE, zero MISSED, UNASSESSED 1/1, no hypothetical P&L assigned. Original decision inspection works.
+- User reported saving UNKNOWN with reason Test assessment - insufficient evidence. Subsequent screenshots showed UNKNOWN 0/1 and UNASSESSED 1/1, including after leaving/re-entering Analyze. Read-only inspection explicitly directs append review via Recorded decision reasons. In that path, Load / refresh saved review history still displayed Latest recorded assessment: UNASSESSED and no visible saved review event (latest screenshot 23:14). FAIL for expected end-to-end review readback; actual write receipt, persistence and root cause UNKNOWN. Do not assume data lost or purely analytics bug. No duplicate append requested. Investigate actual save path/acknowledgment, immutable decision identity, retrieval and report consistency in next corrective package. MISSED review and additional DEC-REV-01 assertions remain NOT RUN, not PASS.
+- Existing font-size, alert contrast, navigation and other prior findings retained.
+
+NEXT: continue with ANA-01 chart families using existing test records, then remaining targeted Windows plan cases. No repeated DEC-REV-01 attempts until corrective investigation. Preserve failed/unverified statuses and all prior PASS evidence. Set 3 remains OPEN.
+
+---
+
 ## PTJ-SET3-WINDOWS-CONTEXT-DRAFT-2026-11-30
 
 PUBLIC-only Windows user evidence delta, 20:49 Sydney. Baseline source e1a9f6b0e2c790499d5e1cc6e6824b434adb7325, CI 46243107390 SUCCESS independently retrieved in this chat, Package C isolated DEMO 1.9.6-beta.1. Prior checkpoint 9d0b1b356b85a7266161b6c3067c45dbbccb01a4 (user-supplied commit identifier). No source edits, merge, or PRIVATE changes.
