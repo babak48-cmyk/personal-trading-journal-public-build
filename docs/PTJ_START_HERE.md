@@ -1,3 +1,17 @@
+## PTJ-SET3-WINDOWS-CONTEXT-DRAFT-2026-11-30
+
+PUBLIC-only Windows user evidence delta, 20:49 Sydney. Baseline source e1a9f6b0e2c790499d5e1cc6e6824b434adb7325, CI 46243107390 SUCCESS independently retrieved in this chat, Package C isolated DEMO 1.9.6-beta.1. Prior checkpoint 9d0b1b356b85a7266161b6c3067c45dbbccb01a4 (user-supplied commit identifier). No source edits, merge, or PRIVATE changes.
+
+- EVIDENCE-01: user confirmed ATS Explicitly absent persisted in Recent Evidence and no other evidence was saved. UI persistence PASS; Analyze timing/role and decision attribution remain pending, check with ANA tests.
+- CTX-01: first capture displayed Saved and independently verified; user confirmed two separate snapshots and UNKNOWN vs Not recorded distinction after refresh. Explicit past timestamp succeeded after correcting offset +11 to +11:00. Future timestamp rejected (screenshot). Functional assertions reported PASS; exact Session ownership, Plan comparison and full timestamp/history reconciliation not separately evidenced, retain UNKNOWN where applicable. User explicitly requests prominent red/high-contrast error messages instead of ordinary white text; group with next UX package, including comparable validation errors, without relying on color alone. Do not repeat passed assertions.
+- CTX-02: user confirmed custom Test Structure creation/capture/history, deactivation removes new-selection availability but preserves history, Protected built-ins, and reactivation restores selection. PASS for reported assertions; no need to recreate.
+- CTX-03: user entered Range and Draft Recovery Test without capture; Analyze click left user on Context screen but no visible warning. Navigation prevention PASS as observed; usable guard/warning FAIL, root cause unknown. After closing/reopening same DEMO user confirmed draft and saved data remain: restart recovery PASS. Session/database cross-identity and uncertain-save retry not independently exercised in Windows. Explicit discard/keep flow not yet fully tested. Set 3 remains OPEN.
+- Existing next-release high-priority data/audit/history text sizing FAIL, navigation target highlight, duplicate-option feedback and all other prior open items remain intact.
+
+NEXT: finish CTX-03 by using explicit discard if present, verifying saved history untouched; do not capture the draft or force navigation. If no discard/guard reachable, record BLOCKED/FAIL and proceed safely only after resolving draft. Then DEC-REV-01 and remaining unverified cases in docs/PTJ_SET3_WINDOWS_DEMO_TEST_PLAN_2026-11-29.md; combine Evidence analytics assertion with ANA. Compact checklist, minimal screenshots, no repeat of accepted tests, no source changes during Windows run. No full product acceptance.
+
+---
+
 ## PTJ-SET3-WINDOWS-EVIDENCE-USER-CHECKPOINT-2026-11-30
 
 Simple recovery point for ordinary-chat Windows testing. PUBLIC only: `babak48-cmyk/personal-trading-journal-public-build`. Documentation branch: `docs/ptj-continuity-recovery-2026-11-23`. Development PR #17 remains OPEN, DRAFT, UNMERGED on `feature/ptj-c-transfer-integrity-2026-11-23`; exact source HEAD `e1a9f6b0e2c790499d5e1cc6e6824b434adb7325`. Exact-head CI run 46243107390: COMPLETED / SUCCESS. Installed test target: Package C Isolated DEMO `1.9.6-beta.1`. No code changed; PR source untouched; PRIVATE repository untouched.
