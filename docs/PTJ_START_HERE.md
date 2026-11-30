@@ -1,3 +1,19 @@
+## PTJ-SET3-WINDOWS-EVIDENCE-USER-CHECKPOINT-2026-11-30
+
+Simple recovery point for ordinary-chat Windows testing. PUBLIC only: `babak48-cmyk/personal-trading-journal-public-build`. Documentation branch: `docs/ptj-continuity-recovery-2026-11-23`. Development PR #17 remains OPEN, DRAFT, UNMERGED on `feature/ptj-c-transfer-integrity-2026-11-23`; exact source HEAD `e1a9f6b0e2c790499d5e1cc6e6824b434adb7325`. Exact-head CI run 46243107390: COMPLETED / SUCCESS. Installed test target: Package C Isolated DEMO `1.9.6-beta.1`. No code changed; PR source untouched; PRIVATE repository untouched.
+
+**Last confirmed progress**
+- Safety page showed Package C isolated database path and healthy DB/relations/schema.
+- Resizing/narrowing found no overlap. Review execution timeline remained readable. User confirmed Decision/Trade references were identifiable.
+- Field Manager: duplicate option was rejected, but feedback appeared far from the control (usability issue). Quick-capture destination/adjacent-box target was difficult to identify (user requests clearer target highlight).
+- Fill correction on disposable Trade B: entry commission and fees corrected separately from UNKNOWN to explicit 0; two immutable corrections were visible and original UNKNOWN retained. User closed/reopened the same DEMO and confirmed test data persisted.
+- Initial-risk correction on disposable Trade B: preview initially caught a typed-value/reason mismatch before confirmation; corrected to `250 → 260`, confirmed. Read-back showed one correction and the original snapshot retained.
+- **High-priority usability FAIL:** audit revision/reason/timestamp rows and Risk / stop history are too small to read comfortably. User set in-app text size to maximum; these areas did not enlarge. User explicitly requires actual data, computed values and audit/history text across all similar app areas to be at least one readable size larger; placeholders/examples are excluded. This is a first-priority next-version correction. Previously committed in checkpoint `PTJ-SET3-WINDOWS-AUDIT-READABILITY-HIGH-PRIORITY-2026-11-30` (documentation commit `6c3f2e15e308ec49385b14574fb75f9f0aaab490`).
+- Current test EVIDENCE-01: Quick Evidence was opened from `+ Evidence` on the `Test Zone 1` card; ATS was selected and set to `Explicitly absent`; user saved, closed the form and confirmed the result. Do not recreate this evidence. The status of another unselected type and its representation after refresh/Analyze was not separately reported; verify only that remaining assertion.
+
+**Next action**
+Resume with a concise checklist, minimal screenshots. On the current DEMO session, verify the saved ATS `Explicitly absent` remains visible and an unselected type remains `Not recorded`; then continue only unfinished cases in `PTJ_SET3_WINDOWS_DEMO_TEST_PLAN_2026-11-29.md`. Record PASS/FAIL/BLOCKED/NOT RUN with actual evidence. Set 3 remains OPEN; do not repeat completed tests, change code, merge PR #17, or touch PRIVATE.
+
 ## PTJ-SET3-WINDOWS-AUDIT-READABILITY-HIGH-PRIORITY-2026-11-30
 
 PUBLIC Windows DEMO report and next-release priority. Written from observed Package C isolated DEMO 1.9.6-beta.1 and user's explicit report. Active development PR #17 remains OPEN, DRAFT, UNMERGED on `feature/ptj-c-transfer-integrity-2026-11-23`; exact HEAD `e1a9f6b0e2c790499d5e1cc6e6824b434adb7325`; exact-head GitHub Actions run 46243107390 independently checked COMPLETED / SUCCESS. No source code changed; no PRIVATE repository touched.
