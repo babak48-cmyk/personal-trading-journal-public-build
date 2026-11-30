@@ -1,3 +1,13 @@
+## PTJ-SET3-WINDOWS-DECISION-REVIEW-RETEST-PASS-2026-11-30
+
+PUBLIC-only evidence correction. Baseline source e1a9f6b0e2c790499d5e1cc6e6824b434adb7325; CI 46243107390 SUCCESS previously verified. Supersedes the earlier DEC-REV-01 readback failure classification, not the historical observation. User suspected first save was omitted and requested one controlled retry. Screenshot at 23:23 shows explicit Saved and independently read back. Original Decision unchanged. Latest recorded assessment UNKNOWN, one visible review with reason insufficient evidence. Screenshot at 23:24 confirms original NO_TRADE count 1, UNKNOWN 1/1, UNASSESSED 0/1, VALID and INVALID 0/1, MISSED 0. NO_TRADE append/readback and immediate aggregate update PASS. Initial attempt's cause UNKNOWN; no confirmed persistence defect remains from this evidence. Restart/reentry after successful save, context-only append preservation, future-time rejection for independent review where applicable, MISSED path and remaining untested assertions remain open; do not mark entire DEC-REV-01 accepted.
+
+NEW explicit UX concern: user reports excessive complexity and difficulty finding independent assessment; actual navigation required numerous nested disclosures, scrolling and repeated guidance. Preserve as next-package usability issue: simplify direct access from Analyze to the correct original Decision's independent assessment, retain immutable identity/history and read-only original record. Consider clear save acknowledgment and navigation feedback alongside existing red/high-contrast alerts and readable data/audit typography. No code change authorized by this checkpoint.
+
+NEXT: finish remaining DEC-REV-01 assertions with minimal synthetic data and efficient consolidated instructions, then ANA-01 and remaining plan. Preserve all prior test evidence. No merge, PRIVATE changes, or source edits. Set 3 OPEN.
+
+---
+
 ## PTJ-SET3-WINDOWS-DECISION-REVIEW-READBACK-FAIL-2026-11-30
 
 PUBLIC Windows evidence delta, 23:15 Sydney. Tested baseline source e1a9f6b0e2c790499d5e1cc6e6824b434adb7325, CI 46243107390 SUCCESS as previously verified. Prior docs checkpoint 9d43e1affd61bc6a4cc0ae5f37fa9267f1bb9f00. No source changes, merge or PRIVATE modifications.
