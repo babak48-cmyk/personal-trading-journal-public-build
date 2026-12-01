@@ -151,11 +151,11 @@ pub fn export_html(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)
             r.realized_r.map(|v|format!("{:.2}R",v)).unwrap_or("—".into()),r.net_realized_pnl.map(|v|format!("${:.2}",v)).unwrap_or("—".into()),esc_html(&crate::market_context::display_context(r.observed_market_context.as_ref()))))
     }
     html.push_str("</tbody></table>");
-    html.push_str("<h2>Recorded Trade evidence and timing coverage</h2><p>Same evidence membership as Analytics. Candidate-level observations may be shared; Trade-owned observations belong only to their Trade. Explicit absence is not missing evidence. AFTER_DECISION and UNKNOWN timing do not establish entry confirmation.</p><table><thead><tr><th>Trade ID</th><th>Evidence type ID</th><th>Label</th><th>Role</th><th>Timing relative to original Decision</th><th>Observation</th></tr></thead><tbody>");
+    html.push_str("<h2>Recorded Trade evidence and timing coverage</h2><p>Same evidence membership as Analytics. Candidate-level observations may be shared; Trade-owned observations belong only to their Trade. Explicit absence is not missing evidence. AFTER_DECISION and UNKNOWN timing do not establish entry confirmation.</p><table><thead><tr><th>Trade ID</th><th>Evidence ID</th><th>Evidence type ID</th><th>Label</th><th>Role</th><th>Original observation clock</th><th>Timing relative to original Decision</th><th>Observation</th><th>Owner Trade ID</th><th>Owner Candidate ID</th></tr></thead><tbody>");
     for row in &rows {
-        if row.evidence_refs.is_empty(){html.push_str(&format!("<tr><td>{}</td><td colspan='5'>No linked recorded evidence</td></tr>",esc_html(&row.trade_id)));}
+        if row.evidence_refs.is_empty(){html.push_str(&format!("<tr><td>{}</td><td colspan='9'>No linked recorded evidence</td></tr>",esc_html(&row.trade_id)));}
         for e in &row.evidence_refs{
-            html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",esc_html(&row.trade_id),esc_html(&e.evidence_type_id),esc_html(&e.label),esc_html(&e.role),esc_html(&e.timing),if e.present{"Present"}else{"Explicitly absent"}));
+            html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",esc_html(&row.trade_id),esc_html(&e.evidence_id),esc_html(&e.evidence_type_id),esc_html(&e.label),esc_html(&e.role),esc_html(e.occurred_at.as_deref().unwrap_or("UNKNOWN")),esc_html(&e.timing),if e.present{"Present"}else{"Explicitly absent"},esc_html(e.owner_trade_id.as_deref().unwrap_or("Not Trade-owned")),esc_html(e.owner_candidate_id.as_deref().unwrap_or("Not recorded"))));
         }
     }
     html.push_str("</tbody></table>");
