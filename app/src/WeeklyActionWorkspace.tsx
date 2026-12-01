@@ -1,3 +1,4 @@
+import {JournalIcon} from './JournalIcon';
 import {useEffect,useRef,useState} from 'react';
 import {localApi,type JournalFilter,type WeeklyActionEvent,type SaveWeeklyActionInput} from './services/localApi';
 
@@ -97,11 +98,11 @@ function WeeklyActionWorkspaceScope({weekStart,appliedFilter,suggestedAction}:{
   }
   if(!weekStart)return null;
   return <details className="guidedMore" aria-label="Saved weekly action and follow-up">
-    <summary>Save one weekly improvement and check it next week · optional</summary>
+    <summary><JournalIcon name="review"/>Save one weekly improvement and check it next week · optional</summary>
     <p className="subtle">One explicit personal commitment for the selected Monday week and applied filters. Follow-ups append new events; saved decisions are never overwritten. Suggestions are not validated trading edges.</p>
     <p className="subtle">Week {weekStart} · history is scoped to the currently applied filters. Changing filters may show a different commitment without deleting the original.</p>
     <p><strong>{recoveryScope===null?'Current applied filter history':'Recovered original history (analytics filters unchanged)'}</strong></p>
-    <details><summary>Show exact history scope</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{activeSnapshot}</pre></details>
+    <details><summary><JournalIcon name="details"/>Show exact history scope</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{activeSnapshot}</pre></details>
     {recoveryScope!==null&&<button type="button" disabled={busy} onClick={()=>setRecoveryScope(null)}>Return to current applied filter history</button>}
     {otherCommitments.length>0&&<div className="weeklyBreakdown"><strong>Other saved commitments for this week</strong>
       {otherCommitments.map(event=><div className="weeklyBreakdownRow" key={event.action_event_id}>
