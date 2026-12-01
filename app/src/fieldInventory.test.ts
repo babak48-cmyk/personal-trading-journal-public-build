@@ -361,3 +361,21 @@ describe('Protected execution and revision presentation bindings',()=>{
   }
  });
 });
+
+describe('Independent context and weekly input inventory',()=>{
+  it('exposes newly inventoried optional controls as pending, not falsely connected',()=>{
+    for(const id of ['context.structure','context.volatility','context.phase','context.news','context.note','weekly.note']){
+      expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('PENDING');
+      expect(isEditableRequirementControl(id)).toBe(false);
+      expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{})).toBe(true);
+    }
+  });
+  it('protects observation clocks, catalog identities and weekly scope recovery',()=>{
+    for(const id of ['context.clock','context.offset','context.optionDimension','context.optionName','weekly.commitment','weekly.followUp','weekly.separateScope']){
+      expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('PROTECTED');
+      expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{},true)).toBe(true);
+    }
+    expect(duplicateInventoryIds()).toEqual([]);
+    expect(unknownFormalFieldIds()).toEqual([]);
+  });
+});
