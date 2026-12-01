@@ -1,3 +1,4 @@
+import {JournalIcon} from './JournalIcon';
 import {useEffect,useRef,useState} from 'react';
 import {verifiedSourceTypeReadback} from './nonFillCorrectionReadback';
 import {localApi,type HistoricalSourceReadout,type SourceTypeCorrectionEvent,
@@ -110,7 +111,7 @@ export function AuditedSourceCorrectionPanel({tradeId,readOnly,onApplied}:{
     }finally{saveLock.current=false;if(id===epoch.current)setBusy(false);}
   }
   return <details className="guidedMore" aria-label="Audited historical Level Source type correction">
-    <summary>Correct a recorded Level Source type · immutable historical audit</summary>
+    <summary><JournalIcon name="level"/>Correct a recorded Level Source type · immutable historical audit</summary>
     <p className="subtle">Only use this when the source classification was entered incorrectly. A genuine change of market structure belongs to a later timestamped Zone revision. The original source, Decision revision and timestamps are preserved. This is not entry confirmation.</p>
     {sources===null?<p role="status">{uncertain?'Cannot verify source history; use re-read below.':'Reading saved Level Source history…'}</p>:sources.length===0?
       <p className="subtle">No saved source provenance tied to this Trade's original Decision revision.</p>:<>
