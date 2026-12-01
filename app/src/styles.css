@@ -907,3 +907,27 @@ button .ptjIcon{vertical-align:-.2em;margin-right:.4em;pointer-events:none}
 .appShell .analyticsReturnBar{display:flex;align-items:center;flex-wrap:wrap;gap:.75rem;border-inline-start:4px solid var(--disclosure-blue)}
 .appShell .directDecisionReview .weeklyBreakdownRow{min-width:0;overflow-wrap:anywhere}
 .appShell .directDecisionReview .panelTitle{gap:.75rem}
+
+/* FIX-08 — highlight the actual destination box, not just its outline. */
+.appShell .ptjDestinationPulse:not(.validationFieldError){
+ background-color:#d9f1ff!important;outline:3px solid #087bb8!important;
+ outline-offset:3px;box-shadow:inset 0 0 0 2px #087bb866,0 0 0 4px #087bb833;
+ animation:none
+}
+.appShell[data-theme="dark"] .ptjDestinationPulse:not(.validationFieldError){
+ background-color:#244d65!important;outline-color:#8bd8ff!important;color:#f3f9ff;
+ box-shadow:inset 0 0 0 2px #8bd8ff88,0 0 0 4px #8bd8ff33
+}
+.appShell .ptjDestinationPulse.validationFieldError{outline:3px solid #c62828!important;outline-offset:3px;animation:none}
+.appShell .validationFieldError::after{font-size:.95rem;font-weight:750;line-height:1.45}
+.appShell .requiredNavigator,.appShell .validationSummary,.appShell .draftNavigationGuard{
+ border:2px solid #b3261e;background:#fff0ef;color:#8d1c17;
+ border-radius:.65rem;padding:.8rem;line-height:1.5
+}
+.appShell[data-theme="dark"] :is(.requiredNavigator,.validationSummary,.draftNavigationGuard){
+ background:#402527;color:#ffd5d2;border-color:#ff9089
+}
+.appShell .draftNavigationGuard{margin:.8rem 1rem}
+.appShell .draftNavigationGuard .rowActions{justify-content:flex-start;flex-wrap:wrap;margin:.5rem 0 0}
+.appShell .contextDraftNotice{padding:.8rem;margin:.65rem 0;border:2px solid var(--disclosure-amber);border-radius:.6rem;background:var(--surface-soft);color:var(--text)}
+@media(prefers-reduced-motion:reduce){.appShell .ptjDestinationPulse{animation:none!important;transition:none!important}}
