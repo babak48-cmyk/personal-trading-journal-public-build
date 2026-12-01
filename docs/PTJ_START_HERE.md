@@ -1,3 +1,9 @@
+# PTJ-CORRECTIVE-WINDOWS-PACK1-PASS-2026-12-02
+
+User reports consolidated DEMO installed and W01–W06 all PASS: font scaling, actual risk/history readability, semantic colored icons, Analytics organization, chart presentation, resize. User acceptance of these scoped observations only; not all FIX-02–05 assertions (data parity, deterministic positive samples, theme coverage remain as applicable). No repeat absent technical necessity. Installer hash and isolated database identity/backup not independently verified on user's machine. No write/restore/transfer tests until isolation safeguards confirmed. NEXT: read-only Safety identity and Analytics trade/decision navigation; then guarded weekly and Field Manager tests on confirmed isolated DEMO only. Preserve prior ledger and remaining requirements.
+
+---
+
 # PTJ-CORRECTIVE-CONSOLIDATED-DEMO-CI-PASS-2026-12-02
 
 Date: 2026-12-02 Australia/Sydney. PUBLIC PR #17 unmerged. Authorized branch feature/ptj-c-transfer-integrity-2026-11-23.
