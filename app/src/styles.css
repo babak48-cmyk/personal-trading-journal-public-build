@@ -867,3 +867,27 @@ button .ptjIcon{vertical-align:-.2em;margin-right:.4em;pointer-events:none}
  .appShell .analyticsOrdered .analyticsBarItem .analyticsBarTrack{grid-column:auto;grid-row:auto}
  .appShell .analyticsChart{padding:.65rem}
 }
+
+/* FIX-05: actual semantic SVG strokes, not identical colored boxes.
+   Keep native disclosure marker and visible text for accessible non-color cues. */
+.appShell{
+ --disclosure-blue:#245d9b;--disclosure-purple:#7650a2;--disclosure-teal:#08766e;
+ --disclosure-amber:#87590c;--disclosure-red:#a53b43;--disclosure-green:#236b45;
+ --disclosure-neutral:#526475
+}
+.appShell[data-theme="dark"]{
+ --disclosure-blue:#90bfff;--disclosure-purple:#c7a8f5;--disclosure-teal:#78dacf;
+ --disclosure-amber:#f2cb78;--disclosure-red:#ffa1a8;--disclosure-green:#83dfad;
+ --disclosure-neutral:#c2cfdb
+}
+.appShell summary>.ptjIcon,.appShell .analyticsSectionNav .ptjIcon,.appShell #analytics-learning h3>.ptjIcon{
+ width:1.45em;height:1.45em;vertical-align:-.35em;margin-inline-end:.45em;
+ background:none;box-shadow:none;border:0;padding:0;float:none;
+ color:var(--disclosure-neutral);flex-shrink:0
+}
+.appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-analytics,.ptjIcon-result,.ptjIcon-session,.ptjIcon-plan,.ptjIcon-distance){color:var(--disclosure-blue)}
+.appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-evidence,.ptjIcon-level,.ptjIcon-zone,.ptjIcon-setup){color:var(--disclosure-purple)}
+.appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-pending,.ptjIcon-screenshot,.ptjIcon-restore){color:var(--disclosure-teal)}
+.appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-safety,.ptjIcon-rule,.ptjIcon-checklist,.ptjIcon-missed){color:var(--disclosure-amber)}
+.appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-stop,.ptjIcon-risk){color:var(--disclosure-red)}
+.appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-review,.ptjIcon-save,.ptjIcon-closed){color:var(--disclosure-green)}
