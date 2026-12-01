@@ -1,3 +1,4 @@
+import {JournalIcon} from './JournalIcon';
 import {useEffect,useRef,useState} from 'react';
 import {auditedFillCorrectionEditable} from './auditedCorrectionReadiness';
 import {verifiedFillCorrectionReadback,verifiedFillCorrectionPreview} from './fillCorrectionReadback';
@@ -147,7 +148,7 @@ export function AuditedFillCorrectionPanel({
   }
 
   return <details className="guidedMore">
-    <summary>Correct a recorded Fill / immutable audit history{history?.length?' · '+history.length+' correction(s)':''}</summary>
+    <summary><JournalIcon name="restore"/>Correct a recorded Fill / immutable audit history{history?.length?' · '+history.length+' correction(s)':''}</summary>
     <p className="subtle">Historical entry mistake only — not a new market event, stop move or Plan revision. Original Fill and every past correction remain recorded. This section never changes a Fill in place.</p>
     {history===null&&<p role="status">Audit history not verified yet. Historical corrections are disabled until the history can be read successfully.</p>}
     <button type="button" disabled={busy||saving.current} onClick={()=>void reloadAuditHistory()}>Re-read immutable Fill audit history</button>
