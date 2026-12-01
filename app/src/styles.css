@@ -941,3 +941,14 @@ button .ptjIcon{vertical-align:-.2em;margin-right:.4em;pointer-events:none}
 .appShell .optionFeedback-success{color:#205738;background:#e7f6ec;border-color:#43815b}
 .appShell[data-theme="dark"] .optionFeedback-error{color:#ffd5d2;background:#402527;border-color:#ff9089}
 .appShell[data-theme="dark"] .optionFeedback-success{color:#b6f0cc;background:#203b2b;border-color:#83dfad}
+
+/* FIX-11: milestone completion is distinct from repeatable stage availability. */
+.appShell .journeyAvailable{border-style:solid;border-color:var(--border);background:var(--surface)}
+.appShell .journeyAvailable>span{background:var(--surface-muted);color:var(--text)}
+.appShell .journeyAvailable.journeyActivePage{border-color:var(--disclosure-blue);outline:2px solid var(--disclosure-blue);background:var(--surface-soft)}
+.appShell .journeyAvailable.journeyActivePage>span{background:var(--disclosure-blue);color:var(--surface)}
+.appShell .journeyStep b,.appShell .journeyStep small{white-space:normal;overflow-wrap:anywhere}
+.appShell .savedDecisionRecord summary strong>.ptjIcon{width:1.3em;height:1.3em;vertical-align:-.25em;margin-inline-end:.35em}
+.appShell .savedDecisionRecord .ptjIcon-entry{color:var(--disclosure-blue)}
+.appShell .savedDecisionRecord .ptjIcon-noTrade{color:var(--disclosure-amber)}
+.appShell .savedDecisionRecord .ptjIcon-missed{color:var(--disclosure-purple)}
