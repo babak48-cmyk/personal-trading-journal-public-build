@@ -11,11 +11,13 @@ import {localApi, type TradeDetail, type FillCorrectionField,
  * before explicit user confirmation and a transactional append-only write.
  */
 export function AuditedFillCorrectionPanel({
-  trade, readOnly, onApplied,
+  trade, readOnly, onApplied, fieldText={},
 }:{
-  trade:TradeDetail; readOnly:boolean;
+  trade:TradeDetail; readOnly:boolean; fieldText?:Record<string,{label?:string;help?:string}>;
   onApplied:(updated:TradeDetail)=>void;
 }){
+  const labelFor=(id:string,fallback:string)=>fieldText[id]?.label?.trim()||fallback;
+  const helpFor=(id:string)=>fieldText[id]?.help?<small title={fieldText[id].help}> ⓘ</small>:null;
   const [executionId,setExecutionId]=useState('');
   const [field,setField]=useState<FillCorrectionField>('price');
   const [replacementInput,setReplacementInput]=useState('');
@@ -161,13 +163,13 @@ export function AuditedFillCorrectionPanel({
     </div>)}
     {readOnly&&<p className="subtle" role="status">Editing is unavailable while saved Review verification is pending, a Review is completed, or unsaved Review inputs exist. The audit history remains readable.</p>}
     {editable&&<div className="formGrid">
-      <label>Saved Fill
+      <label>{labelFor('correction.fill.execution',"Saved Fill")}{helpFor('correction.fill.execution')}
         <select value={executionId} disabled={busy} onChange={e=>{invalidate();setExecutionId(e.target.value);setReplacementInput('');setReplacementUnknown(false);}}>
           <option value="">Select original execution…</option>
           {trade.fills.map(f=><option key={f.execution_id} value={f.execution_id}>{f.action} · {f.side} · {f.quantity} @ {f.price} · {f.execution_id.slice(-8)}</option>)}
         </select>
       </label>
-      <label>Recorded field
+      <label>{labelFor('correction.fill.field',"Recorded field")}{helpFor('correction.fill.field')}
         <select value={field} disabled={busy} onChange={e=>{invalidate();setField(e.target.value as FillCorrectionField);setReplacementInput('');setReplacementUnknown(false);}}>
           <option value="price">Price</option>
           <option value="quantity">Quantity</option>
@@ -176,7 +178,7 @@ export function AuditedFillCorrectionPanel({
         </select>
       </label>
       <label>Current effective value <input readOnly value={selected?(current??'UNKNOWN'):''}/></label>
-      <label>Correct replacement
+      <label>{labelFor('correction.fill.replacement',"Correct replacement")}{helpFor('correction.fill.replacement')}
         <input type="number" step="any" value={replacementInput} disabled={busy||replacementUnknown}
           onChange={e=>{invalidate();setReplacementInput(e.target.value);}}
           placeholder="Correct recorded number" />
@@ -184,9 +186,9 @@ export function AuditedFillCorrectionPanel({
       {['commission','fees'].includes(field)&&<label>
         <input type="checkbox" checked={replacementUnknown} disabled={busy}
           onChange={e=>{invalidate();setReplacementUnknown(e.target.checked);}}/>
-        Amount genuinely unknown (not zero)
+        {labelFor('correction.fill.unknown',"Amount genuinely unknown (not zero)")}{helpFor('correction.fill.unknown')}
       </label>}
-      <label>Mandatory correction reason <textarea maxLength={500} rows={2} value={reason}
+      <label>{labelFor('correction.fill.reason',"Mandatory correction reason")}{helpFor('correction.fill.reason')} <textarea maxLength={500} rows={2} value={reason}
         disabled={busy} onChange={e=>{invalidate();setReason(e.target.value);}}
         placeholder="Why was the original entry incorrect?"/></label>
       <div className="rowActions">

@@ -7,9 +7,11 @@ import {localApi,type TradeDetail,type InitialRiskCorrectionRequest,
 /** Audited correction of mistaken INITIAL risk denominator only.
  * Never records a stop move, reinterprets entry or overwrites an original snapshot.
  */
-export function AuditedInitialRiskCorrectionPanel({trade,readOnly,onApplied}:{
-  trade:TradeDetail;readOnly:boolean;onApplied:(updated:TradeDetail)=>void;
+export function AuditedInitialRiskCorrectionPanel({trade,readOnly,onApplied,fieldText={}}:{
+  trade:TradeDetail;readOnly:boolean;fieldText?:Record<string,{label?:string;help?:string}>;onApplied:(updated:TradeDetail)=>void;
 }){
+  const labelFor=(id:string,fallback:string)=>fieldText[id]?.label?.trim()||fallback;
+  const helpFor=(id:string)=>fieldText[id]?.help?<small title={fieldText[id].help}> ⓘ</small>:null;
   const initial=trade.risk_snapshots.find(r=>r.snapshot_type==='INITIAL')??null;
   const [history,setHistory]=useState<InitialRiskCorrectionEvent[]|null>(null);
   const [amount,setAmount]=useState('');
@@ -115,10 +117,10 @@ export function AuditedInitialRiskCorrectionPanel({trade,readOnly,onApplied}:{
       {history===null&&<p role="status">{uncertain?'Risk history unavailable':'Loading saved audit history…'}</p>}
       {readOnly&&<p className="subtle">This trade cannot be edited while verification or other unsaved review inputs are unresolved.</p>}
       {!readOnly&&history!==null&&!uncertain&&<div className="formGrid">
-        <label>Correct recorded initial risk (USD)
+        <label>{labelFor('correction.risk.amount',"Correct recorded initial risk (USD)")}{helpFor('correction.risk.amount')}
           <input type="number" min="0.01" step="any" value={amount} disabled={busy}
             onChange={e=>{clear();setAmount(e.target.value);}} placeholder="Positive dollar risk"/></label>
-        <label>Mandatory reason (historical mistake only)
+        <label>{labelFor('correction.risk.reason',"Mandatory reason (historical mistake only)")}{helpFor('correction.risk.reason')}
           <textarea maxLength={500} rows={2} value={reason} disabled={busy}
             onChange={e=>{clear();setReason(e.target.value);}} placeholder="Explain why the ORIGINAL initial-risk entry was wrong"/></label>
         <button type="button" disabled={busy||!amount.trim()||reason.trim().length<5}

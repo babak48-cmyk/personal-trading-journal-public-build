@@ -14,6 +14,7 @@ import {
   isEditableRequirementControl,
   isWorkflowDraftFieldPresented,
   workflowRequiredMissing,
+  WORKFLOW_TEXT_ONLY_FIELD_IDS,
 } from './fieldInventory';
 
 describe('Field Manager inventory safety', () => {
@@ -386,5 +387,24 @@ describe('Independent context and weekly input inventory',()=>{
     }
     expect(duplicateInventoryIds()).toEqual([]);
     expect(unknownFormalFieldIds()).toEqual([]);
+  });
+});
+
+describe('Independent review and correction/transfer safety',()=>{
+  it('keeps independent observed context editable and required only at review save',()=>{
+    const id='independent.context';
+    expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('CONNECTED');
+    expect(isEditableRequirementControl(id)).toBe(true);
+    expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{[id]:true})).toBe(true);
+    expect(workflowRequiredMissing([id],{[id]:'  '},{[id]:true})).toEqual([id]);
+  });
+  it('never hides historical correction, time, evidence identity or transfer consent controls',()=>{
+    const protectedIds=[...WORKFLOW_TEXT_ONLY_FIELD_IDS.filter(id=>id.startsWith('independent.')||id.startsWith('correction.')),...FIELD_CONTROL_INVENTORY.filter(x=>x.stage==='data-transfer').map(x=>x.id)];
+    expect(protectedIds).toHaveLength(22);
+    for(const id of protectedIds){
+      expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('PROTECTED');
+      expect(isEditableRequirementControl(id)).toBe(false);
+      expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{[id]:true})).toBe(true);
+    }
   });
 });

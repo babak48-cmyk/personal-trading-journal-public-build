@@ -18,7 +18,7 @@ export type InventoryStage =
   | 'session-setup' | 'premarket-plan' | 'zone'
   | 'setup-playbook' | 'plan-revision' | 'live-evidence' | 'decision'
   | 'execution' | 'post-trade-review' | 'session-review'
-  | 'analytics' | 'settings' | 'attachment' | 'market-context' | 'weekly-learning';
+  | 'analytics' | 'settings' | 'attachment' | 'market-context' | 'weekly-learning' | 'independent-review' | 'audited-correction' | 'data-transfer';
 
 export type InventoryEntry = Readonly<{
   id: string;
@@ -140,6 +140,29 @@ export const FIELD_CONTROL_INVENTORY: readonly InventoryEntry[] = [
   entry('weekly.followUp','Factual weekly follow-up','weekly-learning','journal-field',false,undefined,'Append-only follow-up content'),
   entry('weekly.note','Optional factual observation','weekly-learning','journal-field',true,'weekly.note'),
   entry('weekly.separateScope','Create separate commitment for current scope','weekly-learning','conditional-journal-field',false,undefined,'Explicit scope recovery safeguard'),
+  entry("independent.validity","Independent validity","independent-review","conditional-journal-field",false,undefined,"Protected assessment selector; blank means no new assessment"),
+  entry("independent.reason","Assessment reason","independent-review","conditional-journal-field",false,undefined,"Conditionally mandatory for VALID or INVALID"),
+  entry("independent.clock","Observation date and time (optional)","independent-review","conditional-journal-field",false,undefined,"Original observation clock"),
+  entry("independent.offset","UTC offset at observation (required if time entered)","independent-review","conditional-journal-field",false,undefined,"Conditional time interpretation"),
+  entry("independent.evidence","Link saved supporting or contrary evidence","independent-review","conditional-journal-field",false,undefined,"Original evidence identity and role"),
+  entry("independent.context","Actually observed market context","independent-review","journal-field",true,"independent.context",undefined),
+  entry("correction.fill.execution","Saved Fill","audited-correction","conditional-journal-field",false,undefined,"Immutable original execution identity"),
+  entry("correction.fill.field","Recorded field","audited-correction","conditional-journal-field",false,undefined,"Whitelisted correction field"),
+  entry("correction.fill.replacement","Correct replacement","audited-correction","conditional-journal-field",false,undefined,"Effective replacement value, verified by preflight"),
+  entry("correction.fill.unknown","Amount genuinely unknown (not zero)","audited-correction","conditional-journal-field",false,undefined,"Explicit unknown versus zero for costs"),
+  entry("correction.fill.reason","Mandatory correction reason","audited-correction","conditional-journal-field",false,undefined,"Mandatory audit explanation"),
+  entry("correction.risk.amount","Correct recorded initial risk (USD)","audited-correction","conditional-journal-field",false,undefined,"Effective initial risk denominator"),
+  entry("correction.risk.reason","Mandatory reason (historical mistake only)","audited-correction","conditional-journal-field",false,undefined,"Mandatory audit explanation"),
+  entry("correction.source.id","Historical Level Source","audited-correction","conditional-journal-field",false,undefined,"Original source identity"),
+  entry("correction.source.type","Correct source type","audited-correction","conditional-journal-field",false,undefined,"Historical classification correction"),
+  entry("correction.source.reason","Mandatory reason for mistaken recorded classification","audited-correction","conditional-journal-field",false,undefined,"Mandatory audit explanation"),
+  entry("correction.price.id","Historical source","audited-correction","conditional-journal-field",false,undefined,"Original source identity"),
+  entry("correction.price.value","Historically correct source price","audited-correction","conditional-journal-field",false,undefined,"Historical source price only"),
+  entry("correction.price.reason","Reason for original recording mistake","audited-correction","conditional-journal-field",false,undefined,"Mandatory audit explanation"),
+  entry("transfer.packageC.archive","Select verified Package B backup ZIP","data-transfer","conditional-journal-field",false,undefined,"Exact source archive identity"),
+  entry("transfer.packageC.confirm","Package C isolated import confirmation","data-transfer","conditional-journal-field",false,undefined,"Fixed informed consent; cannot customize or conceal"),
+  entry("transfer.demo.archive","Choose verified backup ZIP","data-transfer","conditional-journal-field",false,undefined,"Exact source archive identity"),
+  entry("transfer.demo.confirm","Confirm DEMO-only transfer","data-transfer","conditional-journal-field",false,undefined,"Fixed informed consent; cannot customize or conceal"),
   entry('analytics.from','From date','analytics','analytics-filter',false),
   entry('analytics.to','To date','analytics','analytics-filter',false),
   entry('analytics.instrument','Instrument filter','analytics','analytics-filter',false),
@@ -234,8 +257,8 @@ export function isEditableRequirementControl(id:string):boolean{
 }
 
 /** Controls with an actual form binding; inventory-only fields cannot be toggled yet. */
-export const WORKFLOW_OPTIONAL_FIELD_IDS = ['context.structure','context.volatility','context.phase','context.news','context.note','weekly.note'] as const;
-export const WORKFLOW_TEXT_ONLY_FIELD_IDS = ['context.clock','context.offset','context.optionDimension','context.optionName','weekly.commitment','weekly.followUp','weekly.separateScope'] as const;
+export const WORKFLOW_OPTIONAL_FIELD_IDS = ['context.structure','context.volatility','context.phase','context.news','context.note','weekly.note','independent.context'] as const;
+export const WORKFLOW_TEXT_ONLY_FIELD_IDS = ['context.clock','context.offset','context.optionDimension','context.optionName','weekly.commitment','weekly.followUp','weekly.separateScope','independent.validity','independent.reason','independent.clock','independent.offset','independent.evidence','correction.fill.execution','correction.fill.field','correction.fill.replacement','correction.fill.unknown','correction.fill.reason','correction.risk.amount','correction.risk.reason','correction.source.id','correction.source.type','correction.source.reason','correction.price.id','correction.price.value','correction.price.reason'] as const;
 export const ACTIVE_VISIBILITY_FIELD_IDS = [
   ...WORKFLOW_OPTIONAL_FIELD_IDS,
   'setup.sourceTrade', 'setup.notes', 'setup.evidenceHelp',

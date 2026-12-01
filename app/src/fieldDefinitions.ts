@@ -24,6 +24,7 @@ export type FieldDefinition = {
 };
 
 export const FIELD_DEFINITIONS:FieldDefinition[] = [
+  {id:'independent.context',group:'WeeklyLearning',label:'Actually observed market context',defaultRequirement:'OPTIONAL',systemLocked:false,helpShort:'Record actual retrospective context only when saving an independent review. Do not infer the original Plan.',helpExample:'Observed repeated rejection of the prior range boundary.'},
   {"id":"context.structure","group":"MarketContext","label":"Observed market structure","defaultRequirement":"OPTIONAL","systemLocked":false,"helpShort":"Select the structure actually observed. Explicit Unknown is a valid recorded answer.","helpExample":"RANGE when price rotates inside a defined range."},
   {"id":"context.volatility","group":"MarketContext","label":"Observed volatility","defaultRequirement":"OPTIONAL","systemLocked":false,"helpShort":"Record observed volatility or explicit Unknown; do not infer from the Plan.","helpExample":"HIGH when observed movement is unusually large."},
   {"id":"context.phase","group":"MarketContext","label":"Observed session phase","defaultRequirement":"OPTIONAL","systemLocked":false,"helpShort":"Record the observed session phase or explicit Unknown.","helpExample":"OPEN during the opening phase."},

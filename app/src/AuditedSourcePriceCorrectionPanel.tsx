@@ -5,9 +5,11 @@ import {localApi,type HistoricalSourceReadout,type SourcePriceCorrectionEvent,
  type SourcePriceCorrectionRequest,type SourcePriceCorrectionPreview} from './services/localApi';
 
 /** Historical transcription only; never changes Zone geometry, actual fills or revisions. */
-export function AuditedSourcePriceCorrectionPanel({tradeId,readOnly,onApplied}:{
- tradeId:string;readOnly:boolean;onApplied:()=>void;
+export function AuditedSourcePriceCorrectionPanel({tradeId,readOnly,onApplied,fieldText={}}:{
+ tradeId:string;readOnly:boolean;fieldText?:Record<string,{label?:string;help?:string}>;onApplied:()=>void;
 }){
+  const labelFor=(id:string,fallback:string)=>fieldText[id]?.label?.trim()||fallback;
+  const helpFor=(id:string)=>fieldText[id]?.help?<small title={fieldText[id].help}> ⓘ</small>:null;
  const [sources,setSources]=useState<HistoricalSourceReadout[]|null>(null);
  const [events,setEvents]=useState<SourcePriceCorrectionEvent[]|null>(null);
  const [selected,setSelected]=useState('');
@@ -97,7 +99,7 @@ export function AuditedSourcePriceCorrectionPanel({tradeId,readOnly,onApplied}:{
   <p className="subtle">For an incorrect historical price entry only. A real change of a Zone price belongs in a timestamped Zone revision. Original source, Decision and Zone price range stay intact. Correction does not change P&amp;L or Net R.</p>
   {sources===null?<p role="status">Reading historical source prices…</p>:sources.length===0?
     <p className="subtle">This Trade has no verified Decision-time source snapshot.</p>:<>
-    <label>Historical source
+    <label>{labelFor('correction.price.id',"Historical source")}{helpFor('correction.price.id')}
       <select disabled={busy} value={selected} onChange={e=>{clear();setSelected(e.target.value);setPrice('');}}>
        <option value="">Choose saved source…</option>
        {sources.map(x=><option key={x.candidate_source_id} value={x.candidate_source_id}>
@@ -107,11 +109,11 @@ export function AuditedSourcePriceCorrectionPanel({tradeId,readOnly,onApplied}:{
     </label>
     {active&&<p className="subtle">Original source price: {active.original_source_price??'Not recorded'}; effective: {active.effective_source_price??'Not recorded'}; historical price correction revision: {active.price_correction_revision}. Zone revision ID: {active.candidate_revision_id}</p>}
     {!readOnly&&!uncertain&&active&&<>
-      <label>Historically correct source price
+      <label>{labelFor('correction.price.value',"Historically correct source price")}{helpFor('correction.price.value')}
        <input type="number" step="any" disabled={busy} value={price}
         onChange={e=>{clear();setPrice(e.target.value);}}/>
       </label>
-      <label>Reason for original recording mistake
+      <label>{labelFor('correction.price.reason',"Reason for original recording mistake")}{helpFor('correction.price.reason')}
        <textarea rows={2} maxLength={500} value={reason} disabled={busy}
         onChange={e=>{clear();setReason(e.target.value);}}
         placeholder="Why was the original price wrong, and how was the correct level established?"/>
