@@ -20,8 +20,13 @@ export function zoneIdentity(id:string|null|undefined,label?:string|null):string
   if(!id)return 'Unplanned';
   return label?.trim()?label+' · '+shortRecordId(id):'Zone '+shortRecordId(id);
 }
-export function tradeIdentity(trade:{trade_id:string;direction:string;average_entry?:number|null},zone?:string):string{
-  return 'Trade '+shortRecordId(trade.trade_id)+' · '+trade.direction+(trade.average_entry!=null?' @ '+trade.average_entry:'')+(zone?' · '+zone:'');
+export function tradeIdentity(trade:{trade_id:string;direction:string;average_entry?:number|null;session_trade_number?:number|null;identity?:import('./services/localApi').TradeRecordIdentity},zone?:string):string{
+  const label=zone||trade.identity?.zone_label;
+  return (trade.session_trade_number!=null?'Trade #'+trade.session_trade_number:'Trade')+' · '+trade.direction+(trade.average_entry!=null?' @ '+trade.average_entry:'')+(label?' · '+label:'')+' · Ref '+shortRecordId(trade.trade_id);
+}
+/** Display identity only; every action continues to use the original full ID. */
+export function decisionIdentity(decision:{decision_id:string;decision_type:string;intended_direction?:string|null;reason_note?:string|null;reason_code?:string|null},zone?:string|null):string{
+  return [decision.decision_type,decision.intended_direction,zone,decision.reason_note?.trim()||decision.reason_code,'Ref '+shortRecordId(decision.decision_id)].filter(Boolean).join(' · ');
 }
 
 // Entry errors are owner-specific. Dropping the old owner's presentation never
