@@ -2,11 +2,18 @@ import {useEffect,useRef,useState} from 'react';
 import {localApi,type JournalFilter,type WeeklyActionEvent,type SaveWeeklyActionInput} from './services/localApi';
 
 /** Deliberately optional post-session learning. Never shown during live entry. */
-export function WeeklyActionWorkspace({weekStart,appliedFilter,suggestedAction}:{
+export function WeeklyActionWorkspace(props:{weekStart:string;appliedFilter:JournalFilter;suggestedAction:string}){
+  return <WeeklyActionWorkspaceScope key={props.weekStart+'|'+JSON.stringify(props.appliedFilter)} {...props}/>;
+}
+function WeeklyActionWorkspaceScope({weekStart,appliedFilter,suggestedAction}:{
   weekStart:string;appliedFilter:JournalFilter;suggestedAction:string;
 }){
   const filterSnapshot=JSON.stringify(appliedFilter);
   const [history,setHistory]=useState<WeeklyActionEvent[]|null>(null);
+  const [weekHistory,setWeekHistory]=useState<WeeklyActionEvent[]|null>(null);
+  const [recoveryScope,setRecoveryScope]=useState<string|null>(null);
+  const activeSnapshot=recoveryScope??filterSnapshot;
+  const [allowSeparateCommitment,setAllowSeparateCommitment]=useState(false);
   const [draft,setDraft]=useState('');
   const [followUp,setFollowUp]=useState('');
   const [note,setNote]=useState('');
@@ -16,16 +23,21 @@ export function WeeklyActionWorkspace({weekStart,appliedFilter,suggestedAction}:
   const currentRequest=useRef(0);
   const saveLock=useRef(false);
   const latestScope=useRef('');
-  const scope=weekStart+'|'+filterSnapshot;
-  const commitment=history?.find(event=>event.event_kind==='COMMITMENT')??null;
+  const scope=weekStart+'|'+activeSnapshot;
+  const commitments=history?.filter(event=>event.event_kind==='COMMITMENT')??[];
+  const commitment=commitments[0]??null;
+  const ambiguous=commitments.length>1;
+  const otherCommitments=weekHistory?.filter(event=>event.event_kind==='COMMITMENT'&&!history?.some(row=>row.action_event_id===event.action_event_id))??[];
+  const recoveryRequired=history!==null&&!commitment&&otherCommitments.length>0;
+  const writingBlocked=busy||uncertain||ambiguous||history===null||weekHistory===null||(recoveryRequired&&!allowSeparateCommitment)||(recoveryScope!==null&&!commitment);
 
   useEffect(()=>{
     const request=++currentRequest.current;
     latestScope.current=scope;
-    setHistory(null);setDraft(suggestedAction);setFollowUp('');setNote('');
+    setHistory(null);setWeekHistory(null);setBusy(false);setAllowSeparateCommitment(false);setDraft(suggestedAction);setFollowUp('');setNote('');
     setNotice('');setUncertain(false);
-    localApi.listWeeklyActions(weekStart,filterSnapshot).then(rows=>{
-      if(request===currentRequest.current)setHistory(rows);
+    Promise.all([localApi.listWeeklyActions(weekStart,activeSnapshot),localApi.listWeeklyHistory(weekStart)]).then(([rows,all])=>{
+      if(request===currentRequest.current){setHistory(rows);setWeekHistory(all);}
     }).catch(e=>{
       if(request===currentRequest.current){
         setUncertain(true);
@@ -42,9 +54,9 @@ export function WeeklyActionWorkspace({weekStart,appliedFilter,suggestedAction}:
     const request=++currentRequest.current;
     setBusy(true);
     try{
-      const rows=await localApi.listWeeklyActions(weekStart,filterSnapshot);
+      const [rows,all]=await Promise.all([localApi.listWeeklyActions(weekStart,activeSnapshot),localApi.listWeeklyHistory(weekStart)]);
       if(request!==currentRequest.current)return;
-      setHistory(rows);setUncertain(false);setNotice(rows.length>0
+      setHistory(rows);setWeekHistory(all);setUncertain(false);setNotice(rows.length>0
         ? `Verified ${rows.length} saved weekly event(s) for this week and applied filter scope.`
         : 'Read completed: no saved weekly events match this week and applied filter scope. This does not mean events saved under other filters were deleted. Do not create a replacement until the original scope is checked.');
     }catch(e){if(request===currentRequest.current){setUncertain(true);setNotice('Read-back failed: '+String(e));}}
@@ -52,13 +64,13 @@ export function WeeklyActionWorkspace({weekStart,appliedFilter,suggestedAction}:
   }
 
   async function save(){
-    if(busy||saveLock.current||uncertain||history===null||!weekStart)return;
+    if(writingBlocked||saveLock.current||!weekStart)return;
     const isFollowUp=!!commitment;
     const text=isFollowUp?followUp.trim():draft.trim();
     if(!text){setNotice('Enter one concrete improvement or follow-up first.');return;}
     if(text.length>500||note.length>1000){setNotice('Weekly action exceeds text length limit.');return;}
     const input:SaveWeeklyActionInput={
-      week_start:weekStart,filter_snapshot_json:filterSnapshot,action_text:text,
+      week_start:weekStart,filter_snapshot_json:activeSnapshot,action_text:text,
       event_kind:isFollowUp?'FOLLOW_UP':'COMMITMENT',
       based_on_event_id:commitment?.action_event_id??null,note:note.trim()||null,
     };
@@ -66,13 +78,13 @@ export function WeeklyActionWorkspace({weekStart,appliedFilter,suggestedAction}:
     const request=++currentRequest.current;
     try{
       const result=await localApi.saveWeeklyAction(input);
-      const persisted=await localApi.listWeeklyActions(weekStart,filterSnapshot);
+      const [persisted,all]=await Promise.all([localApi.listWeeklyActions(weekStart,activeSnapshot),localApi.listWeeklyHistory(weekStart)]);
       if(request!==currentRequest.current||latestScope.current!==scope)return;
       if(!persisted.some(row=>row.action_event_id===result.action_event_id&&
         row.event_kind===input.event_kind&&row.action_text===text)){
         throw new Error('New weekly action event could not be independently read back.');
       }
-      setHistory(persisted);setFollowUp('');setNote('');
+      setHistory(persisted);setWeekHistory(all);setFollowUp('');setNote('');
       setNotice('Weekly action saved and independently verified. Prior events remain immutable.');
     }catch(e){
       if(request===currentRequest.current){
@@ -88,24 +100,34 @@ export function WeeklyActionWorkspace({weekStart,appliedFilter,suggestedAction}:
     <summary>Save one weekly improvement and check it next week · optional</summary>
     <p className="subtle">One explicit personal commitment for the selected Monday week and applied filters. Follow-ups append new events; saved decisions are never overwritten. Suggestions are not validated trading edges.</p>
     <p className="subtle">Week {weekStart} · history is scoped to the currently applied filters. Changing filters may show a different commitment without deleting the original.</p>
-    <details><summary>Show exact applied history scope</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(appliedFilter,null,2)}</pre></details>
+    <p><strong>{recoveryScope===null?'Current applied filter history':'Recovered original history (analytics filters unchanged)'}</strong></p>
+    <details><summary>Show exact history scope</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{activeSnapshot}</pre></details>
+    {recoveryScope!==null&&<button type="button" disabled={busy} onClick={()=>setRecoveryScope(null)}>Return to current applied filter history</button>}
+    {otherCommitments.length>0&&<div className="weeklyBreakdown"><strong>Other saved commitments for this week</strong>
+      {otherCommitments.map(event=><div className="weeklyBreakdownRow" key={event.action_event_id}>
+        <strong>{event.action_text}</strong><span>{event.recorded_at_utc}</span>
+        <span style={{overflowWrap:'anywhere'}}>{event.filter_snapshot_json}</span>
+        <button type="button" disabled={busy} onClick={()=>setRecoveryScope(event.filter_snapshot_json)}>Open original commitment history</button>
+      </div>)}</div>}
+    {recoveryRequired&&recoveryScope===null&&<label><input type="checkbox" checked={allowSeparateCommitment} disabled={busy} onChange={e=>setAllowSeparateCommitment(e.target.checked)}/>Create a separate commitment for the current filter scope, not a replacement for another saved commitment.</label>}
+    {ambiguous&&<p role="alert" className="warningBox">Multiple original commitments match this scope. All remain preserved; follow-up writing is blocked until the ambiguity is resolved.</p>}
     {history===null?<div><p role="status">{uncertain?"Saved weekly actions could not be verified. Writes remain blocked.":"Reading saved weekly actions…"}</p><button type="button" disabled={busy} onClick={()=>void reread()}>Re-read saved history</button></div>:<>
-      {history.length===0&&<p role="status">No saved events found for the selected week and applied filters. Other filter scopes are not searched here; do not assume your earlier commitment was erased.</p>}
+      {history.length===0&&<p role="status">No saved events match the selected history scope. Check the other saved commitments above before creating a separate one.</p>}
       {history.length>0&&<div className="weeklyBreakdown">{history.map(event=><div className="weeklyBreakdownRow" key={event.action_event_id}>
         <strong>{event.event_kind==='COMMITMENT'?'Committed improvement':'Follow-up'} · {event.recorded_at_utc}</strong>
         <span>{event.action_text}</span>{event.note&&<small>{event.note}</small>}
         <small>Read-only audit ID {event.action_event_id}</small>
       </div>)}</div>}
-      {!uncertain&&<label>{commitment?'Record factual next-week follow-up':'One actionable weekly improvement'}
+      {!uncertain&&!ambiguous&&<label>{commitment?'Record factual next-week follow-up':'Your weekly improvement (edit the suggestion before saving if needed)'}
         <textarea rows={2} maxLength={500} value={commitment?followUp:draft} disabled={busy}
           onChange={e=>commitment?setFollowUp(e.target.value):setDraft(e.target.value)}/>
       </label>}
-      {!uncertain&&<label>Optional factual observation
+      {!uncertain&&!ambiguous&&<label>Optional factual observation (separate from your improvement)
         <textarea rows={2} maxLength={1000} value={note} disabled={busy} onChange={e=>setNote(e.target.value)}/>
       </label>}
       <div className="rowActions">
-        <button type="button" disabled={busy||uncertain||!(commitment?followUp.trim():draft.trim())}
-          onClick={()=>void save()}>{busy?'Saving…':commitment?'Append follow-up event':'Save one weekly commitment'}</button>
+        <button type="button" disabled={writingBlocked||!(commitment?followUp.trim():draft.trim())}
+          onClick={()=>void save()}>{busy?'Saving…':commitment?'Save follow-up (append to history)':'Save weekly improvement'}</button>
         <button type="button" disabled={busy} onClick={()=>void reread()}>Re-read saved history</button>
       </div>
     </>}
