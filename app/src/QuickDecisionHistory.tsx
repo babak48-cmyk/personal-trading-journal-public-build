@@ -1,4 +1,4 @@
-import {shortRecordId,zoneIdentity} from './workflowDestination';
+import {shortRecordId,zoneIdentity,decisionIdentity} from './workflowDestination';
 import { JournalIcon } from './JournalIcon';
 import type {CandidateDecision} from './services/localApi';
 
@@ -21,8 +21,8 @@ export function DecisionHistoryList({rows,limit=12}:{rows:readonly CandidateDeci
       <details className="savedDecisionRecord" key={d.decision_id}>
         <summary>
           <SavedDecisionTime timestamp={d.occurred_at}/>
-          <strong>{d.decision_type}{d.intended_direction?' · '+d.intended_direction:''}</strong>
-          <span className="savedDecisionReason" title={d.decision_id}>Decision {shortRecordId(d.decision_id)} · {d.reason_note||d.reason_code||d.plan_alignment||'—'}</span>
+          <strong><JournalIcon name={d.decision_type==='MISSED'?'missed':d.decision_type==='NO_TRADE'?'noTrade':'entry'}/>{decisionIdentity(d)}</strong>
+          <span className="savedDecisionReason" title={d.decision_id}>{d.decision_quality?'Quality '+d.decision_quality:'Quality not recorded'} · {d.plan_alignment||'Plan alignment not recorded'}</span>
         </summary>
         <div className="savedDecisionDetails">
           <p><b>Decision ID:</b> <span>{d.decision_id}</span></p>
