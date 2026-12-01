@@ -1,3 +1,4 @@
+import {JournalIcon} from './JournalIcon';
 import {useEffect,useRef,useState} from 'react';
 import {verifiedRiskCorrectionReadback} from './nonFillCorrectionReadback';
 import {localApi,type TradeDetail,type InitialRiskCorrectionRequest,
@@ -102,7 +103,7 @@ export function AuditedInitialRiskCorrectionPanel({trade,readOnly,onApplied}:{
   }
   if(trade.metrics.status!=='CLOSED')return null;
   return <details className="guidedMore" aria-label="Historical initial risk correction and audit">
-    <summary>Correct recorded INITIAL risk (not a Stop Move) · immutable audit</summary>
+    <summary><JournalIcon name="stop"/>Correct recorded INITIAL risk (not a Stop Move) · immutable audit</summary>
     <p className="subtle">Only correct an incorrect historical initial dollar-risk value. A subsequent Stop Move, risk adjustment, Plan revision or price move must be entered through its own lifecycle event, never through this correction. Net P&amp;L is unaffected; net R changes if costs and original risk are known.</p>
     {!initial?<p role="status">No original INITIAL risk snapshot exists for this Trade. No correction possible.</p>:<>
       <p className="subtle">Initial snapshot ID {initial.risk_snapshot_id} · current effective risk {current===null?'Unknown':current.toFixed(2)} · {revision} recorded correction(s)</p>
