@@ -18,7 +18,7 @@ export type InventoryStage =
   | 'session-setup' | 'premarket-plan' | 'zone'
   | 'setup-playbook' | 'plan-revision' | 'live-evidence' | 'decision'
   | 'execution' | 'post-trade-review' | 'session-review'
-  | 'analytics' | 'settings' | 'attachment';
+  | 'analytics' | 'settings' | 'attachment' | 'market-context' | 'weekly-learning';
 
 export type InventoryEntry = Readonly<{
   id: string;
@@ -125,6 +125,21 @@ export const FIELD_CONTROL_INVENTORY: readonly InventoryEntry[] = [
   entry('sessionReview.discipline','Discipline','session-review','journal-field',true,'sessionReview.discipline'),
   entry('attachment.stage','Attachment stage','attachment','attachment-metadata',false,'attachment.stage','Evidence linkage'),
   entry('attachment.caption','Attachment caption','attachment','attachment-metadata',true,'attachment.caption'),
+  // Newer independent snapshot and weekly workflows: inventory before granting any preference.
+  // Optional inputs stay PENDING until their actual presentation and validation contracts are wired.
+  entry('context.structure','Observed market structure','market-context','journal-field',true),
+  entry('context.volatility','Observed volatility','market-context','journal-field',true),
+  entry('context.phase','Observed session phase','market-context','journal-field',true),
+  entry('context.news','Observed news','market-context','journal-field',true),
+  entry('context.note','Other observed context','market-context','journal-field',true),
+  entry('context.clock','Observation date/time','market-context','conditional-journal-field',false,undefined,'Original observation clock; blank means capture now'),
+  entry('context.offset','Observation UTC offset','market-context','conditional-journal-field',false,undefined,'Required for unambiguous explicit observation clock'),
+  entry('context.optionDimension','Context option dimension','market-context','registry-setting',false,undefined,'Catalog dimension identity'),
+  entry('context.optionName','New context option label','market-context','registry-setting',false,undefined,'Catalog creation; historical labels retained'),
+  entry('weekly.commitment','Weekly improvement commitment','weekly-learning','journal-field',false,undefined,'Required content of new weekly commitment; exact filter scope retained'),
+  entry('weekly.followUp','Factual weekly follow-up','weekly-learning','journal-field',false,undefined,'Append-only follow-up content'),
+  entry('weekly.note','Optional factual observation','weekly-learning','journal-field',true),
+  entry('weekly.separateScope','Create separate commitment for current scope','weekly-learning','conditional-journal-field',false,undefined,'Explicit scope recovery safeguard'),
   entry('analytics.from','From date','analytics','analytics-filter',false),
   entry('analytics.to','To date','analytics','analytics-filter',false),
   entry('analytics.instrument','Instrument filter','analytics','analytics-filter',false),
