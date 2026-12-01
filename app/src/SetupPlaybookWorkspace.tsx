@@ -204,7 +204,7 @@ export function SetupPlaybookWorkspace({rows,quickMode,visibility,placements,fie
       <button type="button" disabled={busy||!!uncertainSave} onClick={()=>requestTransition({kind:'new'})}><JournalIcon name="plus"/>New independent Setup</button>
       {selected.is_active&&<button type="button" disabled={busy||!!uncertainSave} onClick={()=>void deactivate()}>Deactivate Setup (preserve history)</button>}
    </div>}
-   {selected&&<details className="guidedMore"><summary>Read immutable v{selected.version_number} evidence priorities</summary>
+   {selected&&<details className="guidedMore"><summary><JournalIcon name="evidence"/>Read immutable v{selected.version_number} evidence priorities</summary>
      <p><strong>{selected.name}</strong> · {selected.is_approved?'Approved':'Draft'} · {selected.created_at}</p>
      {selected.evidence_priorities.map((e,i)=><p key={i}>{e.priority_role}: {e.evidence_label}{e.explanation?' — '+e.explanation:''}</p>)}
      <p className="subtle">Changing the editor and saving produces a NEW version. Old facts and linked trades remain associated with the original version.</p>
@@ -272,7 +272,7 @@ export function SetupPlaybookWorkspace({rows,quickMode,visibility,placements,fie
      <p className="subtle">Only explicitly attributed trades count. This is descriptive, not evidence of profitability; avoid conclusions from small or missing samples.</p>
    </details>}
    {closed.length>0&&versions.some(v=>v.is_approved&&v.is_active)&&<details className="guidedMore">
-     <summary>Link a historical CLOSED trade to an approved Setup version (one-time attribution)</summary>
+     <summary><JournalIcon name="setup"/>Link a historical CLOSED trade to an approved Setup version (one-time attribution)</summary>
      <p className="subtle">This is a retrospective classification, NOT proof that the Setup was known or followed before entry. It does not alter the Decision or Fill history.</p>
      <label>Closed trade
       <select value={linkTradeId} onChange={e=>setLinkTradeId(e.target.value)}>
