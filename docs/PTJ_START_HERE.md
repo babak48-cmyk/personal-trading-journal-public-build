@@ -1,3 +1,9 @@
+# PTJ-UX-STICKY-SIDEBAR-APPROVED-2026-12-02
+
+User explicitly approves UX-STICKY-SIDEBAR: keep main left navigation accessible while scrolling long pages. Prefer minimal CSS sticky positioning, independently scrollable sidebar where necessary, responsive small viewport, preserve document scroll, destination highlight, keyboard access and all draft/navigation guards. No DB changes. Bundle with remaining justified fixes; no standalone installer. Current installed candidate remains 4a17464141580ef482d76cca779c97ee54a2a889, W01–W20 scoped PASS preserved. Continue remaining Windows tests before modifying candidate. Prior proposed status superseded by this approval. No merge/private changes.
+
+---
+
 # PTJ-CORRECTIVE-WINDOWS-PACK4-PASS-2026-12-02
 
 W17–W20 PASS per user: View/Hide options (screenshots show TestChoice with 2 saved/active options), duplicate Option B rejected with visible feedback, independent MISSED review saved with history retained and no new validity assessment, destination highlight explicitly praised. W01–W20 cumulative scoped PASS. New user proposal UX-STICKY-SIDEBAR: keep primary left navigation accessible during long-page scroll (especially Analyze), provided low technical risk. PROPOSED, not yet explicit implementation approval; assess CSS sticky layout, independent sidebar overflow, small viewport, existing scroll/focus and draft guards. Do not change accepted candidate or trigger new installer for proposal alone. NEXT: remaining targeted validation/export evidence parity, cross-scope weekly behavior, workflow status and unresolved ledger; confirm proposal scope before implementation. Preserve all prior PASS and requirements. No merge/private/production mutation.
