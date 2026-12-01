@@ -1,3 +1,9 @@
+# PTJ-CORRECTIVE-WINDOWS-W12-RECOVERED-2026-12-02
+
+W12 PASS, screenshot observed 2026-12-02 07:17 Sydney: week 2026-11-23, Current applied filter history, original commitment "Review closed trades missing eligible net R; check cost and initial-risk records before interpreting performance." Optional note "Check entry and exit costs before review"; recorded_at 2026-11-30T22:11:31.816473700+00:00; audit ID 21e7bd76-0a87-4542-b165-97c9db0fd071. Original event recovered without recreation. Root cause of prior disappearance remains UNKNOWN. Safety screenshots show Package C ISOLATED DEMO title, DEMO session, DB/relations OK, schema v18, 756 KB, fresh successful backup reported by UI in D:\TRADING JURNAL DEMO BACKUP. Exact database path, independent ZIP validation and installed binary hash not established. W01–W12 cumulative scoped PASS. Next W13–16 on isolated test data, preserving original commitment. No restore/transfer. All previous records preserved.
+
+---
+
 # PTJ-CORRECTIVE-WINDOWS-PACK2-PASS-2026-12-02
 
 User reports W07–W11 all PASS: DEMO isolation (user report only; Safety screenshot not received), human-readable Trade identity, return to Analytics with prior scope/location, direct independent Decision review and return. W01–W11 cumulative 11 scoped user-reported PASS. Independent review save not tested. Exact installed hash and local backup still unverified. Do not repeat successful navigation tests. Before writes, obtain exact isolated database path and confirmation of a safe backup; no production data mutation. Next: weekly action persistence, draft guards, independent review save and Field Manager feedback on isolated DEMO. Prior ledger preserved; no final acceptance.
