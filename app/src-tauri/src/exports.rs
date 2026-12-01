@@ -14,6 +14,20 @@ pub struct ExportResult {
 
 fn esc_html(s:&str)->String { s.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;").replace('"',"&quot;") }
 fn csv_cell(s:&str)->String { format!("\"{}\"",s.replace('"',"\"\"")) }
+/// Protect editable text without modifying numeric values or stored data.
+fn safe_text(s:&str)->String{
+    if s.trim_start().starts_with(['=','+','-','@']) || s.starts_with(['\t','\r','\n']){
+        csv_cell(&format!("'{}",s))
+    }else{csv_cell(s)}
+}
+fn filter_snapshot(filter:&JournalFilterInput)->Result<String,AppError>{
+    Ok(serde_json::to_string(&serde_json::json!({
+        "date_from":filter.date_from,"date_to":filter.date_to,"instrument_symbol":filter.instrument_symbol,
+        "direction":filter.direction,"decision_quality":filter.decision_quality,"rule_status":filter.rule_status,
+        "level_source_type_id":filter.level_source_type_id,"evidence_type_id":filter.evidence_type_id,
+        "evidence_timing":filter.evidence_timing
+    }))?)
+}
 
 /// Reports are evidence: never silently replace an earlier export.
 fn write_new_report(path:&Path,bytes:&[u8])->Result<(),AppError>{
@@ -110,7 +124,8 @@ pub fn export_html(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)
     let path:PathBuf=paths.exports.join(format!("TradingJournal_Report_{}_{}.html",created.format("%Y%m%d_%H%M%S"),Uuid::new_v4()));
     let metric=|label:&str,value:String|format!("<div class='m'><span>{}</span><b>{}</b></div>",esc_html(label),esc_html(&value));
     let mut html=String::from("<!doctype html><html><head><meta charset='utf-8'><title>Trading Journal Report</title><style>body{font-family:Arial,sans-serif;margin:32px;color:#1f2937}h1{margin-bottom:4px}.sub{color:#64748b}.metrics{display:flex;flex-wrap:wrap;gap:10px;margin:20px 0}.m{border:1px solid #ddd;border-radius:10px;padding:10px 14px;min-width:120px}.m span{display:block;color:#64748b;font-size:12px}.m b{font-size:20px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px solid #e5e7eb;text-align:left;padding:8px;vertical-align:top}th{background:#f8fafc}.warn{padding:10px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px}</style></head><body>");
-    html.push_str("<h1>Personal Trading Journal</h1><div class='sub'>Readable local export</div><div class='metrics'>");
+    html.push_str("<h1>Personal Trading Journal</h1><div class='sub'>Readable local export</div>");
+    html.push_str(&format!("<p>Applied filter snapshot: <code>{}</code></p><p>Trade filters apply to Trade rows; independent Decisions use date/instrument only.</p><div class='metrics'>",esc_html(&filter_snapshot(&filter)?)));
     html.push_str(&metric("Trades",a.trade_count.to_string()));
     html.push_str(&metric("Closed trades",a.closed_trade_count.to_string()));
     html.push_str(&metric("Known Net P&L / closed",format!("{}/{}",a.eligible_net_pnl_count,a.closed_trade_count)));
@@ -134,6 +149,14 @@ pub fn export_html(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)
             esc_html(&r.session_date),esc_html(&r.instrument_symbol),esc_html(&r.direction),esc_html(&r.status),esc_html(r.candidate_label.as_deref().unwrap_or("—")),
             esc_html(&r.level_sources.join(" · ")),esc_html(r.decision_quality.as_deref().unwrap_or("—")),esc_html(&r.rule_status),esc_html(&r.mistakes.join(" · ")),
             r.realized_r.map(|v|format!("{:.2}R",v)).unwrap_or("—".into()),r.net_realized_pnl.map(|v|format!("${:.2}",v)).unwrap_or("—".into()),esc_html(&crate::market_context::display_context(r.observed_market_context.as_ref()))))
+    }
+    html.push_str("</tbody></table>");
+    html.push_str("<h2>Recorded Trade evidence and timing coverage</h2><p>Same evidence membership as Analytics. Candidate-level observations may be shared; Trade-owned observations belong only to their Trade. Explicit absence is not missing evidence. AFTER_DECISION and UNKNOWN timing do not establish entry confirmation.</p><table><thead><tr><th>Trade ID</th><th>Evidence type ID</th><th>Label</th><th>Role</th><th>Timing relative to original Decision</th><th>Observation</th></tr></thead><tbody>");
+    for row in &rows {
+        if row.evidence_refs.is_empty(){html.push_str(&format!("<tr><td>{}</td><td colspan='5'>No linked recorded evidence</td></tr>",esc_html(&row.trade_id)));}
+        for e in &row.evidence_refs{
+            html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",esc_html(&row.trade_id),esc_html(&e.evidence_type_id),esc_html(&e.label),esc_html(&e.role),esc_html(&e.timing),if e.present{"Present"}else{"Explicitly absent"}));
+        }
     }
     html.push_str("</tbody></table>");
     // Decision-only events are NOT Trades: no fabricated fills, P&L, R or
@@ -188,9 +211,12 @@ pub fn export_html(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)
         html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}/{}</td><td>{}</td></tr>",kind,count("VALID"),count("INVALID"),count("UNKNOWN"),count("UNASSESSED"),members.iter().filter(|(_,c)|c.latest_observed_context.is_some()).count(),members.len(),members.len()));
     }
     html.push_str("</tbody></table><table><thead><tr><th>Date</th><th>Instrument</th><th>Decision</th><th>Decision ID</th><th>Latest assessment</th><th>Latest observed context</th><th>Observation time</th><th>Observed structured context at original Decision</th></tr></thead><tbody>");
-    for (g,c) in cases {
+    for (g,c) in &cases {
         html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",esc_html(&g.session_date),esc_html(&g.instrument_symbol),esc_html(&g.decision_type),esc_html(&c.decision_id),esc_html(c.latest_validity.as_deref().unwrap_or("UNASSESSED")),esc_html(c.latest_observed_context.as_deref().unwrap_or("Not recorded")),esc_html(c.latest_observed_at.as_deref().unwrap_or("UNKNOWN")),esc_html(&crate::market_context::display_context(c.observed_market_context.as_ref()))));
     }
+    html.push_str("</tbody></table>");
+    html.push_str("<h2>Original Decision candidate evidence</h2><p>Candidate-scoped only; no Trade-owned observations. Later or unknown timing is not entry confirmation.</p><table><thead><tr><th>Decision ID</th><th>Evidence ID</th><th>Type ID</th><th>Label</th><th>Role</th><th>Recorded observation clock</th><th>Timing</th><th>Presence</th><th>Note</th></tr></thead><tbody>");
+    for (_,c) in &cases {for e in &c.candidate_evidence{html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",esc_html(&c.decision_id),esc_html(&e.evidence_id),esc_html(&e.evidence_type_id),esc_html(&e.label),esc_html(&e.role),esc_html(e.occurred_at.as_deref().unwrap_or("UNKNOWN")),esc_html(&e.timing),if e.present{"Present"}else{"Explicitly absent"},esc_html(e.note.as_deref().unwrap_or(""))));}}
     html.push_str("</tbody></table>");
     html.push_str("<h2>Custom field answers</h2><p>Current field titles, including inactive definitions. Planning/Zone values are as recorded by Decision time; execution and review values are retrospective. Missing answers are unavailable, not zero. Decision-only rows use date/instrument filters only.</p><table><thead><tr><th>Record type</th><th>Record ID</th><th>Field ID</th><th>Current label</th><th>Stage</th><th>Timing</th><th>Owner ID</th><th>Answer event ID</th><th>Recorded at</th><th>Answer</th></tr></thead><tbody>");
     for row in &rows{
@@ -275,12 +301,13 @@ pub fn export_html(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)
 
 pub fn export_csv(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)->Result<ExportResult,AppError>{
     verify_export_audit_chains(conn)?;
+    let snapshot=filter_snapshot(&filter)?;
     let rows=repository::list_journal_trades(conn,filter)?;
     let custom_fields=crate::custom_fields::list_custom_fields(conn)?;
     fs::create_dir_all(&paths.exports)?;
     let created=Utc::now();
     let path=paths.exports.join(format!("TradingJournal_Trades_{}_{}.csv",created.format("%Y%m%d_%H%M%S"),Uuid::new_v4()));
-    let mut out=String::from("session_date,instrument,direction,status,candidate,level_sources,decision_quality,rule_status,mistakes,realized_r_effective,net_pnl_effective,trade_id,audited_correction_count,audited_corrections_json,audited_initial_risk_correction_count,audited_initial_risk_corrections_json,audited_source_type_correction_count,audited_source_type_corrections_json,audited_source_price_correction_count,audited_source_price_corrections_json,custom_field_answers_json,observed_market_context_at_original_decision\n");
+    let mut out=String::from("session_date,instrument,direction,status,candidate,level_sources,decision_quality,rule_status,mistakes,realized_r_effective,net_pnl_effective,trade_id,audited_correction_count,audited_corrections_json,audited_initial_risk_correction_count,audited_initial_risk_corrections_json,audited_source_type_correction_count,audited_source_type_corrections_json,audited_source_price_correction_count,audited_source_price_corrections_json,custom_field_answers_json,observed_market_context_at_original_decision,evidence_refs_json,evidence_post_decision_count,evidence_unknown_timing_count,pnl_currency,applied_filter_json\n");
     for r in &rows {
         let events=fill_corrections::list_trade_correction_history(conn,&r.trade_id)?;
         let history_json=serde_json::to_string(&events)?;
@@ -290,7 +317,7 @@ pub fn export_csv(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)-
         let source_history_json=serde_json::to_string(&source_events)?;
         let source_price_events=source_price_corrections::list_for_trade(conn,&r.trade_id)?;
         let source_price_history_json=serde_json::to_string(&source_price_events)?;
-        let vals=[csv_cell(&r.session_date),csv_cell(&r.instrument_symbol),csv_cell(&r.direction),csv_cell(&r.status),csv_cell(r.candidate_label.as_deref().unwrap_or("")),csv_cell(&r.level_sources.join(" | ")),csv_cell(r.decision_quality.as_deref().unwrap_or("")),csv_cell(&r.rule_status),csv_cell(&r.mistakes.join(" | ")),r.realized_r.map(|v|v.to_string()).unwrap_or_default(),r.net_realized_pnl.map(|v|v.to_string()).unwrap_or_default(),csv_cell(&r.trade_id),events.len().to_string(),csv_cell(&history_json),risk_events.len().to_string(),csv_cell(&risk_history_json),source_events.len().to_string(),csv_cell(&source_history_json),source_price_events.len().to_string(),csv_cell(&source_price_history_json),csv_cell(&serde_json::to_string(&custom_trade_answers(conn,&custom_fields,&r.trade_id,r.decision_occurred_at.as_deref())?)?),csv_cell(&crate::market_context::display_context(r.observed_market_context.as_ref()))];
+        let vals=[safe_text(&r.session_date),safe_text(&r.instrument_symbol),safe_text(&r.direction),safe_text(&r.status),safe_text(r.candidate_label.as_deref().unwrap_or("")),safe_text(&r.level_sources.join(" | ")),safe_text(r.decision_quality.as_deref().unwrap_or("")),safe_text(&r.rule_status),safe_text(&r.mistakes.join(" | ")),r.realized_r.map(|v|v.to_string()).unwrap_or_default(),r.net_realized_pnl.map(|v|v.to_string()).unwrap_or_default(),safe_text(&r.trade_id),events.len().to_string(),csv_cell(&history_json),risk_events.len().to_string(),csv_cell(&risk_history_json),source_events.len().to_string(),csv_cell(&source_history_json),source_price_events.len().to_string(),csv_cell(&source_price_history_json),csv_cell(&serde_json::to_string(&custom_trade_answers(conn,&custom_fields,&r.trade_id,r.decision_occurred_at.as_deref())?)?),csv_cell(&crate::market_context::display_context(r.observed_market_context.as_ref())),csv_cell(&serde_json::to_string(&r.evidence_refs)?),r.evidence_post_decision_count.to_string(),r.evidence_unknown_timing_count.to_string(),safe_text(r.pnl_currency.as_deref().unwrap_or("")),csv_cell(&snapshot)];
         out.push_str(&vals.join(","));out.push('\n');
     }
     write_new_report(&path,out.as_bytes())?;
@@ -303,6 +330,8 @@ pub fn export_csv(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)-
 pub fn export_decision_csv(conn:&Connection,paths:&AppPaths,filter:JournalFilterInput)->Result<ExportResult,AppError>{
     verify_export_audit_chains(conn)?;
     let fields=crate::custom_fields::list_custom_fields(conn)?;
+    let snapshot=filter_snapshot(&filter)?;
+    let reason_groups=repository::list_decision_reason_analytics(conn,filter.clone())?;
     let mut stmt=conn.prepare(
         "SELECT cd.decision_id,cd.session_id,cd.candidate_id,cd.decision_type,cd.occurred_at,cd.reason_code,cd.reason_note,s.session_date,COALESCE(s.instrument_symbol_snapshot,i.symbol)
          FROM candidate_decisions cd JOIN sessions s ON s.session_id=cd.session_id
@@ -317,13 +346,7 @@ pub fn export_decision_csv(conn:&Connection,paths:&AppPaths,filter:JournalFilter
         r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,
         r.get::<_,Option<String>>(5)?,r.get::<_,Option<String>>(6)?,r.get::<_,String>(7)?,r.get::<_,String>(8)?
     )))?.collect::<Result<Vec<_>,_>>()?;
-    // Spreadsheet formula injection guard for externally editable text cells.
-    fn safe_text(s:&str)->String{
-        if s.trim_start().starts_with(['=','+','-','@']) || s.starts_with(['\t','\r','\n']){
-            csv_cell(&format!("'{}",s))
-        }else{csv_cell(s)}
-    }
-    let mut out=String::from("decision_id,session_id,candidate_id,decision_type,occurred_at,session_date,instrument,reason_code,reason_note,custom_field_answers_json,latest_independent_validity,latest_observed_context,latest_observed_at,independent_review_history_json,observed_market_context_at_original_decision\n");
+    let mut out=String::from("decision_id,session_id,candidate_id,decision_type,occurred_at,session_date,instrument,reason_code,reason_note,custom_field_answers_json,latest_independent_validity,latest_observed_context,latest_observed_at,independent_review_history_json,observed_market_context_at_original_decision,candidate_evidence_json,applied_filter_json\n");
     for (id,session,candidate,kind,at,code,note,date,instrument) in &rows{
         let mut answers=Vec::new();
         for field in &fields{
@@ -339,7 +362,8 @@ pub fn export_decision_csv(conn:&Connection,paths:&AppPaths,filter:JournalFilter
         let review_history=crate::decision_reviews::list(conn,id)?;
         let latest_validity=review_history.iter().rev().find_map(|e|e.validity.as_deref()).unwrap_or("UNASSESSED");
         let latest_context=review_history.iter().rev().find(|e|e.observed_context.is_some());
-        let vals=[safe_text(id),safe_text(session),safe_text(candidate.as_deref().unwrap_or("")),csv_cell(kind),safe_text(at),safe_text(date),safe_text(instrument),safe_text(code.as_deref().unwrap_or("")),safe_text(note.as_deref().unwrap_or("")),csv_cell(&serde_json::to_string(&answers)?),csv_cell(latest_validity),safe_text(latest_context.and_then(|e|e.observed_context.as_deref()).unwrap_or("")),safe_text(latest_context.and_then(|e|e.observed_at.as_deref()).unwrap_or("")),csv_cell(&serde_json::to_string(&review_history)?),csv_cell(&crate::market_context::display_context(crate::market_context::at_decision(conn,session,Some(at))?.as_ref()))];
+        let case=reason_groups.iter().flat_map(|g|g.cases.iter()).find(|c|c.decision_id==*id).ok_or_else(||AppError::Validation("Decision evidence export membership mismatch".into()))?;
+        let vals=[safe_text(id),safe_text(session),safe_text(candidate.as_deref().unwrap_or("")),csv_cell(kind),safe_text(at),safe_text(date),safe_text(instrument),safe_text(code.as_deref().unwrap_or("")),safe_text(note.as_deref().unwrap_or("")),csv_cell(&serde_json::to_string(&answers)?),csv_cell(latest_validity),safe_text(latest_context.and_then(|e|e.observed_context.as_deref()).unwrap_or("")),safe_text(latest_context.and_then(|e|e.observed_at.as_deref()).unwrap_or("")),csv_cell(&serde_json::to_string(&review_history)?),csv_cell(&crate::market_context::display_context(crate::market_context::at_decision(conn,session,Some(at))?.as_ref())),csv_cell(&serde_json::to_string(&case.candidate_evidence)?),csv_cell(&snapshot)];
         out.push_str(&vals.join(","));out.push('\n');
     }
     fs::create_dir_all(&paths.exports)?;
