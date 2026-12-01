@@ -267,6 +267,7 @@ pub fn run() {
             commands::export_journal_csv,
             commands::export_journal_decisions_csv,
             commands::list_weekly_actions,
+            commands::list_weekly_history,
             commands::save_weekly_action,
             commands::open_export_folder
         ])
