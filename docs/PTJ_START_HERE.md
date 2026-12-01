@@ -1,3 +1,32 @@
+## PTJ-SET3-WINDOWS-ROUND-CLOSED-CORRECTIVE-START-2026-12-01
+User explicitly directs ending current DEMO test round and starting corrective source work, without repeating accepted tests. This is closure of test execution round, NOT full Set 3 acceptance. PUBLIC PR #17 open, draft=true, merged=false, live head e1a9f6b0e2c790499d5e1cc6e6824b434adb7325; tested baseline e1a9f6b0e2c790499d5e1cc6e6824b434adb7325 (CI 46243107390 SUCCESS previously verified). E1 user confirms incomplete entry warning and red fields; one disposable TRADE Decision saved with default LONG, no new fill observed at that point; do not delete it. E2 independent clearing not evidenced; defer targeted check to corrected build, not PASS.
+Consolidated 21-group status (scoped evidence, not blanket acceptance):
+|Group|Status / remaining|
+|---|---|
+|ENV-01|Scoped PASS; binary hash not independently compared|
+|NAV-UX-01|Working routing scoped PASS; destination highlight FAIL; reduced motion unknown|
+|DEC-UX-02|Scoped PASS; preserve readable identities; full associations not blanket accepted|
+|FM-UI-01/02|Resize PASS; duplicate feedback FAIL, View Options unclear|
+|DEC-UI-01/VAL-UI-01|Basic incomplete entry warning/red fields PASS; stale owner/independent clearing/dismissal unknown; fix targeting and retest changed paths|
+|REV-UX-01/REV-UI-02|Timeline scoped PASS; risk/audit fonts FAIL|
+|WF-UX-01|Repeatable navigation observed; remaining color/state assertions unknown|
+|COST-01|Entry corrected zero and restart PASS; exit zero displayed; direct entry/restart-specific assertions unverified|
+|AUD-01|Fill/risk correction and cancel PASS; missing-source guard PASS; positive source type/price BLOCKED|
+|EVIDENCE-01|Absence persistence and displayed role/timing scoped PASS; exact membership/export detail open|
+|CTX-01|Snapshots, UNKNOWN vs omitted, timestamps/future rejection scoped PASS; owner/plan comparison unverified|
+|CTX-02|Catalog lifecycle scoped PASS|
+|CTX-03|Recovery/discard PASS; invisible guard FAIL; cross-identity/uncertain-write edges unverified|
+|DEC-REV-01|NO_TRADE/MISSED assessment, context append and aggregate scoped PASS; later reentry/linked evidence/future-time open; nested UX FAIL|
+|ANA-01|16 families represented including unavailable states; readability FAIL; missing positive samples BLOCKED|
+|ANA-02|ES chart/table/member display and filters scoped PASS; route to session and back PASS; exact target/week unverified; lost location FAIL; other parity/keyboard/export scope open|
+|ANA-03|Known/unknown counts and small sample/withheld curve scoped PASS; positive chronology, DST, currency and remaining edges open|
+|WEEK-01|Initial save and copy PASS; later history readback FAIL, follow-up BLOCKED|
+|EXP-01|Three exports and available content scoped PASS per prior checkpoint; filtered scope, ATS detail and missing samples open|
+|REST-01|Backup creation/validation PASS; full restore BLOCKED no supported UI|
+|XFER-01|BLOCKED no verified empty target/B archive|
+Mandatory next package: ALL reported defects (including minor) corrected and verified before roadmap advancement; no silent closure. Preserve previous detailed ledger and all approved requirements. Prioritize weekly history persistence/scope/feedback, coherent analytics charts/layout/color/readability, direct decision review, global typography/disclosure icons and controls, navigation/return state and focus, warning visibility, draft guard, Field Manager feedback. Audit source and add targeted regression tests; no intermediate installer churn. Remaining unverified assertions retained for focused corrected-build tests or documented blockers. No merge, PRIVATE edits or production operations. Current round closed by user direction; Set 3 OPEN. 
+---
+
 ## PTJ-SET3-WINDOWS-ANALYTICS-UX-2026-12-01
 
 PUBLIC-only installed DEMO evidence, 2026-12-01 Sydney. Tested source e1a9f6b0e2c790499d5e1cc6e6824b434adb7325; PR #17 open/draft/unmerged and CI 46243107390 SUCCESS independently checked in current chat. Prior recovery commit b5ed38c088ce710932aabbc44267a3f918c925e5. No source changes, merge, PRIVATE writes or production operations.
