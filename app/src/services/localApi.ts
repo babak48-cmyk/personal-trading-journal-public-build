@@ -366,6 +366,7 @@ export const localApi = {
   analyzeCustomTradeField: (filter:JournalFilter,fieldId:string) => invoke<CustomTradeAnalysis>('analyze_custom_trade_field',{filter,fieldId}),
 
   listWeeklyActions: (weekStart:string,filterSnapshotJson:string) => invoke<WeeklyActionEvent[]>('list_weekly_actions',{weekStart,filterSnapshotJson}),
+  listWeeklyHistory: (weekStart:string) => invoke<WeeklyActionEvent[]>('list_weekly_history',{weekStart}),
   saveWeeklyAction: (input:SaveWeeklyActionInput) => invoke<WeeklyActionEvent>('save_weekly_action',{input}),
   listMarketContextOptions: () => invoke<MarketContextOption[]>('list_market_context_options'),
   addMarketContextOption: (dimension:string,label:string) => invoke<MarketContextOption>('add_market_context_option',{dimension,label}),
