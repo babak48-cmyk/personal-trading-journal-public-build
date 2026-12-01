@@ -380,6 +380,19 @@ mod decision_only_html_export_tests{
     use rusqlite::Connection;
 
     #[test]
+    fn export_scope_and_spreadsheet_text_are_explicit(){
+        let filter=JournalFilterInput{instrument_symbol:Some("ES".into()),evidence_timing:Some("AT_DECISION".into()),..JournalFilterInput::default()};
+        let snapshot:serde_json::Value=serde_json::from_str(&filter_snapshot(&filter).unwrap()).unwrap();
+        assert_eq!(snapshot["instrument_symbol"],"ES");
+        assert_eq!(snapshot["evidence_timing"],"AT_DECISION");
+        assert!(snapshot["date_from"].is_null());
+        for raw in ["=1+1"," +SUM(A1)","@test","-cmd","\ttext"]{
+            assert_eq!(safe_text(raw),csv_cell(&format!("'{}",raw)));
+        }
+        assert_eq!(safe_text("ATS"),csv_cell("ATS"));
+    }
+
+    #[test]
     fn rapid_exports_preserve_prior_report_contents_and_never_replace_existing_files(){
         let conn=Connection::open_in_memory().unwrap();
         crate::db::migrate(&conn).unwrap();
@@ -469,12 +482,17 @@ mod decision_only_html_export_tests{
         assert!(!csv.contains("s-gc"));
         assert!(!csv.lines().next().unwrap().contains("realized_r"));
         assert!(csv.lines().next().unwrap().contains("custom_field_answers_json"));
+        assert!(csv.lines().next().unwrap().contains("candidate_evidence_json,applied_filter_json"));
+        assert!(html.contains("Applied filter snapshot:"));
+        assert!(html.contains("Recorded Trade evidence and timing coverage"));
+        assert!(html.contains("Original Decision candidate evidence"));
         assert!(csv.lines().next().unwrap().contains("observed_market_context_at_original_decision"));
         assert!(html.contains("Observed structured context at original Decision"));
         assert!(html.contains("Observed context at original Decision (verified)"));
         let trade_export=export_csv(&conn,&paths,JournalFilterInput{instrument_symbol:Some("ES".into()),..JournalFilterInput::default()}).unwrap();
         let trade_csv=std::fs::read_to_string(&trade_export.path).unwrap();
         assert!(trade_csv.lines().next().unwrap().contains("observed_market_context_at_original_decision"));
+        assert!(trade_csv.lines().next().unwrap().contains("evidence_refs_json,evidence_post_decision_count,evidence_unknown_timing_count,pnl_currency,applied_filter_json"));
         assert_eq!(trade_csv.lines().count(),1,"decision-only records must not generate Trade CSV rows");
         assert!(html.contains("Readiness &lt;test&gt;"));
         assert!(html.contains("answer-zero"));
