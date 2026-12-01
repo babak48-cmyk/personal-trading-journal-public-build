@@ -2119,6 +2119,10 @@ pub struct JournalLevelSourceRef {
 }
 #[derive(Debug, Serialize, Clone)]
 pub struct JournalEvidenceRef {
+    pub evidence_id:String,
+    pub occurred_at:Option<String>,
+    pub owner_trade_id:Option<String>,
+    pub owner_candidate_id:Option<String>,
     pub evidence_type_id:String,
     pub label:String,
     pub role:String,
@@ -2129,13 +2133,13 @@ pub struct JournalEvidenceRef {
 /// Preserve recorded type, role, presence and clock separately. Candidate-level
 /// observations may be shared; a Trade-owned event must never leak to another Trade.
 fn trade_evidence_refs(conn:&Connection,trade_id:&str,candidate_id:&Option<String>,decision_at:Option<&str>)->Result<Vec<JournalEvidenceRef>,AppError>{
-    let mut stmt=conn.prepare("SELECT eo.evidence_type_id,et.label,eo.role,eo.occurred_at,eo.present
+    let mut stmt=conn.prepare("SELECT eo.evidence_type_id,et.label,eo.role,eo.occurred_at,eo.present,eo.evidence_id,eo.trade_id,eo.candidate_id
       FROM evidence_observations eo JOIN evidence_types et ON et.evidence_type_id=eo.evidence_type_id
       WHERE eo.trade_id=?1 OR (eo.trade_id IS NULL AND ?2 IS NOT NULL AND eo.candidate_id=?2)
       ORDER BY eo.rowid")?;
     let rows=stmt.query_map(params![trade_id,candidate_id],|r|{
         let timestamp:Option<String>=r.get(3)?;
-        Ok(JournalEvidenceRef{evidence_type_id:r.get(0)?,label:r.get(1)?,role:r.get(2)?,
+        Ok(JournalEvidenceRef{evidence_id:r.get(5)?,occurred_at:timestamp.clone(),owner_trade_id:r.get(6)?,owner_candidate_id:r.get(7)?,evidence_type_id:r.get(0)?,label:r.get(1)?,role:r.get(2)?,
             timing:evidence_timing(timestamp.as_deref(),decision_at).to_string(),present:r.get::<_,i64>(4)?==1})
     })?.collect::<Result<Vec<_>,_>>()?;
     Ok(rows)
@@ -2231,16 +2235,18 @@ mod evidence_ownership_analytics_tests {
     fn trade_owned_evidence_does_not_leak_across_reentries(){
         let conn=Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE evidence_types(evidence_type_id TEXT,label TEXT);
-          CREATE TABLE evidence_observations(evidence_type_id TEXT,role TEXT,occurred_at TEXT,present INTEGER,trade_id TEXT,candidate_id TEXT);
+          CREATE TABLE evidence_observations(evidence_type_id TEXT,role TEXT,occurred_at TEXT,present INTEGER,trade_id TEXT,candidate_id TEXT,evidence_id TEXT);
           INSERT INTO evidence_types VALUES ('shared','Delta'),('private','Delta'),('absent','Absorption');
           INSERT INTO evidence_observations VALUES
-          ('shared','SETUP_SUPPORT','2026-11-12T09:00:00Z',1,NULL,'zone'),
-          ('private','ENTRY_CONFIRMATION','2026-11-12T09:01:00Z',1,'trade-a','zone'),
-          ('absent','ENTRY_CONFIRMATION','2026-11-12T09:02:00Z',0,'trade-b','zone');").unwrap();
+          ('shared','SETUP_SUPPORT','2026-11-12T09:00:00Z',1,NULL,'zone','ev-shared'),
+          ('private','ENTRY_CONFIRMATION','2026-11-12T09:01:00Z',1,'trade-a','zone','ev-private'),
+          ('absent','ENTRY_CONFIRMATION','2026-11-12T09:02:00Z',0,'trade-b','zone','ev-absent');").unwrap();
         let zone=Some("zone".to_string());
         let at=Some("2026-11-12T10:00:00Z");
         let refs=trade_evidence_refs(&conn,"trade-b",&zone,at).unwrap();
         assert_eq!(refs.len(),2);
+        assert!(refs.iter().any(|r|r.evidence_id=="ev-shared"&&r.occurred_at.as_deref()==Some("2026-11-12T09:00:00Z")&&r.owner_trade_id.is_none()&&r.owner_candidate_id.as_deref()==Some("zone")));
+        assert!(refs.iter().any(|r|r.evidence_id=="ev-absent"&&r.owner_trade_id.as_deref()==Some("trade-b")&&!r.present));
         assert!(refs.iter().any(|r|r.evidence_type_id=="shared"&&r.present));
         assert!(refs.iter().any(|r|r.evidence_type_id=="absent"&&!r.present&&r.timing=="AT_DECISION"));
         assert!(!refs.iter().any(|r|r.evidence_type_id=="private"));
