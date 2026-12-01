@@ -522,6 +522,9 @@ export function App(){
   const [journalFilter,setJournalFilter]=useState<JournalFilter>({});
   const [analyticsWeek,setAnalyticsWeek]=useState('');
   const analyticsOpened=useRef(false);
+  const [analyticsMounted,setAnalyticsMounted]=useState(false);
+  const [analyticsReturn,setAnalyticsReturn]=useState<{top:number;tradeId:string;database:string}|null>(null);
+  const analyticsReturnFocus=useRef<HTMLElement|null>(null);
   const [appliedJournalFilter,setAppliedJournalFilter]=useState<JournalFilter>({});
   const [analyticsLoading,setAnalyticsLoading]=useState(false);
   const [analyticsError,setAnalyticsError]=useState('');
@@ -654,15 +657,14 @@ export function App(){
     }catch(e){setMessage(String(e));setBetaSelfTest({passed:false,ran_at:new Date().toISOString(),schema_version:runtimeReadiness?.schema_version??0,steps:[String(e)],temporary_path:''});}
     finally{setBetaSelfTestBusy(false);}
   }
-  async function refreshAnalytics(filter:JournalFilter=journalFilter){
+  async function refreshAnalytics(filter:JournalFilter=journalFilter,preserveLayout=false){
     if(!allowDecisionReviewLeave())return;
     const request=++analyticsRequestRef.current;
     const applied={...filter};
     setAppliedJournalFilter(applied);
     setAnalyticsLoading(true);setAnalyticsError('');setDecisionOnlyError('');
     // Fail closed: old filtered data must not remain visible during a new read.
-    setJournalRows([]);setAnalytics(null);setMistakeSummary([]);
-    setDecisionOnlyRows([]);setDecisionReasonRows([]);
+    if(!preserveLayout){setJournalRows([]);setAnalytics(null);setMistakeSummary([]);setDecisionOnlyRows([]);setDecisionReasonRows([]);}
     const [tradeResult,decisionResult]=await Promise.allSettled([
       Promise.all([localApi.listJournalTrades(applied),localApi.getAnalyticsSummary(applied),localApi.listMistakeSummary(applied)]),
       Promise.all([localApi.listDecisionOnlyAnalytics(applied),localApi.listDecisionReasonAnalytics(applied)]),
@@ -673,12 +675,14 @@ export function App(){
       const [rows,summary,mistakes]=tradeResult.value;
       setJournalRows(rows);setAnalytics(summary);setMistakeSummary(mistakes);
     }else{
+      setJournalRows([]);setAnalytics(null);setMistakeSummary([]);
       setAnalyticsError('Trade analytics unavailable: '+String(tradeResult.reason));
     }
     if(decisionResult.status==='fulfilled'){
       const [decisions,reasons]=decisionResult.value;
       setDecisionOnlyRows(decisions);setDecisionReasonRows(reasons);
     }else{
+      setDecisionOnlyRows([]);setDecisionReasonRows([]);
       setDecisionOnlyError('Decision-only records unavailable: '+String(decisionResult.reason));
     }
     setAnalyticsLoading(false);
@@ -689,7 +693,8 @@ export function App(){
     setMessage('Finish saving Custom Field answers or resolve their uncertain save outcome before '+context+'. Your current inputs have been retained.');
     return false;
   }
-  async function openAnalysis(){if(!allowCustomEditorTransition('opening Analyze'))return;setShowSafety(false);setShowSettings(false);setShowAnalysis(true);window.scrollTo(0,0);const scope=analyticsOpened.current?appliedJournalFilter:journalFilter;analyticsOpened.current=true;await refreshAnalytics(scope);}
+  async function openAnalysis(){if(!allowCustomEditorTransition('opening Analyze'))return;setShowRoadmap(false);setShowSafety(false);setShowSettings(false);setAnalyticsMounted(true);setShowAnalysis(true);window.scrollTo(0,0);const scope=analyticsOpened.current?appliedJournalFilter:journalFilter;analyticsOpened.current=true;setAnalyticsReturn(null);analyticsReturnFocus.current=null;await refreshAnalytics(scope);}
+  async function returnToAnalytics(){const target=analyticsReturn;if(!target||target.database!==(runtimeReadiness?.draft_namespace??'')||!allowCustomEditorTransition('returning to Analytics'))return;if(reviewSavingRef.current||fillSavingRef.current||stopSavingRef.current||fillHistoryVerifying||stopHistoryVerifying){setMessage('Finish the current save or verification before returning.');return;}if(unsavedEntryCapture()||unsavedManagementCapture()||unsavedReviewCapture()){setMessage('Finish or clear the unsaved Trade inputs before returning to Analytics.');return;}setShowRoadmap(false);setShowSafety(false);setShowSettings(false);setShowAnalysis(true);await refreshAnalytics(appliedJournalFilter,true);setAnalyticsReturn(null);window.requestAnimationFrame(()=>window.requestAnimationFrame(()=>{window.scrollTo(0,target.top);if(analyticsReturnFocus.current?.isConnected)analyticsReturnFocus.current.focus({preventScroll:true});analyticsReturnFocus.current=null;}));}
   function patchJournalFilter(p:Partial<JournalFilter>){if(!allowDecisionReviewLeave())return;setJournalFilter(v=>({...v,...p}));}
   function unsavedEntryCapture():boolean{
     return !!pendingTradeDecision&&hasUnsavedEntryInputs({
@@ -2182,7 +2187,9 @@ export function App(){
           <small className="subtle">Selecting a decision does not create an entry or fill; save it in the decision form.</small>
         </section>}
         {active&&<div className="sessionContextBar"><span><b><JournalIcon name="session"/>Session</b>{active.session_date}</span><span><b><JournalIcon name="zone"/>Instrument</b>{active.instrument_symbol}</span><span><b><JournalIcon name="settings"/>Environment</b>{active.environment.replaceAll('_',' ')}</span><small>{active.status==='DRAFT'?'Draft: session setup can still be edited before plan confirmation.':'Confirmed session: identity is preserved in history; plan changes use revisions.'}</small></div>}
-        {showRoadmap ? <FeatureRoadmapPanel onClose={()=>setShowRoadmap(false)}/> : showAnalysis ? <AnalyticsPanel databasePath={runtimeReadiness?.draft_namespace??''} selectedWeek={analyticsWeek} setSelectedWeek={setAnalyticsWeek} reviewDraftBlocked={reviewDraftBlocked} onReviewVerified={updateVerifiedDecisionReview} onReviewDraft={reportDecisionReviewDraft} filter={journalFilter} appliedFilter={appliedJournalFilter} analyticsLoading={analyticsLoading} analyticsError={analyticsError} patchFilter={patchJournalFilter} apply={()=>refreshAnalytics()} rows={journalRows} instruments={instruments} decisionOnlyRows={decisionOnlyRows} decisionReasonRows={decisionReasonRows} decisionOnlyError={decisionOnlyError} summary={analytics} mistakes={mistakeSummary} sources={sources} evidenceTypes={evidenceTypes} openTrade={async(id)=>{if(!allowDecisionReviewLeave())return;try{const d=await localApi.getTradeDetail(id);const sess=sessions.find(x=>x.session_id===d.metrics.session_id);if(!sess)throw new Error('Trade journal owner Session not found. Refresh sessions before opening the Trade.');await loadActive(sess,d.metrics.trade_id,true);}catch(e){setMessage(String(e));}}} quickMode={quickMode} fieldVisibility={fieldVisibility} fieldPlacements={fieldPlacements} fieldText={fieldText} fieldOrder={fieldOrder}/> : showSafety ? (<>{<div className="panel" aria-label="Backup location and drive selection">
+        {analyticsMounted&&<div key={runtimeReadiness?.draft_namespace??''} hidden={!showAnalysis} className="analyticsRetained"><div hidden={analyticsLoading}><AnalyticsPanel databasePath={runtimeReadiness?.draft_namespace??''} selectedWeek={analyticsWeek} setSelectedWeek={setAnalyticsWeek} reviewDraftBlocked={reviewDraftBlocked} onReviewVerified={updateVerifiedDecisionReview} onReviewDraft={reportDecisionReviewDraft} filter={journalFilter} appliedFilter={appliedJournalFilter} analyticsLoading={analyticsLoading} analyticsError={analyticsError} patchFilter={patchJournalFilter} apply={()=>refreshAnalytics()} rows={journalRows} instruments={instruments} decisionOnlyRows={decisionOnlyRows} decisionReasonRows={decisionReasonRows} decisionOnlyError={decisionOnlyError} summary={analytics} mistakes={mistakeSummary} sources={sources} evidenceTypes={evidenceTypes} openTrade={async(id)=>{if(!allowDecisionReviewLeave())return;try{const d=await localApi.getTradeDetail(id);const sess=sessions.find(x=>x.session_id===d.metrics.session_id);if(!sess)throw new Error('Trade journal owner Session not found. Refresh sessions before opening the Trade.');const origin={top:window.scrollY,tradeId:id,database:runtimeReadiness?.draft_namespace??''};analyticsReturnFocus.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setAnalyticsReturn(origin);await loadActive(sess,d.metrics.trade_id,true);}catch(e){setMessage(String(e));}}} quickMode={quickMode} fieldVisibility={fieldVisibility} fieldPlacements={fieldPlacements} fieldText={fieldText} fieldOrder={fieldOrder}/></div>{showAnalysis&&analyticsLoading&&<p role="status">Reading current journal analytics…</p>}</div>}
+        {!showAnalysis&&analyticsReturn&&<div className="panel analyticsReturnBar"><button type="button" onClick={()=>void returnToAnalytics()}>← Back to previous Analytics location</button><span>Return to selected week, filters and chart view after refreshing recorded results.</span></div>}
+        {showRoadmap ? <FeatureRoadmapPanel onClose={()=>setShowRoadmap(false)}/> : showAnalysis ? null : showSafety ? (<>{<div className="panel" aria-label="Backup location and drive selection">
         <div className="panelTitle"><div><h2><JournalIcon name="backup"/>Backup folder and drive</h2>
           <p className="subtle">Choose any existing accessible folder on C:, D:, E: or an external drive. Each backup also retains a separate internal recovery copy.</p></div></div>
         <p style={{overflowWrap:'anywhere'}}><strong>Saved destination:</strong> {backupDestination??'App-managed default'}.</p>
@@ -2582,6 +2589,7 @@ function IndependentDecisionReview({item,onVerified,onDraft,databasePath,direct=
     setHistory(fresh);onVerified(item.decision_id,fresh);uncertain.current=false;attempt.current=null;setValidity('');setReason('');setContext('');setAt('');setOffset('');setEvidence([]);setMessage('Saved and independently read back. Original Decision unchanged.');
   }catch(e){uncertain.current=true;setHistory(null);setMessage('Save outcome not verified. Reload and inspect history; discard the retained draft if already saved. '+String(e));}finally{saving.current=false;setBusy(false);}}
   const latest=history?.slice().reverse().find(e=>e.validity!==null);
+  useEffect(()=>{if(direct)void load();},[]);
   return <details open={direct||undefined} className={direct?"directReviewForm":undefined}><summary><JournalIcon name="review"/>Independent opportunity assessment and observed market context</summary>
     <p className="subtle">Retrospective user assessment, not a prediction or actual trade result. Only classify an opportunity on documented criteria; observed context is not the planned scenario.</p>
     <button disabled={busy} onClick={()=>void load()}>{busy?'Working…':'Load / refresh saved review history'}</button>
@@ -2908,7 +2916,7 @@ function AnalyticsPanel({databasePath,selectedWeek,setSelectedWeek,reviewDraftBl
             <span>{reason.instrument_symbol} · {reason.session_date}</span>
             <span>{reason.decision_count} recorded decision(s)</span>
             {reason.cases&&<details><summary><JournalIcon name="details"/>Inspect contributing original decisions · {reason.cases.length}</summary>
-              {reason.cases.map((item,index)=><DecisionOnlyCaseCard key={item.decision_id} item={item} index={index} date={reason.session_date} symbol={reason.instrument_symbol} kind={reason.decision_type} databasePath={databasePath} onVerified={onReviewVerified} onDraft={onReviewDraft}/>)}
+              {reason.cases.map((item,index)=><DecisionOnlyCaseCard key={item.decision_id} item={item} index={index} date={reason.session_date} symbol={reason.instrument_symbol} kind={reason.decision_type} databasePath={databasePath}/>)}
             </details>}
           </div>)}
         </div>}
