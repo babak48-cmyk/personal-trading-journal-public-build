@@ -1,3 +1,16 @@
+# PTJ-CORRECTIVE-CONSOLIDATED-DEMO-CI-PASS-2026-12-02
+
+Date: 2026-12-02 Australia/Sydney. PUBLIC PR #17 unmerged. Authorized branch feature/ptj-c-transfer-integrity-2026-11-23.
+Exact verified source HEAD: 4a17464141580ef482d76cca779c97ee54a2a889.
+CI run 46651391089 SUCCESS: frontend 142656276477, Rust 142656276007, package-c-demo 142656276388 all SUCCESS. Installer name/hash and artifact upload steps SUCCESS.
+Installer: Personal Trading Journal Package C DEMO_1.9.6-beta.1_x64-setup.exe
+Installer SHA256 (CI log): A733E35A69639DB104F178236834052018AE58B2D245D56F1C7C8AD9894D5827
+Artifact ID 15490665178, name PTJ-PACKAGE-C-ISOLATED-DEMO-UNTESTED, 3998911 bytes ZIP; ZIP SHA256 ebc1b362de3da8f728e6fce4fed2c73deae6fccbad34e3ed0fff149f53f3b295. Independently verified artifact metadata and matching HEAD. Download URL https://github.com/babak48-cmyk/personal-trading-journal-public-build/actions/runs/46651391089/artifacts/15490665178 ; expires 2026-12-08T13:01:05Z. Binary not independently downloaded or hashed in this chat; external backup NOT verified. Not Windows-tested or user-accepted.
+Since preceding source audit checkpoint: weekly scope/draft guards and full save readback (5f6511bc7e50c334cc6a37e3898e0b2f26c9f5bb, 7588123bdf8fffd3a7a4f81a3b7f4df63741dd67); retained chart mounting (0c0abc63c311970cdd219a173bc8332a4d927ae9); evidence original ID, clock, ownership and regression assertion (5a85cc7ab6efe531f1f5ac745a5dd8a6c677343b, 60f6a8efac8375227619be11e698b719a4d7d51e); CI npm audit diagnostics (4a17464141580ef482d76cca779c97ee54a2a889). npm full audit reports four vulnerable package entries (Vitest and Tinypool critical, Vite and @vitest/mocker moderate); production-only npm audit zero reported. Development remediation and Rust security review OPEN; no forced upgrades or global security claim. Weekly disappearance root cause UNKNOWN. Pending write without verified receipt may remain blocked; full Windows UX/identity/scope validation pending. Prior 21-group ledger, all approved roadmap requirements and unresolved items preserved, not closed by CI. Restore and transfer remain BLOCKED without verified safe prerequisites. No real DB changes or merges.
+NEXT: user downloads and verifies exact installer, safeguards existing isolated DEMO database before installing; confirm identity and version (same displayed version as earlier builds, SHA differentiates). Prepare focused integrated Windows acceptance checklist for changed/unverified items only, preserving prior PASS. No production install/restore/transfer or merge. Record evidence and blockers before any final acceptance. No new source commit while this candidate is being evaluated unless justified.
+
+---
+
 # PTJ-CORRECTIVE-ALL-GROUPS-SOURCE-AUDIT-2026-12-01
 
 Date: 2026-12-01 (Australia/Sydney). PUBLIC only. PR #17 remains unmerged.
