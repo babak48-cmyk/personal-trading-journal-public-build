@@ -1,3 +1,4 @@
+import {JournalIcon} from './JournalIcon';
 import {useEffect,useRef,useState} from 'react';
 import {verifiedSourcePriceReadback} from './nonFillCorrectionReadback';
 import {localApi,type HistoricalSourceReadout,type SourcePriceCorrectionEvent,
@@ -92,7 +93,7 @@ export function AuditedSourcePriceCorrectionPanel({tradeId,readOnly,onApplied}:{
    }finally{saveLock.current=false;if(id===serial.current)setBusy(false);}
  }
  return <details className="guidedMore" aria-label="Audited historical Level Source price correction">
-  <summary>Correct a recorded Level Source price · immutable audit</summary>
+  <summary><JournalIcon name="level"/>Correct a recorded Level Source price · immutable audit</summary>
   <p className="subtle">For an incorrect historical price entry only. A real change of a Zone price belongs in a timestamped Zone revision. Original source, Decision and Zone price range stay intact. Correction does not change P&amp;L or Net R.</p>
   {sources===null?<p role="status">Reading historical source prices…</p>:sources.length===0?
     <p className="subtle">This Trade has no verified Decision-time source snapshot.</p>:<>
