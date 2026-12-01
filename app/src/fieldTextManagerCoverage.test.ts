@@ -12,7 +12,7 @@ describe('Field Manager complete rendered text-editor coverage', () => {
     expect(new Set(RENDERED_FIELD_TEXT_IDS)).toEqual(new Set([...ACTIVE_VISIBILITY_FIELD_IDS,...textOnly]));
     for (const id of RENDERED_FIELD_TEXT_IDS) {
       expect(FIELD_CONTROL_INVENTORY.some(item => item.id===id)).toBe(true);
-      if(![...WORKFLOW_OPTIONAL_FIELD_IDS,...WORKFLOW_TEXT_ONLY_FIELD_IDS].some(x=>x===id))expect(FIELD_DEFINITION_BY_ID[id]).toBeDefined();
+      if(!WORKFLOW_TEXT_ONLY_FIELD_IDS.some(x=>x===id))expect(FIELD_DEFINITION_BY_ID[id]).toBeDefined();
       expect(isActiveVisibilityControl(id)).toBe(!textOnly.includes(id));
     }
   });

@@ -38,9 +38,8 @@ describe('Package A cross-stage delivery gate',()=>{
     // Package A's established coverage must not regress. The later context/weekly
     // workflows are explicitly tracked as unfinished Category 3 work, not accepted.
     // No additional pending input may silently enter this baseline.
-    const newWorkflowOpenIds=['context.structure','context.volatility','context.phase','context.news','context.note','weekly.note'];
-    expect(report.filter(x=>x.status==='PENDING'&&!newWorkflowOpenIds.includes(x.id))).toEqual([]);
-    for(const id of newWorkflowOpenIds)expect(report.find(x=>x.id===id)).toBeDefined();
+    expect(report.filter(x=>x.status==='PENDING')).toEqual([]);
+    for(const id of ['context.structure','context.volatility','context.phase','context.news','context.note','weekly.note'])expect(report.find(x=>x.id===id)?.status).toBe('CONNECTED');
   });
 
   it('keeps EVERY eligible user-required control visible in Quick and Detailed, even under hide and detailed-only preferences',()=>{

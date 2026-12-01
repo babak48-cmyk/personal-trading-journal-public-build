@@ -127,18 +127,18 @@ export const FIELD_CONTROL_INVENTORY: readonly InventoryEntry[] = [
   entry('attachment.caption','Attachment caption','attachment','attachment-metadata',true,'attachment.caption'),
   // Newer independent snapshot and weekly workflows: inventory before granting any preference.
   // Optional inputs stay PENDING until their actual presentation and validation contracts are wired.
-  entry('context.structure','Observed market structure','market-context','journal-field',true),
-  entry('context.volatility','Observed volatility','market-context','journal-field',true),
-  entry('context.phase','Observed session phase','market-context','journal-field',true),
-  entry('context.news','Observed news','market-context','journal-field',true),
-  entry('context.note','Other observed context','market-context','journal-field',true),
+  entry('context.structure','Observed market structure','market-context','journal-field',true,'context.structure'),
+  entry('context.volatility','Observed volatility','market-context','journal-field',true,'context.volatility'),
+  entry('context.phase','Observed session phase','market-context','journal-field',true,'context.phase'),
+  entry('context.news','Observed news','market-context','journal-field',true,'context.news'),
+  entry('context.note','Other observed context','market-context','journal-field',true,'context.note'),
   entry('context.clock','Observation date/time','market-context','conditional-journal-field',false,undefined,'Original observation clock; blank means capture now'),
   entry('context.offset','Observation UTC offset','market-context','conditional-journal-field',false,undefined,'Required for unambiguous explicit observation clock'),
   entry('context.optionDimension','Context option dimension','settings','registry-setting',false,undefined,'Catalog dimension identity'),
   entry('context.optionName','New context option label','settings','registry-setting',false,undefined,'Catalog creation; historical labels retained'),
   entry('weekly.commitment','Weekly improvement commitment','weekly-learning','journal-field',false,undefined,'Required content of new weekly commitment; exact filter scope retained'),
   entry('weekly.followUp','Factual weekly follow-up','weekly-learning','journal-field',false,undefined,'Append-only follow-up content'),
-  entry('weekly.note','Optional factual observation','weekly-learning','journal-field',true),
+  entry('weekly.note','Optional factual observation','weekly-learning','journal-field',true,'weekly.note'),
   entry('weekly.separateScope','Create separate commitment for current scope','weekly-learning','conditional-journal-field',false,undefined,'Explicit scope recovery safeguard'),
   entry('analytics.from','From date','analytics','analytics-filter',false),
   entry('analytics.to','To date','analytics','analytics-filter',false),
@@ -331,8 +331,14 @@ export const RENDERED_FIELD_TEXT_IDS = [
 ] as const;
 
 /** A populated retained draft must never become invisible or silently saved as hidden input. */
-export function isWorkflowDraftFieldPresented(id:string,hasValue:boolean,quickMode:boolean,visibility:Readonly<Record<string,boolean>>,placements:Readonly<Record<string,FieldPlacement>>):boolean{
-  return hasValue || isFieldPresented(id,quickMode,visibility,placements,{});
+export function isWorkflowDraftFieldPresented(id:string,hasValue:boolean,quickMode:boolean,visibility:Readonly<Record<string,boolean>>,placements:Readonly<Record<string,FieldPlacement>>,overrides:RequirementOverrides={}):boolean{
+  return hasValue || isFieldPresented(id,quickMode,visibility,placements,overrides);
+}
+
+/** Required applies only to an explicitly requested save of its own workflow.
+ * UNKNOWN is an explicit selection; blank and whitespace are not answers. */
+export function workflowRequiredMissing(ids:readonly string[],answers:Readonly<Record<string,string>>,overrides:RequirementOverrides):string[]{
+  return ids.filter(id=>isUserRequired(id,overrides)&&!answers[id]?.trim());
 }
 
 /** Report stale or duplicated active setting IDs before enabling them in Settings. */

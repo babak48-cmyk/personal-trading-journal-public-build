@@ -1,14 +1,17 @@
 import {JournalIcon} from './JournalIcon';
+import {isUserRequired,type RequirementOverrides} from './fieldDefinitions';
+import {workflowRequiredMissing} from './fieldInventory';
+import {revealDestination} from './workflowDestination';
 import {isWorkflowDraftFieldPresented,type FieldPlacement} from './fieldInventory';
 import {useEffect,useRef,useState} from 'react';
 import {localApi,type JournalFilter,type WeeklyActionEvent,type SaveWeeklyActionInput} from './services/localApi';
 
 /** Deliberately optional post-session learning. Never shown during live entry. */
-export function WeeklyActionWorkspace(props:{weekStart:string;appliedFilter:JournalFilter;suggestedAction:string;onDraft:(id:string,dirty:boolean)=>void;databasePath:string;quickMode:boolean;fieldVisibility:Record<string,boolean>;fieldPlacements:Record<string,FieldPlacement>;fieldText:Record<string,{label?:string;help?:string}>}){
+export function WeeklyActionWorkspace(props:{weekStart:string;appliedFilter:JournalFilter;suggestedAction:string;onDraft:(id:string,dirty:boolean)=>void;databasePath:string;quickMode:boolean;fieldVisibility:Record<string,boolean>;fieldPlacements:Record<string,FieldPlacement>;fieldText:Record<string,{label?:string;help?:string}>;requirementOverrides:RequirementOverrides}){
   return <WeeklyActionWorkspaceScope key={JSON.stringify([props.databasePath,props.weekStart,props.appliedFilter])} {...props}/>;
 }
-function WeeklyActionWorkspaceScope({weekStart,appliedFilter,suggestedAction,onDraft,databasePath,quickMode,fieldVisibility,fieldPlacements,fieldText}:{
-  weekStart:string;appliedFilter:JournalFilter;suggestedAction:string;onDraft:(id:string,dirty:boolean)=>void;databasePath:string;quickMode:boolean;fieldVisibility:Record<string,boolean>;fieldPlacements:Record<string,FieldPlacement>;fieldText:Record<string,{label?:string;help?:string}>;
+function WeeklyActionWorkspaceScope({weekStart,appliedFilter,suggestedAction,onDraft,databasePath,quickMode,fieldVisibility,fieldPlacements,fieldText,requirementOverrides}:{
+  weekStart:string;appliedFilter:JournalFilter;suggestedAction:string;onDraft:(id:string,dirty:boolean)=>void;databasePath:string;quickMode:boolean;fieldVisibility:Record<string,boolean>;fieldPlacements:Record<string,FieldPlacement>;fieldText:Record<string,{label?:string;help?:string}>;requirementOverrides:RequirementOverrides;
 }){
   const labelFor=(id:string,fallback:string)=>fieldText[id]?.label?.trim()||fallback;
   const helpFor=(id:string)=>fieldText[id]?.help?<small title={fieldText[id].help}> ⓘ</small>:null;
@@ -21,6 +24,7 @@ function WeeklyActionWorkspaceScope({weekStart,appliedFilter,suggestedAction,onD
   const [draft,setDraft]=useState('');
   const [followUp,setFollowUp]=useState('');
   const [note,setNote]=useState('');
+  const [missingNote,setMissingNote]=useState(false);
   const [notice,setNotice]=useState('');
   const [busy,setBusy]=useState(false);
   const [uncertain,setUncertain]=useState(false);
@@ -85,6 +89,7 @@ function WeeklyActionWorkspaceScope({weekStart,appliedFilter,suggestedAction,onD
     const isFollowUp=!!commitment;
     const text=isFollowUp?followUp.trim():draft.trim();
     if(!text){setNotice('Enter one concrete improvement or follow-up first.');return;}
+    const missing=workflowRequiredMissing(['weekly.note'],{'weekly.note':note},requirementOverrides);setMissingNote(missing.length>0);if(missing.length){setNotice('Complete the required field: '+labelFor('weekly.note','Factual weekly observation'));const target=document.getElementById('workflow-weekly.note');revealDestination(target);target?.focus({preventScroll:true});return;}
     if(text.length>500||note.length>1000){setNotice('Weekly action exceeds text length limit.');return;}
     const input:SaveWeeklyActionInput={
       week_start:weekStart,filter_snapshot_json:activeSnapshot,action_text:text,
@@ -140,8 +145,8 @@ function WeeklyActionWorkspaceScope({weekStart,appliedFilter,suggestedAction,onD
         <textarea rows={2} maxLength={500} value={commitment?followUp:draft} disabled={busy}
           onChange={e=>{markEdited();if(commitment)setFollowUp(e.target.value);else setDraft(e.target.value);}}/>
       </label>}
-      {!uncertain&&!ambiguous&&isWorkflowDraftFieldPresented('weekly.note',!!note,quickMode,fieldVisibility,fieldPlacements)&&<label>{labelFor('weekly.note','Optional factual observation (separate from your improvement)')}{helpFor('weekly.note')}
-        <textarea rows={2} maxLength={1000} value={note} disabled={busy} onChange={e=>{markEdited();setNote(e.target.value);}}/>
+      {!uncertain&&!ambiguous&&isWorkflowDraftFieldPresented('weekly.note',!!note,quickMode,fieldVisibility,fieldPlacements,requirementOverrides)&&<label className={missingNote?'validationFieldError':''}>{labelFor('weekly.note','Factual observation (separate from your improvement)')}{isUserRequired('weekly.note',requirementOverrides)&&<small> · Required by you</small>}{helpFor('weekly.note')}
+        <textarea id="workflow-weekly.note" aria-required={isUserRequired('weekly.note',requirementOverrides)} aria-invalid={missingNote} rows={2} maxLength={1000} value={note} disabled={busy} onChange={e=>{markEdited();setMissingNote(false);setNote(e.target.value);}}/>
       </label>}
       <div className="rowActions">
         <button type="button" disabled={writingBlocked||!(commitment?followUp.trim():draft.trim())}

@@ -6,7 +6,7 @@ export function marketOutlookLabel(value:string|null|undefined):string {
 }
 
 export type RequirementDefault = 'SYSTEM_REQUIRED'|'OPTIONAL'|'CONDITIONAL';
-export type FieldGroup = 'Session'|'Plan'|'Candidate'|'Evidence'|'Decision'|'Trade'|'Review'|'Psychology'|'SessionReview'|'Attachment'|'Setup';
+export type FieldGroup = 'Session'|'Plan'|'Candidate'|'Evidence'|'Decision'|'Trade'|'Review'|'Psychology'|'SessionReview'|'Attachment'|'Setup'|'MarketContext'|'WeeklyLearning';
 
 export type FieldDefinition = {
   id:string;
@@ -24,6 +24,12 @@ export type FieldDefinition = {
 };
 
 export const FIELD_DEFINITIONS:FieldDefinition[] = [
+  {"id":"context.structure","group":"MarketContext","label":"Observed market structure","defaultRequirement":"OPTIONAL","systemLocked":false,"helpShort":"Select the structure actually observed. Explicit Unknown is a valid recorded answer.","helpExample":"RANGE when price rotates inside a defined range."},
+  {"id":"context.volatility","group":"MarketContext","label":"Observed volatility","defaultRequirement":"OPTIONAL","systemLocked":false,"helpShort":"Record observed volatility or explicit Unknown; do not infer from the Plan.","helpExample":"HIGH when observed movement is unusually large."},
+  {"id":"context.phase","group":"MarketContext","label":"Observed session phase","defaultRequirement":"OPTIONAL","systemLocked":false,"helpShort":"Record the observed session phase or explicit Unknown.","helpExample":"OPEN during the opening phase."},
+  {"id":"context.news","group":"MarketContext","label":"Observed news","defaultRequirement":"OPTIONAL","systemLocked":false,"helpShort":"Record actual news conditions; explicit Unknown differs from no answer.","helpExample":"ABSENT when no relevant news was observed."},
+  {"id":"context.note","group":"MarketContext","label":"Other observed context","defaultRequirement":"OPTIONAL","systemLocked":false,"helpShort":"Describe a factual observation, not a planned condition.","helpExample":"Price repeatedly returned into the prior range."},
+  {"id":"weekly.note","group":"WeeklyLearning","label":"Factual weekly observation","defaultRequirement":"OPTIONAL","systemLocked":false,"helpShort":"Record a factual observation when saving a weekly commitment or follow-up; does not require weekly capture itself.","helpExample":"Two entries occurred before the planned confirmation."},
   {"id":"setup.evidenceRole","group":"Setup","label":"Evidence priority role","defaultRequirement":"CONDITIONAL","systemLocked":true,"requirementManaged":false,"helpShort":"Choose the semantic role of the evidence criterion.","helpExample":"Choose the semantic role of the evidence criterion."},
   {"id":"setup.evidenceName","group":"Setup","label":"Evidence name","defaultRequirement":"CONDITIONAL","systemLocked":true,"requirementManaged":false,"helpShort":"Name the evidence criterion in the setup definition.","helpExample":"Name the evidence criterion in the setup definition."},
   {"id":"setup.name","group":"Setup","label":"Setup name","defaultRequirement":"SYSTEM_REQUIRED","systemLocked":true,"requirementManaged":false,"helpShort":"Name the versioned setup definition.","helpExample":"Name the versioned setup definition."},
