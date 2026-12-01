@@ -1,3 +1,28 @@
+# PTJ-CORRECTIVE-ALL-GROUPS-SOURCE-AUDIT-2026-12-01
+
+Date: 2026-12-01 (Australia/Sydney). PUBLIC only. PR #17 remains unmerged.
+Development branch: feature/ptj-c-transfer-integrity-2026-11-23
+Verified live source HEAD: 0ac76ac3ae646c4c7f6b5b33add3ad3e7a093c3d
+Latest exact-head CI observation: [{"id":46649696558,"status":"queued","conclusion":null}]
+
+Authorization: existing FIX-01–12 corrective mandate; user explicitly clarified FIX-05 requires distinct meaningful colored SVG shapes, not generic colored squares. No roadmap closure, private change, real database mutation, merge or intermediate installer authorized. All prior acceptance and 21-group ledger below preserved.
+
+Source progress (each listed change independently read back when made):
+- FIX-01 weekly canonical scope, same-week history discovery, duplicate/followup checks and temporary-file restart regression; original root cause UNKNOWN; scope-transition guard/readback details still open.
+- FIX-02 typography/root scale and contrast. FIX-01/02 exact-head CI 46644572705 SUCCESS at 1f77bf5f567d989e32dc5c1a13524223abeb1793.
+- FIX-03–05 grouped charts, signed/ordered scales, responsive chart controls, semantic palettes. CI 46645362384 SUCCESS at a61b0c261b70e611732e137b2180b918179261bf. SVG icon additions at 8d060bb056752a325dd7c147cc5c7b418f3a9b6c; audit remaining titles/theme contrast; Windows not tested.
+- FIX-06/07 direct original Decision review, auto-load, retained Analytics component/explicit return; 40da6ffd56f82bbc3a4dc6cce67f9865185fec44. Verify that hidden retained content cannot mutate unintended scope, refresh/focus/scroll and selected week/chart restoration, guard all unsaved paths and avoid duplicate editors. No Windows acceptance.
+- FIX-08/09 target background pulse/reduced scroll, owner validation clearing and visible context guard with verified local keep/edit/discard; 4da3c9b096d29ca34a7526d1a0f4e6fd17e694fc. Other draft paths/uncertain saves need audit; no Windows acceptance.
+- FIX-10 per-field option expansion, adjacent duplicate/save feedback; 5033b9b4194507f6be70c403d42d4e32347d3ea7.
+- FIX-11 human labels/reference, decision-specific SVG, workflow availability versus completion; 473959e6ee6a2dc5ba6383c0b4567a17026d6315. Remaining small defects and full identity associations not closed.
+- FIX-12 evidence presence/role/relative timing export, scope snapshot, CSV formula text safety, currency column; abc934fbb0f458ed5559223fb4381995606e6e0c. New Rust regression assertions at 0ac76ac3ae646c4c7f6b5b33add3ad3e7a093c3d, NOT yet confirmed executed. Actual Trade evidence timestamp/ID and empty CSV scope contract still to assess. Security advisories, restore/transfer preconditions, positive samples and original ledger open. No destructive operation.
+
+All 12 have source work, NOT 12 accepted. No new Windows installer built/downloaded/verified. No claim of new tests passing beyond explicitly cited CI. Prior 21-group ledger and all governing requirements remain open where originally open. No uncommitted local code in this chat; remote commits verified. External installer/DB backups not verified here.
+
+NEXT: exact-head CI/jobs/logs; resolve failures, inspect added Rust export tests and frontend regressions (especially retained Analytics, draft scope and identity formatting tests), harden remaining FIX-01/06–12 gaps and add deterministic fixtures; assess security/dependency warnings and supported isolated restore/transfer without touching real data. Update this canonical record after material work. One cohesive isolated DEMO only after source/CI gate; Windows and user acceptance separate. Do not repeat prior PASS without technical necessity.
+
+---
+
 ## PTJ-CORRECTIVE-FIX01-FIX02-SOURCE-CHECKPOINT-2026-12-01
 
 Authorization and scope: latest mandatory corrective register immediately below remains controlling, all FIX-01–12 before roadmap advancement, PUBLIC only, PR #17 open/draft/unmerged. No production DB operation, merge, PRIVATE write, installer or Windows acceptance. Prior 21-group scoped PASS/FAIL/BLOCKED/UNKNOWN ledger and all 12 roadmap categories remain unchanged.
