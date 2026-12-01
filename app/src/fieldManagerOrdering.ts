@@ -14,7 +14,9 @@ export const SESSION_REVIEW_REFLECTION_ORDER = ['sessionReview.wentWell','sessio
 export const ATTACHMENT_METADATA_ORDER = ['attachment.stage','attachment.caption'] as const;
 export const TRADE_DECISION_ORDER = ['decision.direction','decision.mismatchReason'] as const;
 
+export const CONTEXT_DIMENSION_ORDER=['context.structure','context.volatility','context.phase','context.news'] as const;
 export const FIELD_MANAGER_ORDER_SECTIONS = [
+ {label:'Observed market context dimensions',ids:CONTEXT_DIMENSION_ORDER},
  {label:'Setup definition criteria (protected)',ids:SETUP_DEFINITION_FIELD_IDS},
  {label:'Plan scenarios',ids:['plan.mainScenario','plan.alternativeScenario']},
  {label:'Pre-session readiness',ids:['plan.preSessionState','plan.preSessionStateIntensity']},

@@ -1,14 +1,17 @@
 import {JournalIcon} from './JournalIcon';
+import {isWorkflowDraftFieldPresented,type FieldPlacement} from './fieldInventory';
 import {useEffect,useRef,useState} from 'react';
 import {localApi,type JournalFilter,type WeeklyActionEvent,type SaveWeeklyActionInput} from './services/localApi';
 
 /** Deliberately optional post-session learning. Never shown during live entry. */
-export function WeeklyActionWorkspace(props:{weekStart:string;appliedFilter:JournalFilter;suggestedAction:string;onDraft:(id:string,dirty:boolean)=>void;databasePath:string}){
+export function WeeklyActionWorkspace(props:{weekStart:string;appliedFilter:JournalFilter;suggestedAction:string;onDraft:(id:string,dirty:boolean)=>void;databasePath:string;quickMode:boolean;fieldVisibility:Record<string,boolean>;fieldPlacements:Record<string,FieldPlacement>;fieldText:Record<string,{label?:string;help?:string}>}){
   return <WeeklyActionWorkspaceScope key={JSON.stringify([props.databasePath,props.weekStart,props.appliedFilter])} {...props}/>;
 }
-function WeeklyActionWorkspaceScope({weekStart,appliedFilter,suggestedAction,onDraft,databasePath}:{
-  weekStart:string;appliedFilter:JournalFilter;suggestedAction:string;onDraft:(id:string,dirty:boolean)=>void;databasePath:string;
+function WeeklyActionWorkspaceScope({weekStart,appliedFilter,suggestedAction,onDraft,databasePath,quickMode,fieldVisibility,fieldPlacements,fieldText}:{
+  weekStart:string;appliedFilter:JournalFilter;suggestedAction:string;onDraft:(id:string,dirty:boolean)=>void;databasePath:string;quickMode:boolean;fieldVisibility:Record<string,boolean>;fieldPlacements:Record<string,FieldPlacement>;fieldText:Record<string,{label?:string;help?:string}>;
 }){
+  const labelFor=(id:string,fallback:string)=>fieldText[id]?.label?.trim()||fallback;
+  const helpFor=(id:string)=>fieldText[id]?.help?<small title={fieldText[id].help}> ⓘ</small>:null;
   const filterSnapshot=JSON.stringify(appliedFilter);
   const [history,setHistory]=useState<WeeklyActionEvent[]|null>(null);
   const [weekHistory,setWeekHistory]=useState<WeeklyActionEvent[]|null>(null);
@@ -124,7 +127,7 @@ function WeeklyActionWorkspaceScope({weekStart,appliedFilter,suggestedAction,onD
         <button type="button" disabled={busy} onClick={()=>selectHistory(event.filter_snapshot_json)}>Open original commitment history</button>
       </div>)}</div>}
     {(edited||scopeWarning||uncertain)&&<div className="contextDraftNotice" role="status"><strong>{uncertain?"Weekly action needs verification":"Unsaved weekly action"}</strong><p>{uncertain?"Re-read saved history before any retry.":"Save or explicitly discard the draft before changing week, filter or history scope."}</p><button type="button" disabled={busy||uncertain} onClick={discardDraft}>Discard unsaved weekly inputs</button><button type="button" disabled={busy} onClick={()=>void reread()}>Verify saved history</button></div>}
-    {recoveryRequired&&recoveryScope===null&&<label><input type="checkbox" checked={allowSeparateCommitment} disabled={busy} onChange={e=>setAllowSeparateCommitment(e.target.checked)}/>Create a separate commitment for the current filter scope, not a replacement for another saved commitment.</label>}
+    {recoveryRequired&&recoveryScope===null&&<label><input type="checkbox" checked={allowSeparateCommitment} disabled={busy} onChange={e=>setAllowSeparateCommitment(e.target.checked)}/>{labelFor('weekly.separateScope','Create a separate commitment for the current filter scope, not a replacement for another saved commitment.')}{helpFor('weekly.separateScope')}</label>}
     {ambiguous&&<p role="alert" className="warningBox">Multiple original commitments match this scope. All remain preserved; follow-up writing is blocked until the ambiguity is resolved.</p>}
     {history===null?<div><p role="status">{uncertain?"Saved weekly actions could not be verified. Writes remain blocked.":"Reading saved weekly actions…"}</p><button type="button" disabled={busy} onClick={()=>void reread()}>Re-read saved history</button></div>:<>
       {history.length===0&&<p role="status">No saved events match the selected history scope. Check the other saved commitments above before creating a separate one.</p>}
@@ -133,11 +136,11 @@ function WeeklyActionWorkspaceScope({weekStart,appliedFilter,suggestedAction,onD
         <span>{event.action_text}</span>{event.note&&<small>{event.note}</small>}
         <small>Read-only audit ID {event.action_event_id}</small>
       </div>)}</div>}
-      {!uncertain&&!ambiguous&&<label>{commitment?'Record factual next-week follow-up':'Your weekly improvement (edit the suggestion before saving if needed)'}
+      {!uncertain&&!ambiguous&&<label>{commitment?labelFor('weekly.followUp','Record factual next-week follow-up'):labelFor('weekly.commitment','Your weekly improvement (edit the suggestion before saving if needed)')}{helpFor(commitment?'weekly.followUp':'weekly.commitment')}
         <textarea rows={2} maxLength={500} value={commitment?followUp:draft} disabled={busy}
           onChange={e=>{markEdited();if(commitment)setFollowUp(e.target.value);else setDraft(e.target.value);}}/>
       </label>}
-      {!uncertain&&!ambiguous&&<label>Optional factual observation (separate from your improvement)
+      {!uncertain&&!ambiguous&&isWorkflowDraftFieldPresented('weekly.note',!!note,quickMode,fieldVisibility,fieldPlacements)&&<label>{labelFor('weekly.note','Optional factual observation (separate from your improvement)')}{helpFor('weekly.note')}
         <textarea rows={2} maxLength={1000} value={note} disabled={busy} onChange={e=>{markEdited();setNote(e.target.value);}}/>
       </label>}
       <div className="rowActions">

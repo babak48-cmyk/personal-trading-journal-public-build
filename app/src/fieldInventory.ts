@@ -234,7 +234,10 @@ export function isEditableRequirementControl(id:string):boolean{
 }
 
 /** Controls with an actual form binding; inventory-only fields cannot be toggled yet. */
+export const WORKFLOW_OPTIONAL_FIELD_IDS = ['context.structure','context.volatility','context.phase','context.news','context.note','weekly.note'] as const;
+export const WORKFLOW_TEXT_ONLY_FIELD_IDS = ['context.clock','context.offset','context.optionDimension','context.optionName','weekly.commitment','weekly.followUp','weekly.separateScope'] as const;
 export const ACTIVE_VISIBILITY_FIELD_IDS = [
+  ...WORKFLOW_OPTIONAL_FIELD_IDS,
   'setup.sourceTrade', 'setup.notes', 'setup.evidenceHelp',
   'plan.mainScenario',
   'plan.alternativeScenario',
@@ -279,6 +282,7 @@ export const ACTIVE_VISIBILITY_FIELD_IDS = [
  * Restrict editable text settings to verifiably consumed UI controls.
  * Other inventoried controls remain visible for audit, without fake customization. */
 export const RENDERED_FIELD_TEXT_IDS = [
+  ...WORKFLOW_OPTIONAL_FIELD_IDS, ...WORKFLOW_TEXT_ONLY_FIELD_IDS,
   'candidate.status','evidence.type','evidence.role','rule.violationReported','rule.violatedIds','attachment.stage','setup.name','setup.evidenceName','setup.evidenceRole',
   "planRevision.bias","planRevision.reason","candidateRevision.reason","liveZone.reason","fill.action","fill.price","fill.quantity","management.newStop","decision.direction","decision.mismatchReason","trade.entryCommission","trade.entryFees","fill.commission","fill.fees",
   'plan.bias','candidate.price','decision.type','decision.reason',
@@ -325,6 +329,11 @@ export const RENDERED_FIELD_TEXT_IDS = [
   'sessionReview.wentWell',
   'trade.plannedTarget',
 ] as const;
+
+/** A populated retained draft must never become invisible or silently saved as hidden input. */
+export function isWorkflowDraftFieldPresented(id:string,hasValue:boolean,quickMode:boolean,visibility:Readonly<Record<string,boolean>>,placements:Readonly<Record<string,FieldPlacement>>):boolean{
+  return hasValue || isFieldPresented(id,quickMode,visibility,placements,{});
+}
 
 /** Report stale or duplicated active setting IDs before enabling them in Settings. */
 export function activeVisibilityInventoryIssues():string[] {
@@ -427,7 +436,7 @@ export function fieldConnectionReport():FieldConnectionReport[] {
     }
     if(isActiveVisibilityControl(item.id)){
       if(!def)return {id:item.id,stage:item.stage,status:'VISIBILITY_ONLY' as const,
-        reason:'Visibility and placement connected; formal requirement definition missing'};
+        reason:'Visibility and placement connected; Required/Optional validation not connected'};
       return {id:item.id,stage:item.stage,status:'CONNECTED' as const,
         reason:'Visibility and Quick/Detailed placement connected'};
     }

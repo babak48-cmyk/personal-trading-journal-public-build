@@ -12,6 +12,7 @@ import {
   fieldConnectionSummary,
   requiredPresentationIssues,
   isEditableRequirementControl,
+  isWorkflowDraftFieldPresented,
 } from './fieldInventory';
 
 describe('Field Manager inventory safety', () => {
@@ -363,11 +364,14 @@ describe('Protected execution and revision presentation bindings',()=>{
 });
 
 describe('Independent context and weekly input inventory',()=>{
-  it('exposes newly inventoried optional controls as pending, not falsely connected',()=>{
+  it('connects optional workflow presentation without falsely offering Required/Optional',()=>{
     for(const id of ['context.structure','context.volatility','context.phase','context.news','context.note','weekly.note']){
-      expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('PENDING');
+      expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('VISIBILITY_ONLY');
       expect(isEditableRequirementControl(id)).toBe(false);
-      expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{})).toBe(true);
+      expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{})).toBe(false);
+      expect(isWorkflowDraftFieldPresented(id,true,true,{[id]:false},{[id]:'DETAILED_ONLY'})).toBe(true);
+      expect(isWorkflowDraftFieldPresented(id,false,true,{}, {[id]:'DETAILED_ONLY'})).toBe(false);
+      expect(isWorkflowDraftFieldPresented(id,false,false,{}, {[id]:'DETAILED_ONLY'})).toBe(true);
     }
   });
   it('protects observation clocks, catalog identities and weekly scope recovery',()=>{
