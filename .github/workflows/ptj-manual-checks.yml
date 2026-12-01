@@ -35,6 +35,12 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
+      - name: Dependency audit diagnostics (full and production-only; no automatic upgrades)
+        run: |
+          echo 'Full dependency audit:'
+          npm audit --json || echo 'Full audit reported findings or could not complete; inspect JSON above.'
+          echo 'Production dependency audit:'
+          npm audit --omit=dev --json || echo 'Production audit reported findings or could not complete; inspect JSON above.'
       - name: Full frontend regression suite — cohesive Package A closure gate
         run: npm test
       - run: npm run build
