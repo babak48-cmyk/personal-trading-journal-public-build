@@ -891,3 +891,19 @@ button .ptjIcon{vertical-align:-.2em;margin-right:.4em;pointer-events:none}
 .appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-safety,.ptjIcon-rule,.ptjIcon-checklist,.ptjIcon-missed){color:var(--disclosure-amber)}
 .appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-stop,.ptjIcon-risk){color:var(--disclosure-red)}
 .appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-review,.ptjIcon-save,.ptjIcon-closed){color:var(--disclosure-green)}
+
+/* FIX-06/07: direct review and explicit return, with native hidden semantics. */
+.appShell .analyticsRetained[hidden],.appShell .analyticsRetained [hidden]{display:none!important}
+.appShell .directDecisionReview{width:100%;min-width:0}
+.appShell .directDecisionList{display:flex;flex-direction:column;gap:.6rem;margin:1rem 0}
+.appShell .directDecisionLink{display:flex;flex-direction:column;gap:.35rem;align-items:flex-start;text-align:left;width:100%;padding:.9rem;border-inline-start:4px solid var(--disclosure-purple)}
+.appShell .directDecisionLink>span:last-child{font-weight:700;text-decoration:underline}
+.appShell .directReviewForm{padding:1rem;border:1px solid var(--border);border-radius:.7rem;margin:1rem 0;background:var(--surface)}
+.appShell .directReviewForm>label{display:flex;flex-direction:column;gap:.35rem;margin:.8rem 0}
+.appShell .directReviewForm textarea,.appShell .directReviewForm select{width:100%;max-width:100%}
+.appShell .directReviewForm textarea{min-height:5rem}
+.appShell .directReviewForm>button{margin:.5rem .5rem .5rem 0}
+.appShell .directReviewForm>button:focus-visible,.appShell .directDecisionLink:focus-visible,.appShell .analyticsReturnBar button:focus-visible{outline:3px solid var(--disclosure-blue);outline-offset:3px}
+.appShell .analyticsReturnBar{display:flex;align-items:center;flex-wrap:wrap;gap:.75rem;border-inline-start:4px solid var(--disclosure-blue)}
+.appShell .directDecisionReview .weeklyBreakdownRow{min-width:0;overflow-wrap:anywhere}
+.appShell .directDecisionReview .panelTitle{gap:.75rem}
