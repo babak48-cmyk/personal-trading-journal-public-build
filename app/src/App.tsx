@@ -162,9 +162,10 @@ export function App(){
   const dirtyCustomEditorsRef=useRef<Set<string>>(new Set());
   const decisionReviewDrafts=useRef<Set<string>>(new Set());
   const [reviewDraftBlocked,setReviewDraftBlocked]=useState(false);
+  const [draftNavigationWarning,setDraftNavigationWarning]=useState(false);
   const reportDecisionReviewDraft=useMemo(()=>(id:string,dirty:boolean)=>{if(dirty)decisionReviewDrafts.current.add(id);else decisionReviewDrafts.current.delete(id);setReviewDraftBlocked(decisionReviewDrafts.current.size>0);},[]);
   const updateVerifiedDecisionReview=useMemo(()=>(id:string,history:import('./services/localApi').DecisionReviewEvent[])=>{const validity=[...history].reverse().find(e=>e.validity!==null);const context=[...history].reverse().find(e=>e.observed_context!==null);setDecisionReasonRows(old=>old.map(g=>({...g,cases:g.cases?.map(c=>c.decision_id===id?{...c,latest_validity:validity?.validity??null,latest_observed_context:context?.observed_context??null,latest_observed_at:context?.observed_at??null}:c)})));},[]);
-  function allowDecisionReviewLeave(){if(!decisionReviewDrafts.current.size)return true;setMessage('Finish or explicitly discard the independent review draft before changing view, week or filters.');return false;}
+  function allowDecisionReviewLeave(){if(!decisionReviewDrafts.current.size)return true;setDraftNavigationWarning(true);setMessage('Finish, retain safely where supported, or explicitly discard the unfinished draft before navigating.');window.requestAnimationFrame(()=>document.getElementById('journal-draft-navigation-guard')?.scrollIntoView({block:'nearest'}));return false;}
   const customAdminLockedRef=useRef(false);
   function allowCustomAdminLeave():boolean{
     if(!allowDecisionReviewLeave())return false;
@@ -1254,6 +1255,7 @@ export function App(){
   }
   function navigateNotebookPage(page:'PLAN'|'EVIDENCE'|'DECISION'|'EXECUTION'|'REVIEW'):boolean{
     if(page===notebookPage)return true;
+    if(!allowDecisionReviewLeave())return false;
     // Native confirm dialogs are not a reliable visible navigation gate on every
     // installed Windows WebView. Ask inside the app; never reset the draft here.
     if(notebookPage==='EVIDENCE'&&evidenceCandidate){
@@ -1463,6 +1465,9 @@ export function App(){
     // Evidence-to-Decision buttons also navigate away; protect unfinished capture.
     if(notebookPage==='EVIDENCE'&&evidenceCandidate&&!closeEvidenceEditor())return false;
     if(!confirmCloseDecisionEditor())return false;
+    requiredFocusRequestRef.current++;
+    setValidationErrors(v=>v.filter(id=>!id.startsWith('decision.')));
+    setMessage(v=>v.startsWith('Missing required field')?'':v);
     const savedDraft=decisionDraftsRef.current[decisionDraftKey(c.candidate_id,type,priorTradeId)];
     setReentryFromTradeId(priorTradeId);
     setDecisionClosePrompt(false);setPendingDecisionPage(null);
@@ -2055,8 +2060,9 @@ export function App(){
 
   return <main className="appShell" data-theme={activeTheme.toLowerCase()} data-font-size={appearance.fontSize.toLowerCase()} data-font-family={appearance.fontFamily.toLowerCase()} data-background-tone={appearance.backgroundTone.toLowerCase()} data-accent={appearance.accent.toLowerCase()} data-visual-mode={appearance.visualMode.toLowerCase()}>
     <header className="topbar"><div><p className="eyebrow">Personal Trading Journal</p><h1>Planning + Decisions + Execution</h1></div><div className="topActions"><button onClick={()=>setShowGuide(true)}><JournalIcon name="help"/>Guide</button><button className={quickMode?'modeButton activeMode':'modeButton'} onClick={()=>setQuickMode(true)}>Quick</button><button className={!quickMode?'modeButton activeMode':'modeButton'} onClick={()=>setQuickMode(false)}>Detailed</button><span className="statusText">{message}</span>{quickShortcutReport&&<small role="status" title={quickShortcutReport.error??'Registered with Windows'}>{quickShortcutReport.registered?'Ctrl+Alt+J registered':'Ctrl+Alt+J unavailable — use the Taskbar (check for key conflicts)'}</small>}</div></header>
+    {draftNavigationWarning&&reviewDraftBlocked&&<section id="journal-draft-navigation-guard" className="draftNavigationGuard" role="alert"><strong><JournalIcon name="stop"/>Navigation paused — unfinished local draft</strong><p>Nothing has been discarded. Resolve the draft, then retry your navigation. If a write is uncertain, verify saved history first.</p><div className="rowActions">{Array.from(decisionReviewDrafts.current).some(key=>key.startsWith('context:'))&&<button type="button" onClick={()=>{const node=document.getElementById('journal-market-context-capture');if(node instanceof HTMLDetailsElement)node.open=true;revealDestination(node);}}>Go to context draft: keep, edit or discard</button>}<button type="button" onClick={()=>setDraftNavigationWarning(false)}>Stay and continue editing</button></div></section>}
     {validationErrors.length>0&&!showAnalysis&&!showSettings&&<section className="panel requiredNavigator" role="alert" aria-label="Required fields to complete">
-      <div className="panelTitle"><strong>Complete {validationErrors.length} highlighted required field{validationErrors.length===1?'':'s'}</strong><button type="button" onClick={()=>setValidationErrors([])}>Dismiss</button></div>
+      <div className="panelTitle"><strong>Complete {validationErrors.length} highlighted required field{validationErrors.length===1?'':'s'}</strong><button type="button" onClick={()=>{requiredFocusRequestRef.current++;setValidationErrors([]);setMessage(v=>v.startsWith('Missing required field')?'':v);}}>Dismiss</button></div>
       <div className="rowActions">{validationErrors.map(id=><button key={id} type="button" className="requiredJump" onClick={()=>jumpToRequiredField(id)}>{validationIssueLabels[id]??FIELD_DEFINITION_BY_ID[id]?.label??id}</button>)}</div>
       <p className="subtle">Select an item to open its page and focus the missing field. Fixing a field removes its highlight; saved custom values must be confirmed before completing.</p>
     </section>}
