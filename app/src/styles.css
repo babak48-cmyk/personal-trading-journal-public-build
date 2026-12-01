@@ -811,3 +811,59 @@ button .ptjIcon{vertical-align:-.2em;margin-right:.4em;pointer-events:none}
 @media(max-width:980px){
   .appShell .summaryStrip,.appShell .decisionSnapshot{grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))}
 }
+
+/* FIX-03/04/05: chart content is not a generic multi-column card grid. */
+.appShell .analyticsWorkspace{max-width:1600px;min-width:0}
+.appShell .analyticsWorkspace{
+ --chart-positive:#20764a;--chart-negative:#b43e46;--chart-neutral:#596875;
+ --chart-category-0:#326ca8;--chart-category-1:#8a5b18;--chart-category-2:#7955a7;
+ --chart-category-3:#087d80;--chart-category-4:#a34678;--chart-category-5:#52713b
+}
+.appShell[data-theme="dark"] .analyticsWorkspace{
+ --chart-positive:#62d69b;--chart-negative:#ff8992;--chart-neutral:#aebbc7;
+ --chart-category-0:#8bbcf4;--chart-category-1:#e5ba69;--chart-category-2:#c6a4f3;
+ --chart-category-3:#65d4d6;--chart-category-4:#ee9bc9;--chart-category-5:#b9d68d
+}
+.appShell .analyticsSectionNav{display:flex;flex-wrap:wrap;gap:.5rem;padding:.65rem 0;border-block:1px solid var(--border);margin:.85rem 0}
+.appShell .analyticsSectionNav button{flex:0 1 auto;font-weight:650}
+.appShell .analyticsGroup{scroll-margin-top:1rem;margin:1rem 0;padding:1rem;border-inline-start:4px solid var(--chart-category-0)}
+.appShell #analytics-setup{border-inline-start-color:var(--chart-category-2)}
+.appShell #analytics-market{border-inline-start-color:var(--chart-category-3)}
+.appShell #analytics-discipline{border-inline-start-color:var(--chart-category-1)}
+.appShell #analytics-learning{scroll-margin-top:1rem}
+.appShell .analyticsGroup>summary{font-size:1.12rem}
+.appShell .analyticsChart{display:flex;flex-direction:column;gap:.65rem;min-width:0;padding:1rem;margin:1rem 0;border:1px solid var(--border);border-radius:.7rem;background:var(--surface)}
+.appShell .analyticsChart h3,.appShell .analyticsChart h4{margin:.2rem 0;overflow-wrap:anywhere}
+.appShell .analyticsChart .headerActions{align-items:center;justify-content:flex-start;align-self:flex-start}
+.appShell .analyticsChart .headerActions button{flex:0 0 auto;width:auto;min-height:2.4rem;padding:.4rem .85rem}
+.appShell .analyticsChart button[aria-pressed="true"]{outline:2px solid var(--chart-category-0);outline-offset:1px;font-weight:700}
+.appShell .analyticsChart button:focus-visible,.appShell .analyticsSectionNav button:focus-visible{outline:3px solid var(--chart-category-0);outline-offset:2px}
+.appShell .analyticsBars{display:flex;flex-direction:column;gap:.45rem}
+.appShell .analyticsBarItem,.appShell .analyticsOutcomeRow{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,2fr) minmax(5.5rem,auto) auto;align-items:center;gap:.65rem;text-align:left;width:100%;padding:.65rem;white-space:normal}
+.appShell .analyticsBarItem>* , .appShell .analyticsOutcomeRow>*{min-width:0;overflow-wrap:anywhere}
+.appShell .analyticsBarItem strong{font-variant-numeric:tabular-nums;text-align:right}
+.appShell .analyticsBarTrack{display:block;position:relative;height:1.4rem;background:var(--surface-muted);border-radius:.25rem;overflow:hidden}
+.appShell .analyticsBarFill{position:absolute;top:15%;height:70%;border-radius:2px}
+.appShell .analyticsZero{position:absolute;top:0;height:100%;border-inline-start:1px solid var(--text-muted)}
+.appShell .analyticsInspect{font-size:.85rem;text-decoration:underline;font-weight:650;color:var(--text)}
+.appShell .analyticsOrdered{display:flex;align-items:stretch;gap:.45rem;overflow-x:auto;padding:.35rem .2rem .65rem}
+.appShell .analyticsOrdered .analyticsBarItem{display:flex;flex-direction:column;justify-content:space-between;flex:1 0 6rem;width:auto;max-width:12rem;gap:.4rem;text-align:center}
+.appShell .analyticsOrdered .analyticsBarItem>span:first-child{min-height:4.5rem}
+.appShell .analyticsOrdered .analyticsBarTrack{height:10rem;width:100%;flex-shrink:0}
+.appShell .analyticsOrdered .analyticsBarFill{top:auto;left:20%;width:60%}
+.appShell .analyticsOrdered .analyticsZero{top:auto;left:0;width:100%;height:0;border-inline-start:none;border-bottom:1px solid var(--text-muted)}
+.appShell .analyticsChart>svg{display:block;width:100%;height:auto;max-height:26rem;min-height:10rem}
+.appShell .analyticsChart table{width:100%;border-collapse:collapse;font-size:.9rem;line-height:1.45}
+.appShell .analyticsChart th,.appShell .analyticsChart td{padding:.45rem;border-bottom:1px solid var(--border);text-align:left;overflow-wrap:anywhere}
+.appShell .analyticsChart table button{max-width:100%}
+.appShell .analyticsChart>div[style*="overflow"]{width:100%;max-width:100%;min-width:0}
+.appShell .analyticsChart>div[style*="overflow"] table{min-width:77rem;table-layout:auto}
+.appShell .analyticsChart>div[style*="overflow"] td,.appShell .analyticsChart>div[style*="overflow"] th{padding:.2rem;white-space:nowrap;text-align:center}
+.appShell .analyticsChart>div[style*="overflow"] td button{min-width:2.65rem;padding:.35rem;white-space:nowrap}
+@media(max-width:750px){
+ .appShell .analyticsBarItem,.appShell .analyticsOutcomeRow{grid-template-columns:minmax(0,1fr) auto}
+ .appShell .analyticsBarItem .analyticsBarTrack,.appShell .analyticsOutcomeRow>span:nth-child(2){grid-row:2;grid-column:1/-1}
+ .appShell .analyticsBarItem .analyticsInspect,.appShell .analyticsOutcomeRow .analyticsInspect{grid-column:1/-1}
+ .appShell .analyticsOrdered .analyticsBarItem .analyticsBarTrack{grid-column:auto;grid-row:auto}
+ .appShell .analyticsChart{padding:.65rem}
+}
