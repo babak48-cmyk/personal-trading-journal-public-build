@@ -471,7 +471,18 @@
 /* PTJ: Recent sessions must never dictate the height of the overall journal page.
    Preserve every session and existing navigation; only the history list scrolls. */
 @media (min-width:681px){
-  .appShell .sidebar{min-width:0;align-self:start}
+  /* Keep existing navigation in view while the document scrolls.
+     No separate central scroll container: window scroll/focus restoration stays intact.
+     Short viewports can scroll the rail itself; no button is clipped permanently. */
+  .appShell .sidebar{
+    min-width:0;align-self:start;position:sticky;top:.5rem;
+    max-height:calc(100vh - 1rem);max-height:calc(100dvh - 1rem);
+    overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;
+  }
+  .appShell .sidebar>*{flex-shrink:0;min-width:0}
+  .appShell .sidebar>button{white-space:normal;overflow-wrap:anywhere}
+  .appShell .sidebar:focus-within{scroll-padding-block:.5rem}
+
   .appShell .sidebar .recent{min-width:0;max-width:100%}
   .appShell .sidebar .recentList{
     display:flex;
