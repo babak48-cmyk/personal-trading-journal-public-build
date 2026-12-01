@@ -2104,7 +2104,7 @@ export function App(){
         </details>
       </aside>
 
-      <section className="workspace">
+      <section className={showAnalysis?"workspace analyticsWorkspace":"workspace"}>
         {showGuide&&<div className="guideOverlay" onClick={()=>setShowGuide(false)}><div className="guideCard" onClick={e=>e.stopPropagation()}><div className="panelTitle"><div><h2><JournalIcon name="help"/>Quick workflow guide</h2><p className="subtle">Follow the journal from plan to review. Optional fields can stay empty.</p></div><button onClick={()=>setShowGuide(false)}>Close</button></div><ol className="guideSteps"><li><b>Start session</b> — choose date, instrument, and environment.</li><li><b>Initial plan</b> — set market outlook, scenarios and opportunity zones. Need to see = confirmation; Abandon if = invalidation.</li><li><b>Confirm plan</b> — the original plan is locked; later changes become revisions.</li><li><b>Live session</b> — update zone status, add evidence, or add a live zone.</li><li><b>Decision</b> — record Trade, No-trade, or Missed.</li><li><b>Execution</b> — add fills, partial exits, and stop changes.</li><li><b>Review</b> — decision quality, exceptions, session review, then backup.</li></ol><p className="guideTip"><b>Quick</b> for normal use; <b>Detailed</b> only when you need extra research detail.</p></div></div>}
         {showSettings&&(settingsSection==='APPEARANCE'
           ?<AppearanceManager onClose={()=>setShowSettings(false)} onInstruments={()=>setSettingsSection('INSTRUMENTS')} onSources={()=>setSettingsSection('SOURCES')} onRequirements={()=>setSettingsSection('REQUIREMENTS')} value={appearance} onSave={saveAppearance}/>
@@ -2418,23 +2418,25 @@ export function App(){
 
 
 /** Local, keyboard-accessible chart and table share the same metric rows. */
-function WeeklyMetricChart({title,metrics,scope,rows,openTrade,unit}:{title:string;metrics:readonly WeeklyInteractiveMetric[];scope:string;rows:readonly JournalTradeRow[];openTrade:(id:string)=>void;unit:string}){
+function WeeklyMetricChart({title,metrics,scope,rows,openTrade,unit,ordered=false,lossMagnitude=false}:{title:string;metrics:readonly WeeklyInteractiveMetric[];scope:string;rows:readonly JournalTradeRow[];openTrade:(id:string)=>void;unit:string;ordered?:boolean;lossMagnitude?:boolean}){
   const [view,setView]=useState<'chart'|'table'>('chart');
   const [selection,setSelection]=useState<{scope:string;key:string}|null>(null);
   const selected=selection?.scope===scope?metrics.find(g=>g.key===selection.key):undefined;
   const maximum=Math.max(1e-9,...metrics.map(g=>Math.abs(g.value??0)));
+  const signed=unit==='R'&&!lossMagnitude;
+  const color=(g:WeeklyInteractiveMetric)=>g.value===null?'var(--chart-neutral)':lossMagnitude?'var(--chart-negative)':signed?(g.value<0?'var(--chart-negative)':g.value>0?'var(--chart-positive)':'var(--chart-neutral)'):`var(--chart-category-${Array.from(g.key).reduce((n,c)=>(n*31+c.charCodeAt(0))%6,0)})`;
   const display=(v:number|null)=>v===null?'UNKNOWN':unit==='R'?v.toFixed(2)+'R':String(v);
   const byId=new Map(rows.map(row=>[row.trade_id,row]));
-  return <section className="weeklyBreakdown" aria-label={title}>
+  return <section className="analyticsChart" aria-label={title}>
     <h3>{title}</h3>
     <div className="headerActions"><button aria-pressed={view==='chart'} onClick={()=>setView('chart')}>Chart</button><button aria-pressed={view==='table'} onClick={()=>setView('table')}>Table</button></div>
-    {metrics.length===0?<p>No matching recorded groups.</p>:view==='chart'?metrics.map(g=><button key={g.key} aria-pressed={selected===g} onClick={()=>setSelection({scope,key:g.key})} style={{display:'grid',gridTemplateColumns:'minmax(110px,1fr) minmax(70px,2fr) auto',gap:8,alignItems:'center',textAlign:'left',width:'100%'}}>
+    {metrics.length===0?<p>No matching recorded groups.</p>:view==='chart'?<><p className="subtle">Shared scale: {signed?`−${display(maximum)} to +${display(maximum)}`:`0 to ${display(maximum)}`} · missing values have no bar.</p><div className={ordered?"analyticsOrdered":"analyticsBars"}>{metrics.map(g=><button className="analyticsBarItem" key={g.key} aria-pressed={selected===g} onClick={()=>setSelection({scope,key:g.key})}>
       <span>{g.label}<small style={{display:'block'}}>{g.sample}</small></span>
-      <span aria-hidden="true" style={{display:'block',position:'relative',height:16,borderInlineStart:'1px solid currentColor'}}>
-        {g.value!==null&&<span style={{position:'absolute',height:12,top:2,left:g.value<0?(50-50*Math.abs(g.value)/maximum)+'%':'50%',width:(50*Math.abs(g.value)/maximum)+'%',background:g.value<0?'#b84b4b':'#477fa5',borderRadius:2}}/>}
-        <span style={{position:'absolute',left:'50%',height:16,borderInlineStart:'1px solid currentColor'}}/>
-      </span><strong>{display(g.value)}</strong>
-    </button>):<table><thead><tr><th>Group</th><th>Sample</th><th>Value</th></tr></thead><tbody>{metrics.map(g=><tr key={g.key}><td>{g.label}</td><td>{g.sample}</td><td><button aria-pressed={selected===g} onClick={()=>setSelection({scope,key:g.key})}>{display(g.value)} · Inspect</button></td></tr>)}</tbody></table>}
+      <span aria-hidden="true" className="analyticsBarTrack">
+        {g.value!==null&&<span className="analyticsBarFill" style={ordered?{bottom:signed?(g.value<0?50-50*Math.abs(g.value)/maximum:50)+'%':'0',height:((signed?50:100)*Math.abs(g.value)/maximum)+'%',background:color(g)}:{left:signed?(g.value<0?50-50*Math.abs(g.value)/maximum:50)+'%':'0',width:((signed?50:100)*Math.abs(g.value)/maximum)+'%',background:color(g)}}/>}
+        <span className="analyticsZero" style={ordered?{bottom:signed?'50%':'0'}:{left:signed?'50%':'0'}}/>
+      </span><strong>{display(g.value)}</strong><span className="analyticsInspect">Inspect</span>
+    </button>)}</div></>:<table><thead><tr><th>Group</th><th>Sample</th><th>Value</th></tr></thead><tbody>{metrics.map(g=><tr key={g.key}><td>{g.label}</td><td>{g.sample}</td><td><button aria-pressed={selected===g} onClick={()=>setSelection({scope,key:g.key})}>{display(g.value)} · Inspect</button></td></tr>)}</tbody></table>}
     {selected&&<div className="weeklyBreakdown" aria-label={title+' contributing Trades'}>
       <h4>{selected.label} · {display(selected.value)}</h4><p>{selected.sample} · {selected.tradeIds.length} contributing Trades</p><button onClick={()=>setSelection(null)}>Clear selection</button>
       {selected.tradeIds.length===0?<p>No eligible contributing Trades for this value.</p>:selected.tradeIds.map(id=>{const trade=byId.get(id);return trade?<div className="weeklyBreakdownRow" key={id}><strong>{trade.session_date} · {trade.instrument_symbol} · {trade.session_trade_number==null?'Trade number unknown':'Trade #'+trade.session_trade_number} · {trade.direction}</strong><span>{trade.candidate_label||'No Zone label'} · Net R {trade.realized_r==null?'UNKNOWN':trade.realized_r.toFixed(2)}</span><button onClick={()=>openTrade(id)}>Open original Trade</button></div>:<p key={id}>Original Trade unavailable.</p>})}
@@ -2452,9 +2454,9 @@ function RealizedRLine({title,points,mode,scope,rows,openTrade}:{title:string;po
   const lo=values.reduce((a,v)=>Math.min(a,v),0),hi=values.reduce((a,v)=>Math.max(a,v),0),range=hi-lo||1;
   const x=(i:number)=>24+552*i/Math.max(1,points.length);
   const y=(v:number)=>150-126*(v-lo)/range;
-  return <section className="weeklyBreakdown"><h3>{title}</h3><p className="subtle">Complete filtered closed sequence, ordered by final actual Exit. Not account equity. Select a point to inspect {mode==='cumulativeR'?'every contributing result through that point':'the outstanding decline interval since the most recent peak, including partial recoveries'}.</p>
+  return <section className="analyticsChart"><h3>{title}</h3><p className="subtle">Complete filtered closed sequence, ordered by final actual Exit. Not account equity. Select a point to inspect {mode==='cumulativeR'?'every contributing result through that point':'the outstanding decline interval since the most recent peak, including partial recoveries'}.</p>
     <div className="headerActions"><button aria-pressed={view==='chart'} onClick={()=>setView('chart')}>Chart</button><button aria-pressed={view==='table'} onClick={()=>setView('table')}>Table</button></div>
-    {view==='chart'&&<svg viewBox="0 0 600 174" width="100%" role="img" aria-label={title}><line x1="24" x2="576" y1={y(0)} y2={y(0)} stroke="currentColor" opacity=".4"/><polyline points={values.map((v,i)=>x(i)+','+y(v)).join(' ')} fill="none" stroke="#477fa5" strokeWidth="2"/>{points.map((p,i)=><circle key={p.tradeId} cx={x(i+1)} cy={y(p[mode])} r={selected?.point.tradeId===p.tradeId?7:4} fill="#477fa5" onClick={()=>select(p.tradeId)}><title>{p.at} · {p[mode].toFixed(2)}R</title></circle>)}</svg>}
+    {view==='chart'&&<svg viewBox="0 0 600 174" width="100%" role="img" aria-label={title}><line x1="24" x2="576" y1={y(0)} y2={y(0)} stroke="currentColor" opacity=".4"/><polyline points={values.map((v,i)=>x(i)+','+y(v)).join(' ')} fill="none" stroke={mode==='drawdownR'?'var(--chart-negative)':'var(--chart-category-0)'} strokeWidth="2"/>{points.map((p,i)=><circle key={p.tradeId} cx={x(i+1)} cy={y(p[mode])} r={selected?.point.tradeId===p.tradeId?7:4} fill={mode==='drawdownR'?'var(--chart-negative)':'var(--chart-category-0)'} onClick={()=>select(p.tradeId)}><title>{p.at} · {p[mode].toFixed(2)}R</title></circle>)}</svg>}
     <p>Final value: {values[values.length-1].toFixed(2)}R · {points.length} closed Trades{mode==='drawdownR'?' · Maximum drawdown '+hi.toFixed(2)+'R':''}</p>
     <details open={view==='table'}><summary>Exact chronological values / accessible point selection</summary><table><thead><tr><th>Final exit UTC</th><th>Value</th><th>Inspect</th></tr></thead><tbody>{points.map(p=><tr key={p.tradeId}><td>{p.at}</td><td>{p[mode].toFixed(2)}R</td><td><button aria-pressed={selected?.point.tradeId===p.tradeId} onClick={()=>select(p.tradeId)}>Inspect point</button></td></tr>)}</tbody></table></details>
     {selected&&<div className="weeklyBreakdown" aria-label={title+' selected point'}>
@@ -2484,7 +2486,7 @@ function MistakeTrendChart({series,scope,rows,openTrade}:{series:ReturnType<type
     segments[segments.length-1].push(x(i)+','+y(p.count));
   }
   const select=(week:string)=>current&&setSelection({scope,key:current.key,week});
-  return <section className="weeklyBreakdown"><h3>Weekly recorded mistake trend</h3>
+  return <section className="analyticsChart"><h3>Weekly recorded mistake trend</h3>
     <p className="subtle">All applied Trade filters. Choose a recorded mistake. Zero means no recorded tag among a nonempty sample, not proof of mistake-free trading. No matching Trades means unknown; gaps are not joined.</p>
     {!current?<p>No recorded mistake tags in these filtered Trades.</p>:<>
       <label>Recorded mistake<select value={current.key} onChange={e=>{setSelectedKey(e.target.value);setSelection(null);}}>{series.map(g=><option key={g.key} value={g.key}>{g.label}</option>)}</select></label>
@@ -2492,8 +2494,8 @@ function MistakeTrendChart({series,scope,rows,openTrade}:{series:ReturnType<type
       {view==='chart'&&<svg viewBox="0 0 600 174" width="100%" role="img" aria-label="Weekly recorded mistake counts, gaps indicate no filtered Trades">
         <line x1="30" x2="570" y1={y(0)} y2={y(0)} stroke="currentColor" opacity=".4"/>
         <text x="4" y={y(0)} fill="currentColor" fontSize="11">0</text><text x="4" y={y(max)} fill="currentColor" fontSize="11">{max}</text>
-        {segments.map((segment,i)=><polyline key={i} points={segment.join(' ')} fill="none" stroke="#477fa5" strokeWidth="2"/>)}
-        {points.map((p,i)=>p.count===null?null:<circle key={p.week} cx={x(i)} cy={y(p.count)} r="5" fill="#477fa5" onClick={()=>select(p.week)}><title>{p.week}: {p.count}/{p.tradeCount} tagged Trades</title></circle>)}
+        {segments.map((segment,i)=><polyline key={i} points={segment.join(' ')} fill="none" stroke="var(--chart-category-3)" strokeWidth="2"/>)}
+        {points.map((p,i)=>p.count===null?null:<circle key={p.week} cx={x(i)} cy={y(p.count)} r="5" fill="var(--chart-category-3)" onClick={()=>select(p.week)}><title>{p.week}: {p.count}/{p.tradeCount} tagged Trades</title></circle>)}
         {points.length>0&&<text x="30" y="170" fill="currentColor" fontSize="10">{points[0].week}</text>}
         {points.length>1&&<text x="570" y="170" textAnchor="end" fill="currentColor" fontSize="10">{points[points.length-1].week}</text>}
       </svg>}
@@ -2510,7 +2512,7 @@ function DecisionHeatmap({metrics,scope,rows,openTrade}:{metrics:readonly Weekly
   const byKey=new Map(metrics.map(g=>[g.key,g]));
   const selected=selection?.scope===scope?byKey.get(selection.key):undefined;
   const byId=new Map(rows.map(row=>[row.trade_id,row]));
-  return <section className="weeklyBreakdown"><h3>Session weekday × original Decision hour</h3><p className="subtle">Average eligible R; separate saved timezones. Empty cells are not zero. Numbers and sign supplement color.</p>
+  return <section className="analyticsChart"><h3>Session weekday × original Decision hour</h3><p className="subtle">Average eligible R; separate saved timezones. Empty cells are not zero. Numbers and sign supplement color.</p>
     {zones.map(zone=><div key={zone} style={{overflowX:'auto'}}><h4>{zone}</h4><table><thead><tr><th>Day</th>{Array.from({length:24},(_,i)=><th key={i}>{String(i).padStart(2,'0')}</th>)}</tr></thead><tbody>{days.map(day=><tr key={day}><th>{day}</th>{Array.from({length:24},(_,i)=>{const key=JSON.stringify([zone,day,String(i).padStart(2,'0')]);const g=byKey.get(key);return <td key={i}>{g?<button title={g.sample} aria-label={g.label+' '+(g.value===null?'UNKNOWN':g.value.toFixed(2)+'R')+' '+g.sample} aria-pressed={selected===g} onClick={()=>setSelection({scope,key})} style={{background:g.value===null?'transparent':g.value<0?'#a63c3c':g.value>0?'#276b49':'#556273',color:g.value===null?undefined:'#fff',padding:4}}>{g.value===null?'?':g.value.toFixed(2)}</button>:'—'}</td>})}</tr>)}</tbody></table></div>)}
     {byKey.has('UNKNOWN')&&<p>Unknown Session day / Decision clock: {byKey.get('UNKNOWN')?.sample}; no attributed R.</p>}
     {selected&&<div><h4>{selected.label}</h4><p>{selected.sample}</p><button onClick={()=>setSelection(null)}>Clear selection</button>{selected.tradeIds.map(id=>{const row=byId.get(id);return <div key={id}><button onClick={()=>openTrade(id)}>{row?.session_date} · {row?.instrument_symbol} · {row?.session_trade_number==null?'Trade number unknown':'Trade #'+row.session_trade_number} · Open original Trade</button></div>})}</div>}
@@ -2719,6 +2721,36 @@ function AnalyticsPanel({databasePath,selectedWeek,setSelectedWeek,reviewDraftBl
             <span>Net {fmt(g.net)} · {g.netCount}/{g.closedCount} known</span>
           </div>)}
         </div>
+        <nav className="analyticsSectionNav" aria-label="Analytics sections">
+          {([['analytics-performance','Performance'],['analytics-setup','Setup & Evidence'],['analytics-market','Market & Timing'],['analytics-discipline','Discipline'],['analytics-learning','Weekly Learning']] as const).map(([id,label])=><button key={id} type="button" onClick={()=>{const node=document.getElementById(id);if(node instanceof HTMLDetailsElement)node.open=true;node?.scrollIntoView({block:'start'});node?.querySelector('summary')?.focus({preventScroll:true});}}>{label}</button>)}
+        </nav>
+        <p className="subtle">Open a section to compare charts and inspect exact contributing Trades. History charts use all applied filters; weekly charts use the selected week.</p>
+        <details id="analytics-performance" className="guidedMore analyticsGroup"><summary><JournalIcon name="result"/>Performance · history and time heatmap</summary>
+          <p className="subtle">These history charts use all applied Trade filters, not just the selected week. Unknown chronology or missing R blocks the complete sequence rather than fabricating a curve.</p>
+          {realizedSequence?<><RealizedRLine title="Cumulative realized net R" points={realizedSequence} mode="cumulativeR" scope={historyScope} rows={rows} openTrade={openTrade}/><RealizedRLine title="Realized R drawdown magnitude" points={realizedSequence} mode="drawdownR" scope={historyScope} rows={rows} openTrade={openTrade}/></>:<p>Complete cumulative R / drawdown unavailable: no closed Trades, missing R, missing or ambiguous final exit chronology.</p>}
+          <WeeklyMetricChart ordered title="Distribution of realized R" metrics={distributionMetrics} scope={historyScope} rows={rows} openTrade={openTrade} unit="count"/>
+          <MistakeTrendChart series={mistakeSeries} scope={historyScope} rows={rows} openTrade={openTrade}/>
+          <DecisionHeatmap metrics={heatmapMetrics} scope={historyScope} rows={rows} openTrade={openTrade}/>
+        </details>
+        <details id="analytics-setup" className="guidedMore analyticsGroup"><summary><JournalIcon name="level"/>Setup & Evidence</summary>
+          <p className="subtle">Selected week and applied filters. Average R uses eligible closed Trades. Setup versions and attribution are separate; definitions are not observed market context. Level Sources use decision-time provenance. Evidence groups distinguish recorded roles and timing coverage; later or unknown timing is not entry confirmation. Source and evidence memberships may overlap; associations do not establish causation or an edge.</p>
+          <WeeklyMetricChart title="Average eligible R by Setup version and attribution" metrics={setupMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
+          <WeeklyMetricChart title="Average eligible R by decision-time Level Source" metrics={sourceMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
+          <WeeklyMetricChart title="Average eligible R by recorded Evidence and timing coverage" metrics={evidenceMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
+        </details>
+        <details id="analytics-market" className="guidedMore analyticsGroup"><summary><JournalIcon name="session"/>Market & Timing · rule adherence</summary>
+          <p className="subtle">Average R uses eligible closed Trades only. Weekday is the recorded Session date; hour is the original Decision in the saved Session timezone, not the Entry hour. Unknown clocks have no attributed R. Rule counts describe recorded status, not verified compliance or a trading edge.</p>
+          <WeeklyMetricChart title="Average eligible R by instrument" metrics={instrumentMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
+          <WeeklyMetricChart ordered title="Average eligible R by Session weekday" metrics={weekdayMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
+          <WeeklyMetricChart ordered title="Average eligible R by original Decision hour" metrics={hourMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
+          <WeeklyMetricChart title="Recorded rule adherence" metrics={ruleMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="count"/>
+        </details>
+        <details id="analytics-discipline" className="guidedMore analyticsGroup"><summary><JournalIcon name="safety"/>Discipline · mistakes and trade number</summary>
+          <p className="subtle">Selected week and applied filters. Counts and R use the same underlying weekly groups; associated loss is not causal cost. Mistake groups may overlap. Unknown values are not zero. Chart selection shows exact contributing Trades, not unrelated tagged records.</p>
+          <WeeklyMetricChart title="Recorded mistake frequency" metrics={mistakeFrequencyMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="count"/>
+          <WeeklyMetricChart lossMagnitude title="Recorded mistake associated negative R magnitude" metrics={mistakeLossMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
+          <WeeklyMetricChart ordered title="Average eligible R by original Session Trade number" metrics={tradeNumberMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
+        </details>
         <details className="guidedMore"><summary>Instrument breakdown · sample sizes (ES / GC / others)</summary>
           <p className="subtle">Descriptive comparison within this selected week and applied filters. Missing cost or initial-risk records are not counted as zero R.</p>
           <div className="weeklyBreakdown">{instrumentBreakdown.map(group=><div className="weeklyBreakdownRow" key={group.label}>
@@ -2800,12 +2832,12 @@ function AnalyticsPanel({databasePath,selectedWeek,setSelectedWeek,reviewDraftBl
             <small>{group.ruleViolationCount} recorded violation(s) · overlapping source groups</small>
           </div>)}</div>}
         </details>
-        <section className="weeklyBreakdown" aria-label="Interactive decision quality and outcome chart">
+        <section className="analyticsChart" aria-label="Interactive decision quality and outcome chart">
           <h3>Decision quality × financial outcome</h3>
           <p className="subtle">Selected week and applied Trade filters. Financial outcome uses known net P&amp;L sign for closed Trades; R eligibility is separate. Open/other status and unknown closed outcomes have distinct groups. Click a group to inspect its original Trades.</p>
           <div className="headerActions"><button aria-pressed={outcomeView==='chart'} onClick={()=>setOutcomeView('chart')}>Chart</button><button aria-pressed={outcomeView==='table'} onClick={()=>setOutcomeView('table')}>Table</button></div>
-          {outcomeGroups.length===0?<p>No matching Trades.</p>:outcomeView==='chart'?outcomeGroups.map(g=><button key={outcomeKey(g)} aria-pressed={selectedOutcome===g} onClick={()=>setOutcomeSelection({scope:outcomeScope,key:outcomeKey(g)})} style={{display:'grid',gridTemplateColumns:'minmax(100px,1fr) minmax(60px,2fr) auto',alignItems:'center',gap:8,textAlign:'left',width:'100%'}}>
-            <span>{g.quality} · {g.outcome}</span><span aria-hidden="true" style={{display:'block',height:12,width:(100*g.count/maxOutcomeCount)+'%',background:g.outcome==='WIN'?'#27875c':g.outcome==='LOSS'?'#b84b4b':'#8794a3',borderRadius:3}}/><strong>{g.count}</strong>
+          {outcomeGroups.length===0?<p>No matching Trades.</p>:outcomeView==='chart'?outcomeGroups.map(g=><button key={outcomeKey(g)} aria-pressed={selectedOutcome===g} onClick={()=>setOutcomeSelection({scope:outcomeScope,key:outcomeKey(g)})} className="analyticsOutcomeRow">
+            <span>{g.quality} · {g.outcome}</span><span aria-hidden="true" style={{display:'block',height:12,width:(100*g.count/maxOutcomeCount)+'%',background:g.outcome==='WIN'?'#27875c':g.outcome==='LOSS'?'#b84b4b':'#8794a3',borderRadius:3}}/><strong>{g.count}</strong><span className="analyticsInspect">Inspect</span>
           </button>):<table><thead><tr><th>Quality</th><th>Outcome</th><th>Trades</th></tr></thead><tbody>{outcomeGroups.map(g=><tr key={outcomeKey(g)}><td>{g.quality}</td><td>{g.outcome}</td><td><button aria-pressed={selectedOutcome===g} onClick={()=>setOutcomeSelection({scope:outcomeScope,key:outcomeKey(g)})}>{g.count} · Inspect</button></td></tr>)}</tbody></table>}
           {selectedOutcome&&<div className="weeklyBreakdown" aria-label="Selected outcome contributing Trades"><h4>{selectedOutcome.quality} · {selectedOutcome.outcome} · {selectedOutcome.count} Trades</h4><button onClick={()=>setOutcomeSelection(null)}>Clear selection</button>{selectedOutcome.tradeIds.map(id=>{const trade=rows.find(row=>row.trade_id===id);return <div key={id} className="weeklyBreakdownRow"><strong>{trade?.session_date} · {trade?.instrument_symbol} · {trade?.session_trade_number==null?'Trade number unknown':'Trade #'+trade.session_trade_number} · {trade?.direction}</strong><span>{trade?.candidate_label||'No Zone label'} · Net R {fmt(trade?.realized_r)}</span><button onClick={()=>openTrade(id)}>Open original Trade</button></div>})}</div>}
         </section>
@@ -2816,32 +2848,6 @@ function AnalyticsPanel({databasePath,selectedWeek,setSelectedWeek,reviewDraftBl
             <span>R eligible {group.eligibleRCount}/{group.closedCount} · {group.netR==null?'Net R unknown':group.netR.toFixed(2)+'R'}</span>
             <small>{group.ruleViolationCount} recorded violation(s)</small>
           </div>)}</div>
-        </details>
-        <details className="guidedMore"><summary>Interactive performance history and time heatmap · all applied filters</summary>
-          <p className="subtle">These history charts use all applied Trade filters, not just the selected week. Unknown chronology or missing R blocks the complete sequence rather than fabricating a curve.</p>
-          {realizedSequence?<><RealizedRLine title="Cumulative realized net R" points={realizedSequence} mode="cumulativeR" scope={historyScope} rows={rows} openTrade={openTrade}/><RealizedRLine title="Realized R drawdown magnitude" points={realizedSequence} mode="drawdownR" scope={historyScope} rows={rows} openTrade={openTrade}/></>:<p>Complete cumulative R / drawdown unavailable: no closed Trades, missing R, missing or ambiguous final exit chronology.</p>}
-          <WeeklyMetricChart title="Distribution of realized R" metrics={distributionMetrics} scope={historyScope} rows={rows} openTrade={openTrade} unit="count"/>
-          <MistakeTrendChart series={mistakeSeries} scope={historyScope} rows={rows} openTrade={openTrade}/>
-          <DecisionHeatmap metrics={heatmapMetrics} scope={historyScope} rows={rows} openTrade={openTrade}/>
-        </details>
-        <details className="guidedMore"><summary>Interactive Setup, Level Source and Evidence charts</summary>
-          <p className="subtle">Selected week and applied filters. Average R uses eligible closed Trades. Setup versions and attribution are separate; definitions are not observed market context. Level Sources use decision-time provenance. Evidence groups distinguish recorded roles and timing coverage; later or unknown timing is not entry confirmation. Source and evidence memberships may overlap; associations do not establish causation or an edge.</p>
-          <WeeklyMetricChart title="Average eligible R by Setup version and attribution" metrics={setupMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
-          <WeeklyMetricChart title="Average eligible R by decision-time Level Source" metrics={sourceMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
-          <WeeklyMetricChart title="Average eligible R by recorded Evidence and timing coverage" metrics={evidenceMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
-        </details>
-        <details className="guidedMore"><summary>Interactive market, time and rule-adherence charts</summary>
-          <p className="subtle">Average R uses eligible closed Trades only. Weekday is the recorded Session date; hour is the original Decision in the saved Session timezone, not the Entry hour. Unknown clocks have no attributed R. Rule counts describe recorded status, not verified compliance or a trading edge.</p>
-          <WeeklyMetricChart title="Average eligible R by instrument" metrics={instrumentMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
-          <WeeklyMetricChart title="Average eligible R by Session weekday" metrics={weekdayMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
-          <WeeklyMetricChart title="Average eligible R by original Decision hour" metrics={hourMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
-          <WeeklyMetricChart title="Recorded rule adherence" metrics={ruleMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="count"/>
-        </details>
-        <details className="guidedMore"><summary>Interactive mistake and trade-number charts</summary>
-          <p className="subtle">Selected week and applied filters. Counts and R use the same underlying weekly groups; associated loss is not causal cost. Mistake groups may overlap. Unknown values are not zero. Chart selection shows exact contributing Trades, not unrelated tagged records.</p>
-          <WeeklyMetricChart title="Recorded mistake frequency" metrics={mistakeFrequencyMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="count"/>
-          <WeeklyMetricChart title="Recorded mistake associated negative R magnitude" metrics={mistakeLossMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
-          <WeeklyMetricChart title="Average eligible R by original Session Trade number" metrics={tradeNumberMetrics} scope={outcomeScope} rows={rows} openTrade={openTrade} unit="R"/>
         </details>
         <details className="guidedMore"><summary>Recorded mistakes · frequency and associated losses</summary>
           <p className="subtle">Counts use distinct tagged Trades within this week's filters. Negative R sums only known losing closed Trades; this is not the causal cost of a mistake. Tags may overlap; never add groups. Missing R is not zero, and untagged Trades are not necessarily mistake-free.</p>
@@ -2863,7 +2869,7 @@ function AnalyticsPanel({databasePath,selectedWeek,setSelectedWeek,reviewDraftBl
           <div className="weeklyBreakdownRow"><strong>2 · Recorded concern to investigate</strong><span>{weeklyThreePart.recordedConcern}</span></div>
           <div className="weeklyBreakdownRow"><strong>3 · One actionable next-week experiment</strong><span>{weeklyThreePart.nextAction}</span></div>
         </div>}
-        <WeeklyActionWorkspace weekStart={activeWeek} appliedFilter={appliedFilter} suggestedAction={weeklyAction}/>
+        <div id="analytics-learning"><h3><JournalIcon name="review"/>Weekly Learning · action and follow-up</h3><WeeklyActionWorkspace weekStart={activeWeek} appliedFilter={appliedFilter} suggestedAction={weeklyAction}/></div>
         <label className="weeklyLearningCopy">Review summary to copy<textarea aria-label="Weekly summary, read-only" rows={9} value={weeklyLearningText(weekly,levelSourceBreakdown,decisionOnlyError?undefined:{noTrade:decisionWeekSummary.noTrade,missed:decisionWeekSummary.missed,action:weeklyAction},{setups:setupVersionBreakdown,definedContexts:definedContextBreakdown},observedEvidenceBreakdown)+'\nWeekly monetary outcomes (separate currencies, known/closed): '+weeklyMoneyText(weeklyMoney)+'\nMistake-associated outcomes (overlapping, not causal cost): '+weeklyMistakeOutcomeText(mistakeOutcomes)+'\nDecision quality / known financial outcome: '+weeklyDecisionOutcomeText(outcomeGroups)+'\nBad decision + winning outcome: '+badDecisionWins.length+' recorded cases.'+'\nTrade number within complete Session (filtered samples): '+tradeNumberBreakdown.map(g=>g.label+': '+g.tradeCount+' trades, '+g.eligibleRCount+'/'+g.closedCount+' R eligible, '+(g.netR==null?'Net R unknown':g.netR.toFixed(2)+'R')).join(' | ')+'\nObserved market context at original Decision:\n'+contextSummaryText(rows,activeWeek)+'\nIndependent opportunity assessments (date/instrument only): '+(decisionOnlyError?'Unavailable':assessmentSummaryText(weeklyReasons,decisionWeekSummary.noTrade+decisionWeekSummary.missed))} readOnly/></label>
         <p className="subtle">Only trades in the current filters are counted. NO_TRADE and MISSED decisions without executions are not included here; this is not a complete missed-opportunity analysis. A displayed action is a suggestion, not a proven trading edge, and is not saved as a journal event.</p>
       </>}
