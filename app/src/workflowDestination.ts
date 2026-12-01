@@ -3,7 +3,11 @@ let pulseSequence=0;
 export function revealDestination(target:HTMLElement|null|undefined,block:ScrollLogicalPosition='nearest'):void{
   if(!target||!target.getClientRects().length)return;
   const reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  target.scrollIntoView({behavior:reduce?'auto':'smooth',block,inline:'nearest'});
+  const bounds=target.getBoundingClientRect();
+  // Do not shift a destination already comfortably visible in the viewport.
+  if(bounds.top<16||bounds.bottom>window.innerHeight-16){
+    target.scrollIntoView({behavior:reduce?'auto':'smooth',block:bounds.height>window.innerHeight?'start':block,inline:'nearest'});
+  }
   target.classList.remove('ptjDestinationPulse');
   void target.offsetWidth;
   target.classList.add('ptjDestinationPulse');
