@@ -1,3 +1,9 @@
+# PTJ-CORRECTIVE-WINDOWS-PACK2-PASS-2026-12-02
+
+User reports W07–W11 all PASS: DEMO isolation (user report only; Safety screenshot not received), human-readable Trade identity, return to Analytics with prior scope/location, direct independent Decision review and return. W01–W11 cumulative 11 scoped user-reported PASS. Independent review save not tested. Exact installed hash and local backup still unverified. Do not repeat successful navigation tests. Before writes, obtain exact isolated database path and confirmation of a safe backup; no production data mutation. Next: weekly action persistence, draft guards, independent review save and Field Manager feedback on isolated DEMO. Prior ledger preserved; no final acceptance.
+
+---
+
 # PTJ-CORRECTIVE-WINDOWS-PACK1-PASS-2026-12-02
 
 User reports consolidated DEMO installed and W01–W06 all PASS: font scaling, actual risk/history readability, semantic colored icons, Analytics organization, chart presentation, resize. User acceptance of these scoped observations only; not all FIX-02–05 assertions (data parity, deterministic positive samples, theme coverage remain as applicable). No repeat absent technical necessity. Installer hash and isolated database identity/backup not independently verified on user's machine. No write/restore/transfer tests until isolation safeguards confirmed. NEXT: read-only Safety identity and Analytics trade/decision navigation; then guarded weekly and Field Manager tests on confirmed isolated DEMO only. Preserve prior ledger and remaining requirements.
