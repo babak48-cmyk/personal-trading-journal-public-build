@@ -1,3 +1,4 @@
+import {JournalIcon} from './JournalIcon';
 import {useEffect,useRef,useState} from 'react';
 import {localApi,type CustomFieldDefinition,type CustomTradeAnalysis,type CustomDecisionAnalysis,type JournalFilter} from './services/localApi';
 import {summarizeCustomTradeAnalysis,summarizeCustomDecisionAnalysis} from './customTradeAnalytics';
@@ -53,7 +54,7 @@ export function CustomTradeAnalyticsPanel({filter,openTrade}:{filter:JournalFilt
   const summary=result?summarizeCustomTradeAnalysis(result):null;
   const fmt=(n:number|null)=>n===null?'—':n.toFixed(2)+'R';
   return <details className="panel" onToggle={e=>{if(e.currentTarget.open)void loadFields();}}>
-    <summary><strong>Custom fields · trade and decision analysis</strong></summary>
+    <summary><JournalIcon name="analytics"/><strong>Custom fields · trade and decision analysis</strong></summary>
     <p className="subtle">Uses the currently applied journal filters. Planning and Zone answers are limited to recorded values at or before each original Decision. Trade, execution and review answers are retrospective, not entry signals.</p>
     {catalogError&&<p role="alert">{catalogError} <button onClick={()=>void loadFields()}>Retry field list</button></p>}
     <label>Custom field<select value={selected} onChange={e=>{generation.current++;setResult(null);setSelected(e.target.value);}}>
@@ -67,7 +68,7 @@ export function CustomTradeAnalyticsPanel({filter,openTrade}:{filter:JournalFilt
       {decisionError&&<p role="alert">Decision analysis unavailable: {decisionError}</p>}
       {decisionSummary&&<>
         <p>{decisionSummary.total} decisions · {decisionSummary.missing} missing / unavailable answers</p>
-        {decisionSummary.groups.map(g=><details key={g.key}><summary>{g.label} · No Trade {g.noTrade} · Missed {g.missed} · {g.ownerCount} owners</summary>
+        {decisionSummary.groups.map(g=><details key={g.key}><summary><JournalIcon name="details"/>{g.label} · No Trade {g.noTrade} · Missed {g.missed} · {g.ownerCount} owners</summary>
           {g.rows.map(row=><p key={row.decision_id}>{row.decision_type==='NO_TRADE'?'No Trade':'Missed'} · {row.occurred_at} · {row.reason_code??'No reason code'} {row.reason_note??''} · {row.decision_id.slice(0,8)}</p>)}
         </details>)}
       </>}
@@ -78,7 +79,7 @@ export function CustomTradeAnalyticsPanel({filter,openTrade}:{filter:JournalFilt
       <p>{summary.total} recorded trades · {summary.total-summary.missing} with usable answers · {summary.missing} unavailable.</p>
       <p className="subtle">One trade per group. Multi-select uses exact combinations and historical option labels. Field title is the current definition. Shared Session/Zone answers may apply to several trades; owner counts show this dependency. Only closed trades with known net R contribute to R statistics. Small samples and associations do not prove an edge. Decision-only records are not included here.</p>
       {summary.groups.map(g=><details key={g.key} className="requirementGroup">
-        <summary>{g.label} · {g.tradeCount} trade(s) · {g.ownerCount} owner(s)</summary>
+        <summary><JournalIcon name="details"/>{g.label} · {g.tradeCount} trade(s) · {g.ownerCount} owner(s)</summary>
         <p>Closed: {g.closedCount} · R eligible: {g.eligibleCount} · unknown R: {g.unknownR} · average {fmt(g.averageR)} · net {fmt(g.netR)}</p>
         <p className="subtle">Inspect the individual saved trades:</p>
         {g.tradeIds.map(id=><button key={id} type="button" onClick={()=>openTrade(id)}>Open trade {id.slice(0,8)}</button>)}
