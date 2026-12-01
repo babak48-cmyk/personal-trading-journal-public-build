@@ -44,7 +44,9 @@ export function WeeklyActionWorkspace({weekStart,appliedFilter,suggestedAction}:
     try{
       const rows=await localApi.listWeeklyActions(weekStart,filterSnapshot);
       if(request!==currentRequest.current)return;
-      setHistory(rows);setUncertain(false);setNotice('Saved weekly history read back from local SQLite.');
+      setHistory(rows);setUncertain(false);setNotice(rows.length>0
+        ? `Verified ${rows.length} saved weekly event(s) for this week and applied filter scope.`
+        : 'Read completed: no saved weekly events match this week and applied filter scope. This does not mean events saved under other filters were deleted. Do not create a replacement until the original scope is checked.');
     }catch(e){if(request===currentRequest.current){setUncertain(true);setNotice('Read-back failed: '+String(e));}}
     finally{if(request===currentRequest.current)setBusy(false);}
   }
@@ -85,8 +87,10 @@ export function WeeklyActionWorkspace({weekStart,appliedFilter,suggestedAction}:
   return <details className="guidedMore" aria-label="Saved weekly action and follow-up">
     <summary>Save one weekly improvement and check it next week · optional</summary>
     <p className="subtle">One explicit personal commitment for the selected Monday week and applied filters. Follow-ups append new events; saved decisions are never overwritten. Suggestions are not validated trading edges.</p>
-    <p className="subtle">Week {weekStart} · exact applied filter snapshot. Changing filters selects a different review history.</p>
+    <p className="subtle">Week {weekStart} · history is scoped to the currently applied filters. Changing filters may show a different commitment without deleting the original.</p>
+    <details><summary>Show exact applied history scope</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(appliedFilter,null,2)}</pre></details>
     {history===null?<div><p role="status">{uncertain?"Saved weekly actions could not be verified. Writes remain blocked.":"Reading saved weekly actions…"}</p><button type="button" disabled={busy} onClick={()=>void reread()}>Re-read saved history</button></div>:<>
+      {history.length===0&&<p role="status">No saved events found for the selected week and applied filters. Other filter scopes are not searched here; do not assume your earlier commitment was erased.</p>}
       {history.length>0&&<div className="weeklyBreakdown">{history.map(event=><div className="weeklyBreakdownRow" key={event.action_event_id}>
         <strong>{event.event_kind==='COMMITMENT'?'Committed improvement':'Follow-up'} · {event.recorded_at_utc}</strong>
         <span>{event.action_text}</span>{event.note&&<small>{event.note}</small>}
