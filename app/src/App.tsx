@@ -3361,6 +3361,10 @@ function CustomFieldDiscovery({presentation,onPresentationChanged,onAdminLockCha
   const [showInactive,setShowInactive]=useState(false);
   const [newField,setNewField]=useState({label:'',stage:'session',field_type:'SINGLE_SELECT',help_text:''});
   const [newOption,setNewOption]=useState<Record<string,string>>({});
+  const [optionExpanded,setOptionExpanded]=useState<Record<string,boolean>>({});
+  const [optionFeedback,setOptionFeedback]=useState<Record<string,{kind:'working'|'success'|'error';message:string}>>({});
+  function optionNotice(id:string,kind:'working'|'success'|'error',message:string){setOptionFeedback(v=>({...v,[id]:{kind,message}}));}
+  async function toggleOptionList(id:string){if(customAdminBusyRef.current||uncertainAdminRef.current)return;if(optionExpanded[id]){setOptionExpanded(v=>({...v,[id]:false}));return;}beginAdmin();setOptionExpanded(v=>({...v,[id]:true}));optionNotice(id,'working','Reading saved options…');try{const saved=await localApi.listCustomFieldOptions(id);setOptions(v=>({...v,[id]:saved}));optionNotice(id,'success',saved.length+' saved option(s) · '+saved.filter(o=>o.active).length+' active.');}catch(e){optionNotice(id,'error','Options could not be refreshed: '+String(e));}finally{finishAdmin();}}
   const [renameFieldDraft,setRenameFieldDraft]=useState<Record<string,string>>({});
   const [fieldHelpDraft,setFieldHelpDraft]=useState<Record<string,string>>({});
   const fieldTextOpeningRef=useRef<Record<string,CustomFieldTextSnapshot>>({});
@@ -3614,25 +3618,29 @@ function CustomFieldDiscovery({presentation,onPresentationChanged,onAdminLockCha
       {['SINGLE_SELECT','MULTI_SELECT'].includes(field.field_type)&&<>
         <p className="subtle">Step 1: Create this optional select field. Step 2: Add at least one active option below. Step 3: Mark Required if needed. Existing saved selections retain their historical option labels.</p>
         {field.required&&!(options[field.field_id]||[]).some(option=>option.active)&&<p role="status" className="warningBox">This Required select field has no loaded active option. Refresh options and verify before completing this stage.</p>}
-        <button type="button" disabled={busy||uncertainAdmin} onClick={async()=>{try{const fieldOptions=await localApi.listCustomFieldOptions(field.field_id);setOptions(v=>({...v,[field.field_id]:fieldOptions}));}catch(e){setNotice(String(e));}}}>View options</button>
-        <label>New option<input value={newOption[field.field_id]||''} onChange={e=>setNewOption(v=>({...v,[field.field_id]:e.target.value}))}/></label>
+        <button type="button" aria-expanded={!!optionExpanded[field.field_id]} aria-controls={"custom-options-"+field.field_id} disabled={busy||uncertainAdmin} onClick={()=>void toggleOptionList(field.field_id)}><JournalIcon name="checklist"/>{optionExpanded[field.field_id]?"Hide options":"View options"} · {options[field.field_id]?.length??0}</button>
+        <label>New option<input aria-describedby={"option-feedback-"+field.field_id} value={newOption[field.field_id]||''} onChange={e=>{setNewOption(v=>({...v,[field.field_id]:e.target.value}));setOptionFeedback(v=>{const next={...v};delete next[field.field_id];return next;});}}/></label>
         <button type="button" disabled={busy||uncertainAdmin||!field.active||!(newOption[field.field_id]||'').trim()} onClick={()=>{
           const id=newId(),label=newOption[field.field_id],fieldId=field.field_id;
           let savedOrder:number|undefined;
+          optionNotice(fieldId,'working','Checking existing options and saving…');
           void runChange(
             async()=>{
               const current=await localApi.listCustomFieldOptions(fieldId);
               if(!isUniqueActiveCustomLabel(label,current.map(o=>({id:o.option_id,label:o.label,active:o.active}))))
-                throw new CustomAdminValidationError('An active option with this name already exists for the field.');
+                throw new CustomAdminValidationError('This option already exists. No duplicate was added. Use the existing option or enter a different name.');
               savedOrder=nextCustomDisplayOrder(current);
               validateNewCustomOptionInput(id,fieldId,label,savedOrder);
               await localApi.createCustomFieldOption({option_id:id,field_id:fieldId,label,display_order:savedOrder});
             },
             async()=>{const all=await localApi.listCustomFieldOptions(fieldId);return all.some(o=>o.option_id===id&&isSavedCustomFieldLabel(label,o.label)&&o.active&&o.display_order===savedOrder);},
             fieldId,
-            ()=>setNewOption(v=>({...v,[fieldId]:''}))
+            ()=>{setNewOption(v=>({...v,[fieldId]:''}));setOptionExpanded(v=>({...v,[fieldId]:true}));optionNotice(fieldId,'success','New option saved and independently verified.');},
+            message=>optionNotice(fieldId,'error',message)
           );
         }}>Add option</button>
+        <div id={"option-feedback-"+field.field_id} aria-live="polite">{optionFeedback[field.field_id]&&<p role={optionFeedback[field.field_id].kind==='error'?'alert':'status'} className={'optionFeedback optionFeedback-'+optionFeedback[field.field_id].kind}>{optionFeedback[field.field_id].message}</p>}</div>
+        <div id={"custom-options-"+field.field_id} hidden={!optionExpanded[field.field_id]} className="customOptionList">{optionExpanded[field.field_id]&&options[field.field_id]?.length===0&&<p>No saved options yet. Add an option above.</p>}
         {options[field.field_id]?.map((option,optionIndex)=><p key={option.option_id} className="subtle">
           {option.label} · {option.active?'Active':'Inactive'} · ID: {option.option_id}
           <button type="button" disabled={busy||uncertainAdmin||optionIndex===0} onClick={()=>void moveOption(field.field_id,option.option_id,-1)} aria-label={'Move option '+option.label+' earlier'}>↑ Earlier</button>
@@ -3671,7 +3679,7 @@ function CustomFieldDiscovery({presentation,onPresentationChanged,onAdminLockCha
             }}>Save option name</button>
             <button type="button" disabled={busy||uncertainAdmin} onClick={()=>setRenameOptionDraft(v=>{const next={...v};delete next[option.option_id];return next;})}>Cancel</button>
           </span>}
-        </p>)}
+        </p>)}</div>
       </>}
     </div>)}
   </details>;
