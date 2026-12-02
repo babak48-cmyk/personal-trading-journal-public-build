@@ -498,7 +498,7 @@ mod isolated_transfer_tests {
     #[test]
     fn existing_builtin_registry_edits_cannot_be_overwritten_by_import(){
         for kind in ["instrument_price","instrument_disabled","instrument_order",
-                     "level_label","level_disabled","evidence_status","workspace_name"]{
+                     "level_label","level_disabled","evidence_status","evidence_order","mistake_label","rule_disabled","workspace_name"]{
             let base=std::env::temp_dir().join(format!("ptj-c-edited-{}-{}",kind,Uuid::new_v4()));
             let paths=target_paths(&base);
             let conn=db::open_database(&paths.database()).unwrap();
@@ -522,6 +522,17 @@ mod isolated_transfer_tests {
                 "evidence_status"=>{conn.execute(
                     "UPDATE evidence_types SET research_status='CORE' WHERE evidence_type_id='evidence-ATS'",[]
                 ).unwrap();},
+                "evidence_order"=>{conn.execute(
+                    "UPDATE evidence_types SET display_order=9000 WHERE evidence_type_id='evidence-ATS'",[]
+                ).unwrap();},
+                "mistake_label"=>{
+                    crate::repository::seed_mistake_types(&conn).unwrap();
+                    conn.execute("UPDATE mistake_types SET label='Changed mistake' WHERE rowid=(SELECT min(rowid) FROM mistake_types)",[]).unwrap();
+                },
+                "rule_disabled"=>{
+                    crate::repository::seed_rules(&conn).unwrap();
+                    conn.execute("UPDATE rules SET active=0 WHERE code='NO_CHASING'",[]).unwrap();
+                },
                 _=>{conn.execute(
                     "UPDATE workspaces SET name='My analysis workspace' WHERE workspace_id='default-workspace'",[]
                 ).unwrap();},

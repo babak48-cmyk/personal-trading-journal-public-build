@@ -619,10 +619,10 @@ pub fn list_plan_timeline(app: AppHandle, session_id: String) -> Result<Vec<Time
 }
 
 #[tauri::command]
-pub fn list_evidence_types(app: AppHandle) -> Result<Vec<EvidenceTypeDto>, AppError> {
+pub fn list_evidence_types(app: AppHandle, include_inactive: Option<bool>) -> Result<Vec<EvidenceTypeDto>, AppError> {
     let paths = AppPaths::from_app(&app)?;
     let conn = db::open_database(&paths.database())?;
-    repository::list_evidence_types(&conn)
+    repository::query_evidence_types(&conn, include_inactive.unwrap_or(false))
 }
 
 #[tauri::command]

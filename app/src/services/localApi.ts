@@ -34,7 +34,7 @@ export type DemoTransferPreview = {
 export type LevelSourceType = { source_type_id: string; code: string; label: string; source_group: string; active:boolean; user_defined:boolean; description?:string|null; display_order:number };
 export type CreateLevelSourceInput = { label:string; source_group:string; description?:string|null };
 export type UpdateLevelSourceInput = { source_type_id:string; label:string; source_group:string; description?:string|null; active:boolean; display_order:number };
-export type EvidenceType = { evidence_type_id:string; code:string; label:string; family:string; research_status:string };
+export type EvidenceType = { evidence_type_id:string; code:string; label:string; family:string; research_status:string; active?:boolean };
 export type EvidenceObservationInput = { present?:boolean; session_id:string; candidate_id?:string|null; evidence_type_id:string; role:'LEVEL_SOURCE'|'SETUP_SUPPORT'|'ENTRY_CONFIRMATION'|'CONTRADICTING_EVIDENCE'|'INVALIDATION'|'MANAGEMENT_SIGNAL'|'EXIT_SIGNAL'|'GENERAL_OBSERVATION'; direction?:'BUY'|'SELL'|'NEUTRAL'|null; price?:number|null; numeric_value?:number|null; strength?:number|null; note?:string|null };
 export type EvidenceObservation = { present?:boolean; evidence_id:string; occurred_at:string; candidate_id?:string|null; evidence_type_id:string; evidence_label:string; role:string; direction?:string|null; price?:number|null; numeric_value?:number|null; strength?:number|null; note?:string|null };
 export type CandidateSourceInput = { source_type_id: string; is_primary?: boolean; source_price?: number|null; note?: string|null };
@@ -319,7 +319,7 @@ export const localApi = {
   reorderLevelSources: (source_type_ids:string[]) => invoke<LevelSourceType[]>('reorder_level_sources',{input:{source_type_ids}}),
   listStandardOptions: (catalog: StandardCatalog) => invoke<StandardOption[]>('list_standard_options', { catalog }),
   editStandardOption: (catalog: StandardCatalog, edit: StandardOptionEdit) => invoke<StandardOption[]>('edit_standard_option', { catalog, edit }),
-  listEvidenceTypes: () => invoke<EvidenceType[]>('list_evidence_types'),
+  listEvidenceTypes: (includeInactive = false) => invoke<EvidenceType[]>('list_evidence_types', { includeInactive }),
   confirmInitialPlan: (input:ConfirmInitialPlanInput) => invoke<{revision_id:string;candidate_ids:string[];session_status:string}>('confirm_initial_plan',{input}),
   getCurrentPlan: (sessionId:string) => invoke<CurrentPlan>('get_current_plan',{sessionId}),
   createPlanRevision: (input:CreatePlanRevisionInput) => invoke<string>('create_plan_revision',{input}),

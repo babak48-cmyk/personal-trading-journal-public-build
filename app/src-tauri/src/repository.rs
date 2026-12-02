@@ -117,6 +117,7 @@ pub struct EvidenceTypeDto {
     pub label: String,
     pub family: String,
     pub research_status: String,
+    pub active: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -682,9 +683,18 @@ pub fn reorder_level_sources(conn: &mut Connection, input: ReorderLevelSourcesIn
 
 
 pub fn list_evidence_types(conn: &Connection) -> Result<Vec<EvidenceTypeDto>, AppError> {
+    query_evidence_types(conn, false)
+}
+
+pub fn query_evidence_types(conn: &Connection, include_inactive: bool) -> Result<Vec<EvidenceTypeDto>, AppError> {
     let workspace_id = ensure_default_workspace(conn)?;
-    let mut stmt = conn.prepare("SELECT evidence_type_id,code,label,family,research_status FROM evidence_types WHERE workspace_id=?1 AND active=1 ORDER BY display_order,family,label,evidence_type_id")?;
-    let rows = stmt.query_map([workspace_id], |r| Ok(EvidenceTypeDto{evidence_type_id:r.get(0)?, code:r.get(1)?, label:r.get(2)?, family:r.get(3)?, research_status:r.get(4)?}))?;
+    let mut stmt = conn.prepare("SELECT evidence_type_id,code,label,family,research_status,active
+        FROM evidence_types WHERE workspace_id=?1 AND (active=1 OR ?2)
+        ORDER BY display_order,family,label,evidence_type_id")?;
+    let rows = stmt.query_map(params![workspace_id,include_inactive], |r| Ok(EvidenceTypeDto {
+        evidence_type_id:r.get(0)?,code:r.get(1)?,label:r.get(2)?,family:r.get(3)?,
+        research_status:r.get(4)?,active:r.get(5)?,
+    }))?;
     Ok(rows.collect::<Result<Vec<_>,_>>()?)
 }
 
@@ -4470,6 +4480,8 @@ mod custom_lifecycle_completion_tests {
         let after=add_evidence_observation(&db,observe()).unwrap();
         edit(&mut db,Catalog::Evidence,Edit::SetActive {id:"evidence-ATS".into(),active:false}).unwrap();
         assert!(add_evidence_observation(&db,observe()).is_err());
+        assert!(!list_evidence_types(&db).unwrap().iter().any(|item| item.evidence_type_id=="evidence-ATS"));
+        assert!(query_evidence_types(&db,true).unwrap().iter().any(|item| item.evidence_type_id=="evidence-ATS" && !item.active));
         let label=|id:&str| db.query_row(
             "SELECT label_at_selection FROM evidence_observations WHERE evidence_id=?1",[id],|row|row.get::<_,String>(0)
         ).unwrap();
