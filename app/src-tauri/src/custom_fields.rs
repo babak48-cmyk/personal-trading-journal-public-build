@@ -165,13 +165,26 @@ pub struct ManagedOption {
     pub active: bool,
     pub display_order: i64,
 }
-fn valid_label(label:&str)->bool {
-    !label.trim().is_empty() && label.len()<=240 && !label.chars().any(char::is_control)
+fn label_whitespace(c: char) -> bool {
+    // ECMAScript trim()/\s includes BOM and excludes U+0085.
+    matches!(c, '\t'..='\r' | ' ' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
+        | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
 }
-// Native baseline: Unicode lowercase and collapsed whitespace. The UI also
-// applies NFKC; compatibility-equivalent labels remain an extra UI safeguard.
-fn normalized_label(label:&str)->String{
-    label.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+
+fn valid_label(label:&str)->bool {
+    label.len() <= 240
+        && !label.chars().any(char::is_control)
+        && !label.trim_matches(label_whitespace).is_empty()
+}
+
+fn normalized_label(label: &str) -> String {
+    let normalizer = icu_normalizer::ComposingNormalizerBorrowed::new_nfkc();
+    normalizer.normalize(label)
+        .split(label_whitespace)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 fn ensure_unique_option_label(conn:&Connection,field_id:&str,except_id:&str,label:&str)->Result<(),AppError>{
     let mut stmt=conn.prepare("SELECT label FROM custom_field_options WHERE field_id=?1 AND option_id<>?2 AND is_active=1")?;
@@ -207,7 +220,7 @@ pub fn create_option(conn:&mut Connection,input:&OptionDefinitionInput)->Result<
     };
     ensure_unique_option_label(&tx,&input.field_id,&input.option_id,&input.label)?;
     tx.execute("INSERT INTO custom_field_options(option_id,field_id,label,display_order) VALUES(?1,?2,?3,?4)",
-        params![input.option_id,input.field_id,input.label.trim(),input.display_order])?;
+        params![input.option_id,input.field_id,input.label.trim_matches(label_whitespace),input.display_order])?;
     tx.commit()?;
     Ok(())
 }
@@ -233,7 +246,7 @@ pub fn edit_option(conn:&mut Connection,field_id:&str,option_id:&str,label:&str,
     }
     let changed=tx.execute(
         "UPDATE custom_field_options SET label=?1,is_active=?2,display_order=?3 WHERE field_id=?4 AND option_id=?5",
-        params![label.trim(),if active {1} else {0},order,field_id,option_id])?;
+        params![label.trim_matches(label_whitespace),if active {1} else {0},order,field_id,option_id])?;
     if changed!=1 {return Err(invalid("unknown option or field"));}
     tx.commit()?;
     Ok(())
@@ -300,7 +313,7 @@ pub fn create_custom_field(conn:&mut Connection,input:&CustomFieldDefinitionInpu
     if input.required && matches!(input.field_type.as_str(),"SINGLE_SELECT"|"MULTI_SELECT"){return Err(invalid("create select field as optional, add choices, then require it"));}
     ensure_unique_field_label(&tx,&input.stage,&input.field_id,&input.label)?;
     tx.execute("INSERT INTO custom_field_definitions(field_id,stage,field_type,label,help_text,is_required,display_order) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-        params![input.field_id,input.stage,input.field_type,input.label.trim(),input.help_text,if input.required {1} else {0},input.display_order])?;
+        params![input.field_id,input.stage,input.field_type,input.label.trim_matches(label_whitespace),input.help_text,if input.required {1} else {0},input.display_order])?;
     tx.commit()?;
     Ok(())
 }
@@ -325,7 +338,7 @@ pub fn edit_custom_field(conn:&mut Connection,field_id:&str,label:&str,help_text
         }
     }
     let changed=tx.execute("UPDATE custom_field_definitions SET label=?1,help_text=?2,is_required=?3,is_active=?4,display_order=?5 WHERE field_id=?6",
-        params![label.trim(),help_text,if required {1} else {0},if active {1} else {0},order,field_id])?;
+        params![label.trim_matches(label_whitespace),help_text,if required {1} else {0},if active {1} else {0},order,field_id])?;
     if changed!=1 {return Err(invalid("unknown custom field"));}
     tx.commit()?;
     Ok(())
@@ -1156,21 +1169,37 @@ mod native_catalog_label_tests{
         OptionDefinitionInput{option_id:id.into(),field_id:field.into(),label:label.into(),display_order:0}
     }
     #[test]
+    fn custom_label_unicode_normalization_matches_frontend_cases() {
+        for (input, expected) in [
+            ("\u{feff}ＣＡＦÉ\u{2003}Ⅰ ", "café i"),
+            ("Cafe\u{0301}\u{00a0}\u{00a0}i", "café i"),
+            ("Oﬃce ①", "office 1"),
+            ("ΟΣ I İ", "ος i i\u{0307}"),
+            ("\u{feff}\u{3000}", ""),
+        ] {
+            assert_eq!(normalized_label(input), expected, "{input:?}");
+        }
+        assert!(!valid_label("\u{feff}\u{3000}"));
+    }
+
+    #[test]
     fn native_catalog_rejects_duplicate_active_labels_and_impossible_required_select(){
         let mut db=Connection::open_in_memory().unwrap();
         crate::db::migrate(&db).unwrap();
         assert!(create_custom_field(&mut db,&field("bad","session","Bad",true)).is_err());
         create_custom_field(&mut db,&field("one","session","Market State",false)).unwrap();
         assert!(create_custom_field(&mut db,&field("dup","session"," market   STATE ",false)).is_err());
+        assert!(create_custom_field(&mut db,&field("dup","session","Ｍａｒｋｅｔ\u{feff}Ｓｔａｔｅ",false)).is_err());
         create_custom_field(&mut db,&field("two","zone","Market State",false)).unwrap();
         create_custom_field(&mut db,&field("three","session","Other",false)).unwrap();
         assert!(edit_custom_field(&mut db,"three","market state","",false,true,0).is_err());
         create_option(&mut db,&option("a","one","Strong Buy")).unwrap();
+        assert!(create_option(&mut db,&option("dup-a","one","Ｓｔｒｏｎｇ\u{3000}Ｂｕｙ")).is_err());
         assert!(create_option(&mut db,&option("dup-a","one"," strong  BUY ")).is_err());
         create_option(&mut db,&option("b","one","Other")).unwrap();
         assert!(edit_option(&mut db,"one","b","strong buy",true,0).is_err());
         edit_option(&mut db,"one","b","Strong Buy",false,0).unwrap();
-        assert!(edit_option(&mut db,"one","b","Strong Buy",true,0).is_err());
+        assert!(edit_option(&mut db,"one","b","Ｓｔｒｏｎｇ Ｂｕｙ",true,0).is_err());
         create_option(&mut db,&option("c","two","Strong Buy")).unwrap();
         edit_custom_field(&mut db,"one","Market State","",true,true,0).unwrap();
         assert!(edit_option(&mut db,"one","a","Strong Buy",false,0).is_err());

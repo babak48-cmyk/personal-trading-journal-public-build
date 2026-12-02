@@ -19,6 +19,16 @@ export function openRequiredFieldDisclosures(node:DisclosureNode):number {
   return count;
 }
 
+export function requiredFieldControl(target: HTMLElement): HTMLElement | null {
+  const valueControl = 'input:not(:disabled):not([type="hidden"]),select:not(:disabled),textarea:not(:disabled)';
+  const choiceButton = 'button:not(:disabled):not(.fieldHelpWrap *)';
+  if (target.matches(valueControl) || target.matches(choiceButton)) return target;
+  const visible = (control: HTMLElement) => control.getClientRects().length > 0;
+  return Array.from(target.querySelectorAll<HTMLElement>(valueControl)).find(visible)
+    ?? Array.from(target.querySelectorAll<HTMLElement>(choiceButton)).find(visible)
+    ?? null;
+}
+
 
 /** A retry may run only for its newest request and exact destination.
  * Navigation never changes validation or persisted values. */

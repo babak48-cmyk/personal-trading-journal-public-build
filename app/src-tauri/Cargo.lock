@@ -2227,6 +2227,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "hex",
+ "icu_normalizer",
  "rusqlite",
  "serde",
  "serde_json",

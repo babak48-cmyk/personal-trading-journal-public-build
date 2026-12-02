@@ -1,5 +1,25 @@
 import {describe,expect,it} from 'vitest';
-import {openRequiredFieldDisclosures,isCurrentRequiredFocus,type RequiredFocusContext,type DisclosureNode} from './requiredFieldFocus';
+import {openRequiredFieldDisclosures,isCurrentRequiredFocus,requiredFieldControl,type RequiredFocusContext,type DisclosureNode} from './requiredFieldFocus';
+
+describe('Required field keyboard target',()=>{
+  const edit={getClientRects:()=>[{}]} as unknown as HTMLElement;
+  const hidden={getClientRects:()=>[]} as unknown as HTMLElement;
+  const choice={getClientRects:()=>[{}]} as unknown as HTMLElement;
+  function field(controls:HTMLElement[],choices:HTMLElement[]){
+    return {matches:()=>false,querySelectorAll:(selector:string)=>{
+      if(selector.startsWith('input'))return controls;
+      expect(selector).toContain(':not(.fieldHelpWrap *)');
+      return choices;
+    }} as unknown as HTMLElement;
+  }
+  it('focuses the visible editor ahead of button controls',()=>{
+    expect(requiredFieldControl(field([hidden,edit],[choice]))).toBe(edit);
+  });
+  it('falls back to a choice button when the field has no visible editor',()=>{
+    expect(requiredFieldControl(field([hidden],[choice]))).toBe(choice);
+    expect(requiredFieldControl(field([],[]))).toBeNull();
+  });
+});
 describe('Required/Conditional Quick focus across nested accordions',()=>{
   it('opens every enclosing details group, not just closest',()=>{
     const root:DisclosureNode={tagName:'DIV',parentElement:null};
