@@ -412,3 +412,14 @@ describe('Independent review and correction/transfer safety',()=>{
     }
   });
 });
+
+describe('Standard option administration inventory',()=>{
+  it('tracks actual catalog controls without granting journal-field preferences',()=>{
+    for(const id of ['standardOption.catalog','standardOption.newLabel','standardOption.renameLabel','standardOption.ruleScope','standardOption.ruleDefinition']){
+      expect(FIELD_CONTROL_INVENTORY.find(x=>x.id===id)).toMatchObject({stage:'settings',category:'registry-setting',candidateForCustomization:false});
+      expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('PROTECTED');
+      expect(isEditableRequirementControl(id)).toBe(false);
+      expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{})).toBe(true);
+    }
+  });
+});

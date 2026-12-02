@@ -52,7 +52,16 @@ export function StandardOptionManager({ onChanged }: { onChanged: () => Promise<
     } catch (reason) {
       setError(true);
       setNotice(saved ? 'The write returned success, but refresh or verification failed. Refresh before making another change. ' + String(reason) : String(reason));
-      if (saved) setRows(null);
+      // A rejected transport response can also follow a committed native write.
+      // Reconcile both the catalog and capture choices before permitting another edit.
+      try {
+        const current = await localApi.listStandardOptions(catalog);
+        await onChanged();
+        setRows(current);
+      } catch {
+        setRows(null);
+        setNotice(previous => previous + ' Catalog refresh required before editing again.');
+      }
     } finally {
       saving.current = false;
       setBusy(false);
