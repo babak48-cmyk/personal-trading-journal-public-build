@@ -464,10 +464,10 @@ export function fieldConnectionReport():FieldConnectionReport[] {
         reason:item.protectedReason??(def?.systemLocked?'Canonical system-locked field':'Not eligible for customization')};
     }
     if(isActiveVisibilityControl(item.id)){
-      if(!def)return {id:item.id,stage:item.stage,status:'VISIBILITY_ONLY' as const,
-        reason:'Visibility and placement connected; Required/Optional validation not connected'};
+      if(!isEditableRequirementControl(item.id))return {id:item.id,stage:item.stage,status:'VISIBILITY_ONLY' as const,
+        reason:'Visibility and Quick/Detailed placement connected; Required/Optional not editable under the current field policy'};
       return {id:item.id,stage:item.stage,status:'CONNECTED' as const,
-        reason:'Visibility and Quick/Detailed placement connected'};
+        reason:'Required/Optional, visibility and Quick/Detailed placement connected'};
     }
     return {id:item.id,stage:item.stage,status:'PENDING' as const,
       reason:'Inventoried; no active form binding verified'};
