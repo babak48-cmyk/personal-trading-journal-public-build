@@ -3060,9 +3060,11 @@ mod decision_mismatch_persistence_tests {
         db.execute("INSERT INTO app_settings VALUES('field_requirement_overrides_v1',?1)",[r#"{"decision.note":true,"decision.quality":true}"#]).unwrap();
         let mut candidate=input("NO_TRADE",None,None);
         assert!(create_candidate_decision(&db,input("NO_TRADE",None,None)).is_err());
+        let mut blank=input("NO_TRADE",None,None);
+        blank.decision_quality=Some("UNCLEAR".into());
+        blank.reason_note=Some("  ".into());
+        assert!(create_candidate_decision(&db,blank).is_err());
         candidate.decision_quality=Some("UNCLEAR".into());
-        candidate.reason_note=Some("  ".into());
-        assert!(create_candidate_decision(&db,input("NO_TRADE",None,None)).is_err());
         assert_eq!(db.query_row("SELECT count(*) FROM candidate_decisions",[],|r|r.get::<_,i64>(0)).unwrap(),0);
         candidate.reason_note=Some("No confirmation".into());
         assert!(create_candidate_decision(&db,candidate).is_ok());
