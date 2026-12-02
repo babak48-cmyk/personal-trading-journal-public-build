@@ -4341,3 +4341,120 @@ mod scoped_plan_zone_decision_standard_tests {
         assert!(ensure_new_zone_standard_fields(&conn,&c).is_ok());
     }
 }
+
+#[cfg(test)]
+mod custom_lifecycle_completion_tests {
+    use super::*;
+    use crate::custom_fields::{create_custom_field,record_typed_value,CustomFieldDefinitionInput,TypedValueInput};
+
+    fn db_and_session()->(Connection,String){
+        let db=Connection::open_in_memory().unwrap();
+        crate::db::migrate(&db).unwrap();
+        let session=create_draft_session(&db,CreateSessionInput{
+            session_date:"2026-11-09".into(),instrument_symbol:"ES".into(),
+            environment:"DEMO".into(),session_label:None,
+        }).unwrap();
+        (db,session.session_id)
+    }
+    fn required(db:&mut Connection,stage:&str,kind:&str){
+        create_custom_field(db,&CustomFieldDefinitionInput{
+            field_id:format!("test-{stage}"),stage:stage.into(),field_type:kind.into(),
+            label:format!("Required {stage}"),help_text:String::new(),required:true,display_order:1,
+        }).unwrap();
+    }
+    fn answer(db:&mut Connection,stage:&str,owner:&str,kind:&str){
+        record_typed_value(db,&TypedValueInput{
+            event_id:format!("answer-{stage}"),field_id:format!("test-{stage}"),
+            owner_stage:stage.into(),owner_id:owner.into(),
+            text_value:if kind=="TEXT"{Some("UNKNOWN".into())}else{None},
+            number_value:if kind=="NUMBER"{Some(0.0)}else{None},
+            boolean_value:if kind=="BOOLEAN"{Some(false)}else{None},date_value:None,
+        }).unwrap();
+    }
+    fn plan(session:&str)->ConfirmInitialPlanInput{
+        ConfirmInitialPlanInput{
+            session_id:session.into(),initial_bias:"UNKNOWN".into(),market_posture:None,
+            main_scenario:None,alternative_scenario:None,expected_context:vec![],
+            scenario_invalidation:None,things_not_to_do:vec![],max_daily_risk:None,
+            max_daily_risk_unit:None,max_trades:None,pre_session_state:None,
+            pre_session_state_intensity:None,candidates:vec![CandidateDraftInput{
+                label:None,directional_intent:"WATCH".into(),trend_relationship:None,
+                price_mode:"UNSPECIFIED".into(),price_from:None,price_to:None,reference_price:None,
+                identified_when:"PRE_SESSION".into(),required_conditions:vec![],
+                invalidation_conditions:vec![],notes:None,sources:vec![],
+            }],
+        }
+    }
+    fn count(db:&Connection,sql:&str)->i64{db.query_row(sql,[],|r|r.get(0)).unwrap()}
+    #[test]
+    fn initial_plan_custom_fields_gate_all_writes_and_accept_zero_false(){
+        let (mut db,session)=db_and_session();
+        required(&mut db,"session","NUMBER");
+        required(&mut db,"premarket-plan","BOOLEAN");
+        assert!(confirm_initial_plan(&mut db,plan(&session)).is_err());
+        assert_eq!(count(&db,"SELECT count(*) FROM session_plan_revisions"),0);
+        answer(&mut db,"session",&session,"NUMBER");
+        assert!(confirm_initial_plan(&mut db,plan(&session)).is_err());
+        assert_eq!(count(&db,"SELECT count(*) FROM candidates"),0);
+        answer(&mut db,"premarket-plan",&session,"BOOLEAN");
+        assert!(confirm_initial_plan(&mut db,plan(&session)).is_ok());
+        assert_eq!(count(&db,"SELECT count(*) FROM session_plan_revisions"),1);
+        assert_eq!(count(&db,"SELECT count(*) FROM candidates"),1);
+    }
+    fn trade_review(trade:&str,finalize:bool)->SaveTradeReviewInput{
+        SaveTradeReviewInput{trade_id:trade.into(),decision_quality:None,execution_quality:None,
+            management_quality:None,exit_reason_code:None,exit_reason_note:None,
+            emotion_affected:None,psychology_state:None,psychology_intensity:None,
+            psychology_stage:None,mistake_type_ids:vec![],note:None,finalize:Some(finalize)}
+    }
+    #[test]
+    fn trade_review_custom_fields_allow_draft_then_gate_completion(){
+        let (mut db,session)=db_and_session();
+        db.execute("INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction) VALUES('test-decision',?1,'2026-11-09T08:00:00Z','TRADE','LONG')",[&session]).unwrap();
+        let trade=create_trade_with_entry(&mut db,CreateTradeExecutionInput{
+            decision_id:"test-decision".into(),entry_price:100.0,stop_price:95.0,quantity:1.0,
+            order_type:None,planned_target_price:None,commission:Some(0.0),fees:Some(0.0),
+        }).unwrap().metrics.trade_id;
+        add_trade_fill(&mut db,AddTradeFillInput{trade_id:trade.clone(),action:"EXIT".into(),
+            price:110.0,quantity:1.0,order_type:None,commission:Some(0.0),fees:Some(0.0),note:None}).unwrap();
+        required(&mut db,"trade","NUMBER");
+        required(&mut db,"post-trade-review","BOOLEAN");
+        assert!(save_trade_review(&mut db,trade_review(&trade,true)).is_err());
+        assert_eq!(count(&db,"SELECT count(*) FROM trade_reviews"),0);
+        let draft=save_trade_review(&mut db,trade_review(&trade,false)).unwrap();
+        assert_eq!(draft.status,"DRAFT");
+        answer(&mut db,"trade",&trade,"NUMBER");
+        assert!(save_trade_review(&mut db,trade_review(&trade,true)).is_err());
+        assert_eq!(get_trade_review(&db,&trade).unwrap().unwrap().status,"DRAFT");
+        answer(&mut db,"post-trade-review",&trade,"BOOLEAN");
+        let done=save_trade_review(&mut db,trade_review(&trade,true)).unwrap();
+        assert_eq!(done.status,"COMPLETED");
+        assert_eq!(done.review_id,draft.review_id);
+        assert!(save_trade_review(&mut db,trade_review(&trade,false)).is_err());
+    }
+    fn session_review(session:&str,finalize:bool)->SaveSessionReviewInput{
+        SaveSessionReviewInput{session_id:session.into(),what_went_well:None,what_went_poorly:None,
+            best_decision:None,biggest_mistake:None,market_learning:None,next_improvement:None,
+            plan_quality:None,setup_selection:None,execution:None,risk_management:None,discipline:None,
+            trade_management:None,overall_assessment:None,notes:None,finalize:Some(finalize)}
+    }
+    #[test]
+    fn session_review_custom_fields_require_canonical_draft_owner_before_close(){
+        let (mut db,session)=db_and_session();
+        confirm_initial_plan(&mut db,plan(&session)).unwrap();
+        required(&mut db,"session-review","TEXT");
+        assert!(save_session_review(&mut db,session_review(&session,true)).is_err());
+        assert_eq!(count(&db,"SELECT count(*) FROM session_reviews"),0);
+        let draft=save_session_review(&mut db,session_review(&session,false)).unwrap();
+        assert_eq!(draft.status,"DRAFT");
+        assert!(save_session_review(&mut db,session_review(&session,true)).is_err());
+        assert_eq!(count(&db,"SELECT count(*) FROM sessions WHERE status='ACTIVE'"),1);
+        answer(&mut db,"session-review",&draft.review_id,"TEXT");
+        let done=save_session_review(&mut db,session_review(&session,true)).unwrap();
+        assert_eq!(done.review_id,draft.review_id);
+        assert_eq!(done.status,"COMPLETED");
+        assert_eq!(count(&db,"SELECT count(*) FROM sessions WHERE status='CLOSED'"),1);
+        assert!(save_session_review(&mut db,session_review(&session,false)).is_err());
+        assert_eq!(crate::db::integrity_check(&db).unwrap(),"ok");
+    }
+}
