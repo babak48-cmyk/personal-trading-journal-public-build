@@ -1054,7 +1054,7 @@ mod field_requirement_override_guard_tests {
         let conn=rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrate(&conn).unwrap();
         conn.execute_batch("INSERT INTO workspaces(workspace_id,name,created_at) VALUES('toggle-w','Synthetic','now'); INSERT INTO instruments(instrument_id,workspace_id,symbol,tick_size,point_value) VALUES('toggle-i','toggle-w','ES',0.25,50); INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at) VALUES('toggle-s','toggle-w','toggle-i','2026-11-23','DEMO','now','DRAFT','now','now');").unwrap();
-        conn.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure) VALUES('toggle-old','toggle-s','2026-11-23T07:00:00Z','2026-11-23T07:01:00Z',NULL)",[]).unwrap();
+        conn.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,note) VALUES('toggle-old','toggle-s','2026-11-23T07:00:00Z','2026-11-23T07:01:00Z',NULL,'Historical observation')",[]).unwrap();
         let before=serde_json::to_value(crate::market_context::list(&conn,"toggle-s").unwrap()).unwrap();
         let check=|value|super::ensure_capture_requirements(&conn,&[("context.structure",value)]);
         super::store_field_requirement_overrides(&conn,r#"{"context.structure":false}"#).unwrap();
