@@ -48,7 +48,7 @@ export function evidenceSelectionIssues(
 export function showAdvancedEvidenceRole(
   quickMode:boolean,
   selectedRole:string,
-  advancedRole:'ENTRY_CONFIRMATION'|'INVALIDATION',
+  advancedRole:'ENTRY_CONFIRMATION'|'INVALIDATION'|'LEVEL_SOURCE'|'MANAGEMENT_SIGNAL'|'EXIT_SIGNAL',
 ):boolean {
   return !quickMode || selectedRole===advancedRole;
 }
