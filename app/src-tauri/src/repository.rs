@@ -688,6 +688,35 @@ pub fn list_evidence_types(conn: &Connection) -> Result<Vec<EvidenceTypeDto>, Ap
     Ok(rows.collect::<Result<Vec<_>,_>>()?)
 }
 
+fn ensure_scoped_standard_fields(conn:&Connection,fields:&[(&str,bool)])->Result<(),AppError>{
+    let raw=crate::db::setting(conn,"field_requirement_overrides_v1")?.unwrap_or_else(||"{}".into());
+    let map:serde_json::Value=serde_json::from_str(&raw)
+        .map_err(|_|AppError::Validation("invalid saved field requirement settings".into()))?;
+    let rules=map.as_object().ok_or_else(||AppError::Validation("invalid saved field requirement settings".into()))?;
+    for &(field,present) in fields {
+        if !present && rules.get(field).and_then(|v|v.as_bool())==Some(true){
+            return Err(AppError::Validation(format!("Complete required field: {field}")));
+        }
+    }
+    Ok(())
+}
+
+fn required_text_present(value:Option<&str>)->bool{
+    value.is_some_and(|v|!v.trim().is_empty())
+}
+
+fn ensure_new_zone_standard_fields(conn:&Connection,c:&CandidateDraftInput)->Result<(),AppError>{
+    if c.sources.iter().any(|s|s.source_type_id.trim().is_empty()){
+        return Err(AppError::Validation("Select valid level sources".into()));
+    }
+    ensure_scoped_standard_fields(conn,&[
+        ("candidate.label",required_text_present(c.label.as_deref())),
+        ("candidate.sources",!c.sources.is_empty()),
+        ("candidate.requiredConditions",c.required_conditions.iter().any(|x|!x.trim().is_empty())),
+        ("candidate.invalidationConditions",c.invalidation_conditions.iter().any(|x|!x.trim().is_empty())),
+    ])
+}
+
 fn validate_candidate(c: &CandidateDraftInput) -> Result<(), AppError> {
     if !matches!(c.directional_intent.as_str(), "LONG"|"SHORT"|"CONDITIONAL"|"WATCH"|"UNKNOWN") { return Err(AppError::Validation("invalid candidate intent".into())); }
     if !matches!(c.price_mode.as_str(), "SINGLE"|"RANGE"|"UNSPECIFIED") { return Err(AppError::Validation("invalid price mode".into())); }
@@ -708,6 +737,13 @@ pub fn confirm_initial_plan(conn: &mut Connection, input: ConfirmInitialPlanInpu
     if status != "DRAFT" && status != "PLANNING" { return Err(AppError::Validation("initial plan can only be confirmed from draft/planning".into())); }
     let existing: i64 = tx.query_row("SELECT COUNT(*) FROM session_plan_revisions WHERE session_id=?1", [&input.session_id], |r| r.get(0))?;
     if existing != 0 { return Err(AppError::Validation("initial plan already exists".into())); }
+    ensure_scoped_standard_fields(&tx,&[
+        ("plan.mainScenario",required_text_present(input.main_scenario.as_deref())),
+        ("plan.alternativeScenario",required_text_present(input.alternative_scenario.as_deref())),
+        ("plan.preSessionState",required_text_present(input.pre_session_state.as_deref())),
+        ("plan.preSessionStateIntensity",input.pre_session_state_intensity.is_some()),
+    ])?;
+    for c in &input.candidates { ensure_new_zone_standard_fields(&tx,c)?; }
     for stage in ["session","premarket-plan"] { crate::custom_fields::ensure_required_values(&tx,stage,Some(&input.session_id))?; }
     let revision_id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
@@ -772,6 +808,7 @@ pub fn add_live_candidate(conn: &mut Connection, input: AddLiveCandidateInput) -
     let tx = conn.transaction()?;
     let (instrument_id,status):(String,String)=tx.query_row("SELECT instrument_id,status FROM sessions WHERE session_id=?1",[&input.session_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
     if status != "ACTIVE" { return Err(AppError::Validation("live zones can only be added to an active session".into())); }
+    ensure_new_zone_standard_fields(&tx,&input.candidate)?;
     let prev:(String,i64,String,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>)=tx.query_row(
         "SELECT revision_id,revision_number,COALESCE(initial_bias,'UNKNOWN'),market_posture,main_scenario,alternative_scenario,expected_context_json,scenario_invalidation,things_not_to_do_json FROM session_plan_revisions WHERE session_id=?1 ORDER BY revision_number DESC LIMIT 1",
         [&input.session_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?)))?;
@@ -978,6 +1015,10 @@ pub fn create_candidate_decision(conn: &Connection, input: CreateCandidateDecisi
     let (candidate_revision_id, candidate_intent, trend_relationship) = if let Some(ref cid) = input.candidate_id {
         let owner_session: String = conn.query_row("SELECT session_id FROM candidates WHERE candidate_id=?1", [cid], |r| r.get(0))?;
         if owner_session != input.session_id { return Err(AppError::Validation("candidate does not belong to session".into())); }
+        ensure_scoped_standard_fields(conn,&[
+            ("decision.quality",input.decision_quality.is_some()),
+            ("decision.note",required_text_present(input.reason_note.as_deref())),
+        ])?;
         for stage in ["candidate","zone"] { crate::custom_fields::ensure_required_values(conn,stage,Some(cid))?; }
         let row: (String,String,Option<String>) = conn.query_row(
             "SELECT candidate_revision_id,directional_intent,trend_relationship FROM candidate_revisions WHERE candidate_id=?1 ORDER BY revision_number DESC LIMIT 1",
@@ -4224,5 +4265,24 @@ mod scoped_trade_review_required_tests {
         assert!(ensure_required_trade_review_fields(&conn,&input).is_ok());
         conn.execute_batch("UPDATE trade_rule_checks SET any_violation=0,note=NULL;").unwrap();
         assert!(ensure_required_trade_review_fields(&conn,&input).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod scoped_plan_zone_decision_standard_tests {
+    use super::*;
+    #[test]
+    fn required_fields_are_scoped_and_blank_text_is_missing(){
+        let conn=Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+          INSERT INTO app_settings VALUES('field_requirement_overrides_v1','{\"plan.mainScenario\":true,\"candidate.requiredConditions\":true,\"decision.note\":true}');").unwrap();
+        assert!(ensure_scoped_standard_fields(&conn,&[("plan.mainScenario",required_text_present(Some("  "))) ]).is_err());
+        assert!(ensure_scoped_standard_fields(&conn,&[("plan.mainScenario",required_text_present(Some("UNKNOWN"))) ]).is_ok());
+        assert!(ensure_scoped_standard_fields(&conn,&[("decision.note",false)]).is_err());
+        assert!(ensure_scoped_standard_fields(&conn,&[("decision.quality",false)]).is_ok());
+        let mut c=CandidateDraftInput{label:None,directional_intent:"WATCH".into(),trend_relationship:None,price_mode:"UNSPECIFIED".into(),price_from:None,price_to:None,reference_price:None,identified_when:"PRE_SESSION".into(),required_conditions:vec![" ".into()],invalidation_conditions:vec![],notes:None,sources:vec![]};
+        assert!(ensure_new_zone_standard_fields(&conn,&c).is_err());
+        c.required_conditions=vec!["Wait for reclaim".into()];
+        assert!(ensure_new_zone_standard_fields(&conn,&c).is_ok());
     }
 }
