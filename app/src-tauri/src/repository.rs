@@ -1962,7 +1962,7 @@ pub fn save_trade_rule_check(conn:&mut Connection,input:SaveTradeRuleCheckInput)
         tx.execute("INSERT INTO trade_rule_checks(trade_rule_check_id,trade_id,checked_at,any_violation,note,provenance) VALUES(?1,?2,?3,?4,?5,'NATIVE')",params![id,input.trade_id,now,if input.any_violation{1}else{0},input.note])?;
     }
     for rv in &input.violated_rule_version_ids {
-        let active:i64=tx.query_row("SELECT COUNT(*) FROM rule_versions WHERE rule_version_id=?1 AND status='ACTIVE'",[rv],|r|r.get(0))?;
+        let active:i64=tx.query_row("SELECT COUNT(*) FROM rule_versions rv JOIN rules r ON r.rule_id=rv.rule_id WHERE rv.rule_version_id=?1 AND rv.status='ACTIVE' AND r.active=1",[rv],|r|r.get(0))?;
         if active==0{return Err(AppError::Validation(format!("unknown or inactive rule version: {rv}")));}
         tx.execute("INSERT INTO rule_assessments(rule_assessment_id,rule_version_id,trade_id,assessed_at,result,provenance) VALUES(?1,?2,?3,?4,'VIOLATED','NATIVE')",params![Uuid::new_v4().to_string(),rv,input.trade_id,now])?;
     }
@@ -4456,5 +4456,38 @@ mod custom_lifecycle_completion_tests {
         assert_eq!(count(&db,"SELECT count(*) FROM sessions WHERE status='CLOSED'"),1);
         assert!(save_session_review(&mut db,session_review(&session,false)).is_err());
         assert_eq!(crate::db::integrity_check(&db).unwrap(),"ok");
+    }
+}
+
+#[cfg(test)]
+mod active_rule_catalog_guard_tests {
+    use super::*;
+    #[test]
+    fn inactive_rule_rejected_without_replacing_saved_check() {
+        let mut db=Connection::open_in_memory().unwrap();
+        crate::db::migrate(&db).unwrap();
+        let session=create_draft_session(&db,CreateSessionInput{
+            session_date:"2026-11-09".into(),instrument_symbol:"ES".into(),
+            environment:"DEMO".into(),session_label:None,
+        }).unwrap();
+        db.execute("INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction) VALUES('rule-test-decision',?1,'2026-11-09T08:00:00Z','TRADE','LONG')",[&session.session_id]).unwrap();
+        let trade=create_trade_with_entry(&mut db,CreateTradeExecutionInput{
+            decision_id:"rule-test-decision".into(),entry_price:100.0,stop_price:95.0,quantity:1.0,
+            order_type:None,planned_target_price:None,commission:Some(0.0),fees:Some(0.0),
+        }).unwrap().metrics.trade_id;
+        let rule=list_rules(&db).unwrap().into_iter().next().unwrap();
+        let input=||SaveTradeRuleCheckInput{trade_id:trade.clone(),any_violation:true,
+            violated_rule_version_ids:vec![rule.rule_version_id.clone()],note:Some("Original".into())};
+        save_trade_rule_check(&mut db,input()).unwrap();
+        db.execute("UPDATE rules SET active=0 WHERE rule_id=?1",[&rule.rule_id]).unwrap();
+        assert!(!list_rules(&db).unwrap().iter().any(|r|r.rule_id==rule.rule_id));
+        let mut rejected=input();
+        rejected.note=Some("Rejected".into());
+        assert!(save_trade_rule_check(&mut db,rejected).is_err());
+        let stored=get_trade_rule_check(&db,&trade).unwrap().unwrap();
+        assert_eq!(stored.note.as_deref(),Some("Original"));
+        assert_eq!(stored.violated_rule_version_ids,vec![rule.rule_version_id.clone()]);
+        db.execute("UPDATE rules SET active=1 WHERE rule_id=?1",[&rule.rule_id]).unwrap();
+        assert!(save_trade_rule_check(&mut db,input()).is_ok());
     }
 }
