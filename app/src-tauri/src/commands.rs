@@ -306,6 +306,20 @@ pub fn save_field_text_preferences(app: AppHandle, json: String) -> Result<(), A
     Ok(())
 }
 
+// Scope these checks to explicit capture operations, never historical reads or unrelated saves.
+fn ensure_capture_requirements(conn: &rusqlite::Connection, fields: &[(&str, Option<&str>)]) -> Result<(), AppError> {
+    let json = db::setting(conn, "field_requirement_overrides_v1")?.unwrap_or_else(|| "{}".into());
+    validate_field_requirement_overrides_json(&json)?;
+    let map: serde_json::Value = serde_json::from_str(&json)?;
+    for (id, value) in fields {
+        if map.get(*id).and_then(|v| v.as_bool()) == Some(true)
+            && value.is_none_or(|v| v.trim().is_empty()) {
+            return Err(AppError::Validation(format!("Complete required field: {id}")));
+        }
+    }
+    Ok(())
+}
+
 fn store_field_requirement_overrides(conn: &rusqlite::Connection, json: &str) -> Result<(), AppError> {
     // Validate before the SQLite upsert; an invalid update must preserve the
     // last good Required/Optional preferences exactly as they were.
@@ -881,6 +895,7 @@ pub fn list_decision_reviews(app:AppHandle,decision_id:String)->Result<Vec<crate
 #[tauri::command]
 pub fn save_decision_review(app:AppHandle,input:crate::decision_reviews::SaveDecisionReviewInput)->Result<crate::decision_reviews::DecisionReviewEvent,AppError>{
  let paths=AppPaths::from_app(&app)?;let mut conn=db::open_database(&paths.database())?;
+ ensure_capture_requirements(&conn,&[("independent.context",input.observed_context.as_deref())])?;
  crate::decision_reviews::save(&mut conn,input)
 }
 #[tauri::command]
@@ -992,6 +1007,22 @@ mod field_requirement_override_guard_tests {
     use super::validate_field_requirement_overrides_json as valid;
 
     #[test]
+    fn scoped_capture_requirements_preserve_unknown_and_unrelated_operations() {
+        let conn=rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)").unwrap();
+        let check=|fields:&[(&str,Option<&str>)]|super::ensure_capture_requirements(&conn,fields);
+        assert!(check(&[("context.structure",None)]).is_ok());
+        super::store_field_requirement_overrides(&conn,r#"{"context.structure":true,"weekly.note":true,"independent.context":true,"context.note":false}"#).unwrap();
+        assert!(check(&[("context.structure",None)]).is_err());
+        assert!(check(&[("context.structure",Some("UNKNOWN")),("context.note",None)]).is_ok());
+        assert!(check(&[("weekly.note",Some("  "))]).is_err());
+        assert!(check(&[("weekly.note",Some("Reviewed"))]).is_ok());
+        assert!(check(&[("independent.context",None)]).is_err());
+        assert!(check(&[("independent.context",Some("Observed rejection"))]).is_ok());
+        assert!(check(&[]).is_ok());
+    }
+
+    #[test]
     fn valid_optional_and_user_required_map_passes() {
         assert!(valid("{}").is_ok());
         assert!(valid(r#"{"plan.mainScenario":true,"decision.note":false}"#).is_ok());
@@ -1056,6 +1087,7 @@ pub fn save_weekly_action(app:AppHandle,input:crate::weekly_actions::SaveWeeklyA
   ->Result<crate::weekly_actions::WeeklyActionEvent,AppError>{
     let paths=AppPaths::from_app(&app)?;
     let mut conn=db::open_database(&paths.database())?;
+    ensure_capture_requirements(&conn,&[("weekly.note",input.note.as_deref())])?;
     crate::weekly_actions::save_weekly_action(&mut conn,input)
 }
 
@@ -1162,7 +1194,7 @@ pub fn import_package_b_demo_backup(app:AppHandle,backup_path:String,expected_ar
 #[tauri::command]
 pub fn list_market_context(app:AppHandle,session_id:String)->Result<Vec<crate::market_context::ContextEvent>,AppError>{let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;crate::market_context::list(&conn,&session_id)}
 #[tauri::command]
-pub fn save_market_context(app:AppHandle,input:crate::market_context::ContextInput)->Result<crate::market_context::ContextEvent,AppError>{let paths=AppPaths::from_app(&app)?;let mut conn=db::open_database(&paths.database())?;crate::market_context::save(&mut conn,input)}
+pub fn save_market_context(app:AppHandle,input:crate::market_context::ContextInput)->Result<crate::market_context::ContextEvent,AppError>{let paths=AppPaths::from_app(&app)?;let mut conn=db::open_database(&paths.database())?;ensure_capture_requirements(&conn,&[("context.structure",input.structure.as_deref()),("context.volatility",input.volatility.as_deref()),("context.phase",input.phase.as_deref()),("context.news",input.news.as_deref()),("context.note",input.note.as_deref())])?;crate::market_context::save(&mut conn,input)}
 
 #[tauri::command]
 pub fn list_market_context_options(app:AppHandle)->Result<Vec<crate::market_context::ContextOption>,AppError>{let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;crate::market_context::options(&conn)}
