@@ -5,6 +5,10 @@ export type CustomFieldOwnerStage = typeof CAPTURABLE_CUSTOM_FIELD_STAGES[number
 export function canCaptureCustomFieldStage(stage:string):stage is CustomFieldOwnerStage {
   return (CAPTURABLE_CUSTOM_FIELD_STAGES as readonly string[]).includes(stage);
 }
+/** Only active, optional fields with a real capture editor have editable display preferences. */
+export function canEditCustomFieldPresentation(field:Pick<CustomFieldDefinition,'stage'|'active'|'required'>):boolean {
+  return canCaptureCustomFieldStage(field.stage)&&field.active&&!field.required;
+}
 export type CustomFieldInputKind = 'typed'|'select';
 
 const TYPED = new Set(['TEXT','NUMBER','DATE','BOOLEAN']);

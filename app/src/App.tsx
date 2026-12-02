@@ -47,7 +47,7 @@ import { SetupPlaybookWorkspace } from './SetupPlaybookWorkspace';
 import { ZoneSetupGuide } from './ZoneSetupGuide';
 // NinjaTrader import/readiness UI held until user approves group 11 after group 10 acceptance.
 import { summarizeSessionTradeExecution } from './tradeSessionPulse';
-import { CAPTURABLE_CUSTOM_FIELD_STAGES, canCaptureCustomFieldStage, eligibleCustomFields, customFieldFocusId, showSessionCustomFieldsOnPage, type CustomFieldOwnerStage , orderCustomFieldEntries} from './customFieldStage';
+import { CAPTURABLE_CUSTOM_FIELD_STAGES, canCaptureCustomFieldStage, canEditCustomFieldPresentation, eligibleCustomFields, customFieldFocusId, showSessionCustomFieldsOnPage, type CustomFieldOwnerStage , orderCustomFieldEntries} from './customFieldStage';
 import {isCustomFieldPresented,safeVisibleCustomFields,effectiveCustomPresentation,nextCustomPresentation,compactCustomPresentation,type CustomFieldPresentationMap} from './customFieldPresentation';
 import { missingRequiredCustomValues, isUsableCustomSelection, isUsableCustomTypedValue } from './customFieldRequired';
 import {WeeklyActionWorkspace} from './WeeklyActionWorkspace';
@@ -3466,7 +3466,7 @@ function CustomFieldDiscovery({presentation,onPresentationChanged,onAdminLockCha
     finally{finishAdmin();}
   }
   async function setPresentation(field:import('./services/localApi').CustomFieldDefinition,property:'visible'|'placement'){
-    if(customAdminBusyRef.current||uncertainAdminRef.current||field.required||!field.active)return;
+    if(customAdminBusyRef.current||uncertainAdminRef.current||!canEditCustomFieldPresentation(field))return;
     const next=compactCustomPresentation(nextCustomPresentation(field,presentation,property),fields);
     beginAdmin();
     let attempted=false;
@@ -3491,7 +3491,7 @@ function CustomFieldDiscovery({presentation,onPresentationChanged,onAdminLockCha
     <p className="subtle" role="status">{notice}</p>
     <div className="requirementGroup">
       <h3>Create custom field</h3>
-      <p className="subtle">New fields can be created in the supported stages listed below, including Session Review. Existing definitions for other stages remain visible and retain their history; those stages are not yet available for new capture.</p>
+      <p className="subtle">New fields can be created in the supported stages listed below, including Session Review. Choose Trade for custom answers recorded during trade execution and management. Legacy Execution definitions remain available for historical review; they are not a separate new capture stage. Existing definitions and values are retained.</p>
       <label>Label<input value={newField.label} maxLength={240} onChange={e=>setNewField(v=>({...v,label:e.target.value}))}/></label>
       <label>Stage<select value={newField.stage} onChange={e=>setNewField(v=>({...v,stage:e.target.value}))}>{CAPTURABLE_CUSTOM_FIELD_STAGES.map(x=><option key={x} value={x}>{x}</option>)}</select></label>
       <label>Type<select value={newField.field_type} onChange={e=>setNewField(v=>({...v,field_type:e.target.value}))}>{['TEXT','NUMBER','DATE','BOOLEAN','SINGLE_SELECT','MULTI_SELECT'].map(x=><option key={x}>{x}</option>)}</select></label>
@@ -3533,7 +3533,7 @@ function CustomFieldDiscovery({presentation,onPresentationChanged,onAdminLockCha
             async()=>verifiedAdjacentMove(before,(await localApi.listCustomFieldDefinitions()).filter(f=>f.stage===field.stage).map(f=>f.field_id),field.field_id,1));
         }} aria-label={'Move field '+field.label+' later'}>↓ Later</button>
       </span>
-      <div className="rowActions"><label><input type="checkbox" checked={effectiveCustomPresentation(field,presentation).visible} disabled={busy||uncertainAdmin||!field.active||field.required} onChange={()=>void setPresentation(field,'visible')}/> Show custom field</label><label>Quick/Detailed <select value={effectiveCustomPresentation(field,presentation).placement} disabled={busy||uncertainAdmin||!field.active||field.required} onChange={()=>void setPresentation(field,'placement')}><option value="QUICK_AND_DETAILED">Quick + Detailed</option><option value="DETAILED_ONLY">Detailed only</option></select></label>{field.required&&<small>Required fields always appear in both modes.</small>}</div>
+      {canCaptureCustomFieldStage(field.stage)?<div className="rowActions"><label><input type="checkbox" checked={effectiveCustomPresentation(field,presentation).visible} disabled={busy||uncertainAdmin||!canEditCustomFieldPresentation(field)} onChange={()=>void setPresentation(field,'visible')}/> Show custom field</label><label>Quick/Detailed <select value={effectiveCustomPresentation(field,presentation).placement} disabled={busy||uncertainAdmin||!canEditCustomFieldPresentation(field)} onChange={()=>void setPresentation(field,'placement')}><option value="QUICK_AND_DETAILED">Quick + Detailed</option><option value="DETAILED_ONLY">Detailed only</option></select></label>{field.required&&<small>Required fields always appear in both modes.</small>}</div> : <p className="subtle">Historical stage — capture display settings are unavailable. Saved values and preferences are retained.</p>}
       <p className="subtle">ID: {field.field_id} · {field.help_text||'No help text'} · {field.required?'Required':'Optional'}{!canCaptureCustomFieldStage(field.stage)?' · No capture editor for this legacy stage; cannot newly require it':''}</p>
       <label><input type="checkbox" checked={field.required} disabled={busy||uncertainAdmin||!field.active||(!field.required&&!canCaptureCustomFieldStage(field.stage))} onChange={e=>{if(e.target.checked&&!canCaptureCustomFieldStage(field.stage)){setNotice('Cannot require an unsupported capture stage.');return;}const wanted=e.target.checked;void runChange(
         async()=>{

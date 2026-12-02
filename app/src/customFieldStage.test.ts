@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAPTURABLE_CUSTOM_FIELD_STAGES,canCaptureCustomFieldStage,customFieldFocusId,eligibleCustomFields,orderCustomFieldEntries,showSessionCustomFieldsOnPage } from './customFieldStage';
+import { CAPTURABLE_CUSTOM_FIELD_STAGES,canCaptureCustomFieldStage,canEditCustomFieldPresentation,customFieldFocusId,eligibleCustomFields,orderCustomFieldEntries,showSessionCustomFieldsOnPage } from './customFieldStage';
 import type { CustomFieldDefinition } from './services/localApi';
 
 const entry=(field_id:string,stage:string,field_type:string,display_order:number,active=true):CustomFieldDefinition=>({
@@ -93,5 +93,19 @@ describe('stage-specific Quick display with shared persistent Session custom val
     expect(target).toBe(customFieldFocusId(stage,ownerId,fieldId));
     expect(showSessionCustomFieldsOnPage(true,true,'EXECUTION')).toBe(false);
     expect(showSessionCustomFieldsOnPage(true,true,'PLAN')).toBe(true);
+  });
+});
+
+describe('Custom field presentation eligibility',()=>{
+  it('allows active optional fields in each supported capture stage only',()=>{
+    for(const stage of CAPTURABLE_CUSTOM_FIELD_STAGES){
+      expect(canEditCustomFieldPresentation({stage,active:true,required:false})).toBe(true);
+      expect(canEditCustomFieldPresentation({stage,active:false,required:false})).toBe(false);
+      expect(canEditCustomFieldPresentation({stage,active:true,required:true})).toBe(false);
+    }
+    for(const stage of ['execution','decision','evidence','unknown']){
+      expect(canEditCustomFieldPresentation({stage,active:true,required:false})).toBe(false);
+      expect(canEditCustomFieldPresentation({stage,active:true,required:true})).toBe(false);
+    }
   });
 });
