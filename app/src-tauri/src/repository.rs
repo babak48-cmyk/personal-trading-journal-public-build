@@ -2946,6 +2946,30 @@ mod evidence_atomic_batch_tests {
     }
 
     #[test]
+    fn scoped_evidence_requirements_preserve_atomicity_zero_and_explicit_absence() {
+        let mut db=memory_db();
+        db.execute_batch("CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+          CREATE TABLE candidates(candidate_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);
+          INSERT INTO candidates VALUES('z','s1');
+          INSERT INTO app_settings VALUES('field_requirement_overrides_v1','{\"evidence.direction\":true,\"evidence.price\":true,\"evidence.note\":true}');").unwrap();
+        let make=|note:Option<&str>| {
+            let mut item=observation("valid");
+            item.candidate_id=Some("z".into());
+            item.direction=Some("NEUTRAL".into());
+            item.price=Some(0.0);
+            item.present=Some(false);
+            item.note=note.map(str::to_string);
+            item
+        };
+        assert!(add_evidence_observations_atomic(&mut db,vec![make(Some("Observed")),make(Some(" "))]).is_err());
+        assert_eq!(db.query_row("SELECT count(*) FROM evidence_observations",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert!(add_evidence_observations_atomic(&mut db,vec![make(Some("Explicit absence"))]).is_ok());
+        let persisted:(f64,i64)=db.query_row("SELECT price,present FROM evidence_observations",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        assert_eq!(persisted,(0.0,0));
+        assert!(add_evidence_observations_atomic(&mut db,vec![observation("valid")]).is_ok());
+    }
+
+    #[test]
     fn atomic_evidence_batch_commits_all_valid_rows() {
         let mut db=memory_db();
         let ids=add_evidence_observations_atomic(&mut db,vec![observation("valid"),observation("valid")]).expect("atomic commit");
