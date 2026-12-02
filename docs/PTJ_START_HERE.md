@@ -1,3 +1,10 @@
+# PTJ-SESSION-REVIEW-NATIVE-STANDARD-REQUIRED-2026-12-02
+
+PUBLIC development branch `feature/ptj-c-transfer-integrity-2026-11-23`, PR #17 remains unmerged by instruction. Previous approved baseline `3568e94c05cd974d57968917e8bf66278c56b119`, CI `46824080883` SUCCESS. New source commit `cd88be65fc7ea46345f0ceb5421ee4f02aa419a2` modifies only `app/src-tauri/src/repository.rs`. Added native finalization-only enforcement for nine standard Session Review user-required fields, respecting blank versus explicit UNKNOWN/NA, optional preferences and incomplete drafts. Added Rust regression for missing, whitespace and explicit UNKNOWN. Source blob SHA `7564991652daeb9896652852a2ce22c43573ca3f` independently read back; commit SHA independently verified. **New-commit CI is NOT VERIFIED/PENDING; local Rust compiler unavailable.** No schema migration, Windows installer, user data access, PRIVATE edit or merge. W01–W24 scoped PASS and sticky acceptance remain retained; categories 3/4 still PARTIAL. 
+NEXT: run exact-head Rust/frontend/package CI, fix any failure, then audit other standard-field native completion boundaries and custom-field lifecycle integration fixtures, record confirmed coverage, continue cohesive category 3/4 work. Do not repeat prior Windows PASS without affected-path justification. No unsaved source edits known.
+
+---
+
 # PTJ-MASTER-HANDOFF-COHESIVE-ROADMAP-RESUME-2026-12-02
 
 ## Verified live baseline and authority
