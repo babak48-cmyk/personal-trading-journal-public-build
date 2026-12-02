@@ -246,6 +246,10 @@ describe('All-input connection audit and mandatory presentation invariants', () 
     expect(report.find(x=>x.id==='review.decisionQuality')?.status).toBe('CONNECTED');
     expect(report.find(x=>x.id==='psychology.emotionAffected')?.status).toBe('REQUIREMENT_ONLY');
     expect(report.find(x=>x.id==='evidence.direction')?.status).toBe('CONNECTED');
+    for(const id of ['review.mistakes','setup.sourceTrade','setup.notes','setup.evidenceHelp']) {
+      expect(report.find(x=>x.id===id)?.status).toBe('VISIBILITY_ONLY');
+      expect(isEditableRequirementControl(id)).toBe(false);
+    }
   });
 
   it('never conceals user-required, system-required or active conditional fields in Quick or Detailed', () => {
