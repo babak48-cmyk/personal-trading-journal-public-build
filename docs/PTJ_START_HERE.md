@@ -1,3 +1,9 @@
+# PTJ-REQUIRED-OPTIONAL-BACKUP-CI-PASS-2026-12-03
+
+PUBLIC source 76349370f9529cbcfe026698e0ba0eee9668aaf3; CI 46896855242 all three jobs SUCCESS independently verified. Rust job 143515480454 reports 159 passed, 0 failed; standard and custom Required/Optional switching and extended isolated backup/restore roundtrip explicitly PASS. Scoped automatic acceptance only; Windows manual/user acceptance separate. Categories 3/4 remain PARTIAL pending final approved requirement coverage audit and normalization parity. NEXT prepare focused remaining test group: effective required/conditional presentation and focus, optional visibility/placement/order/text, catalog duplicate normalization parity and protected semantics, then relevant isolated Windows DEMO tests only, preserving previous accepted results. No source changes in this checkpoint, no merge or PRIVATE changes, no known unsaved work.
+
+---
+
 # PTJ-REQUIRED-OPTIONAL-FIXTURE-RECOVERY-2026-12-03
 
 CI 46892074472: frontend PASS, package-c-demo PASS, Rust FAIL (158 passed, 1 failed). Rust log 143498694990 independently confirms custom required/optional switch and extended Field Manager preferences backup restore roundtrip both PASS. Standard toggle regression fixture inserted an entirely empty market context event, correctly rejected by SQLite CHECK before assertions. Corrected only synthetic fixture to include historical note while structure remains NULL, preserving all constraints and intended assertions. PUBLIC source 76349370f9529cbcfe026698e0ba0eee9668aaf3, commands.rs blob c6ba120f5daa055c6fd772b74cef8df8f5c28737, independently read back. CI [{"id":46896855242,"status":"in_progress","conclusion":null}] not yet confirmed. NEXT verify exact CI and standard toggle test log; if PASS, record scoped completion and continue approved category 3/4 final audit. No runtime, schema, actual user data, PRIVATE or merge changes. No known unsaved source.
