@@ -3024,6 +3024,7 @@ mod decision_mismatch_persistence_tests {
     fn memory_db() -> Connection {
         let db=Connection::open_in_memory().expect("isolated SQLite test database");
         db.execute_batch("
+            CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
             CREATE TABLE sessions(session_id TEXT PRIMARY KEY, status TEXT NOT NULL);
             CREATE TABLE custom_field_definitions(field_id TEXT PRIMARY KEY,stage TEXT NOT NULL,field_type TEXT NOT NULL,label TEXT NOT NULL,help_text TEXT NOT NULL DEFAULT '',is_required INTEGER NOT NULL DEFAULT 0,is_active INTEGER NOT NULL DEFAULT 1,display_order INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE custom_field_value_events(event_id TEXT PRIMARY KEY,field_id TEXT,owner_stage TEXT,owner_id TEXT,value_type TEXT,text_value TEXT,number_value REAL,boolean_value INTEGER,date_value TEXT,recorded_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -3051,6 +3052,23 @@ mod decision_mismatch_persistence_tests {
             reason_note:None,decision_quality:None,decision_quality_note:None,
             plan_mismatch_reason:reason.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn candidate_decision_standard_requirements_block_insert_but_not_independent_decision() {
+        let db=memory_db();
+        db.execute("INSERT INTO app_settings VALUES('field_requirement_overrides_v1',?1)",[r#"{"decision.note":true,"decision.quality":true}"#]).unwrap();
+        let mut candidate=input("NO_TRADE",None,None);
+        assert!(create_candidate_decision(&db,input("NO_TRADE",None,None)).is_err());
+        candidate.decision_quality=Some("UNCLEAR".into());
+        candidate.reason_note=Some("  ".into());
+        assert!(create_candidate_decision(&db,input("NO_TRADE",None,None)).is_err());
+        assert_eq!(db.query_row("SELECT count(*) FROM candidate_decisions",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        candidate.reason_note=Some("No confirmation".into());
+        assert!(create_candidate_decision(&db,candidate).is_ok());
+        let mut independent=input("NO_TRADE",None,None);
+        independent.candidate_id=None;
+        assert!(create_candidate_decision(&db,independent).is_ok());
     }
 
     #[test]
