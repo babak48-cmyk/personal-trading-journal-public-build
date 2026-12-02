@@ -29,7 +29,7 @@ describe('Package A cross-stage delivery gate',()=>{
       expect(report.find(x=>x.id===id)?.status).toBe('PROTECTED');
     }
     // Mistakes are exception-based; absence of a mistake is a valid review.
-    expect(report.find(x=>x.id==='review.mistakes')?.status).toBe('CONNECTED');
+    expect(report.find(x=>x.id==='review.mistakes')?.status).toBe('VISIBILITY_ONLY');
     expect(isUserRequired('review.mistakes',{'review.mistakes':true})).toBe(false);
     // Setup definition fields are always visible/protected even when their
     // label, help and within-Setup order are user-adjustable. No hide/required toggles.
