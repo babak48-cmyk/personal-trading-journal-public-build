@@ -809,6 +809,7 @@ pub fn add_live_candidate(conn: &mut Connection, input: AddLiveCandidateInput) -
     let (instrument_id,status):(String,String)=tx.query_row("SELECT instrument_id,status FROM sessions WHERE session_id=?1",[&input.session_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
     if status != "ACTIVE" { return Err(AppError::Validation("live zones can only be added to an active session".into())); }
     ensure_new_zone_standard_fields(&tx,&input.candidate)?;
+    ensure_scoped_standard_fields(&tx,&[("planRevision.evidence",required_text_present(input.new_evidence_summary.as_deref()))])?;
     let prev:(String,i64,String,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>)=tx.query_row(
         "SELECT revision_id,revision_number,COALESCE(initial_bias,'UNKNOWN'),market_posture,main_scenario,alternative_scenario,expected_context_json,scenario_invalidation,things_not_to_do_json FROM session_plan_revisions WHERE session_id=?1 ORDER BY revision_number DESC LIMIT 1",
         [&input.session_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?)))?;
@@ -834,7 +835,13 @@ pub fn add_evidence_observation(conn:&Connection,input:EvidenceObservationInput)
     if let Some(ref cid)=input.candidate_id {
         let owner_session:String=conn.query_row("SELECT session_id FROM candidates WHERE candidate_id=?1",[cid],|r|r.get(0))?;
         if owner_session!=input.session_id { return Err(AppError::Validation("candidate does not belong to session".into())); }
+        ensure_scoped_standard_fields(conn,&[
+            ("evidence.direction",matches!(input.direction.as_deref(),Some("NEUTRAL"|"BUY"|"SELL"))),
+            ("evidence.price",input.price.is_some()),
+            ("evidence.note",required_text_present(input.note.as_deref())),
+        ])?;
     }
+    if input.price.is_some_and(|p|!p.is_finite()){return Err(AppError::Validation("invalid observed price".into()));}
     let exists:i64=conn.query_row("SELECT COUNT(*) FROM evidence_types WHERE evidence_type_id=?1 AND active=1",[&input.evidence_type_id],|r|r.get(0))?;
     if exists==0 { return Err(AppError::Validation("unknown or inactive evidence type".into())); }
     let id=Uuid::new_v4().to_string(); let now=Utc::now().to_rfc3339();
@@ -882,6 +889,7 @@ pub fn create_plan_revision(conn: &mut Connection, input: CreatePlanRevisionInpu
     let tx=conn.transaction()?;
     let status:String=tx.query_row("SELECT status FROM sessions WHERE session_id=?1",[&input.session_id],|r|r.get(0))?;
     if status!="ACTIVE" { return Err(AppError::Validation("plan revisions require an active session".into())); }
+    ensure_scoped_standard_fields(&tx,&[("planRevision.evidence",required_text_present(input.new_evidence_summary.as_deref()))])?;
     let prev:(String,i64,String,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>)=tx.query_row(
         "SELECT revision_id,revision_number,COALESCE(initial_bias,'UNKNOWN'),market_posture,main_scenario,alternative_scenario,expected_context_json,scenario_invalidation,things_not_to_do_json FROM session_plan_revisions WHERE session_id=?1 ORDER BY revision_number DESC LIMIT 1",
         [&input.session_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?)))?;
@@ -1393,6 +1401,7 @@ pub fn create_trade_with_entry(conn:&mut Connection,input:CreateTradeExecutionIn
         [&input.decision_id], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
     )?;
     if decision_type!="TRADE" {return Err(AppError::Validation("only a TRADE decision can create an executed trade".into()));}
+    ensure_scoped_standard_fields(&tx,&[("trade.plannedTarget",input.planned_target_price.is_some())])?;
     let direction=direction.ok_or_else(||AppError::Validation("trade decision has no direction".into()))?;
     let existing:Option<String>=tx.query_row("SELECT trade_id FROM trades WHERE decision_id=?1",[&input.decision_id],|r|r.get(0)).optional()?;
     if existing.is_some(){return Err(AppError::Validation("this decision already has a trade".into()));}
@@ -1431,6 +1440,7 @@ pub fn add_trade_fill(conn:&mut Connection,input:AddTradeFillInput)->Result<Trad
     let tx=conn.transaction()?;
     let (session_id,direction,status):(String,String,String)=tx.query_row("SELECT session_id,direction,status FROM trades WHERE trade_id=?1",[&input.trade_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     if matches!(status.as_str(),"CLOSED"|"CANCELLED"){return Err(AppError::Validation("closed/cancelled trades cannot receive new fills".into()));}
+    ensure_scoped_standard_fields(&tx,&[("fill.reason",required_text_present(input.note.as_deref()))])?;
     let (tick_size,point_value)=instrument_spec_for_session(&tx,&session_id)?;
     if !price_tick_aligned(input.price,tick_size){return Err(AppError::Validation(format!("price must align to tick size {tick_size}")));}
     let (entry_qty,exit_qty):(f64,f64)=tx.query_row("SELECT COALESCE(SUM(CASE WHEN action='ENTRY' THEN quantity ELSE 0 END),0),COALESCE(SUM(CASE WHEN action='EXIT' THEN quantity ELSE 0 END),0) FROM execution_fills WHERE trade_id=?1",[&input.trade_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
@@ -1458,6 +1468,7 @@ pub fn move_trade_stop(conn:&mut Connection,input:MoveStopInput)->Result<TradeDe
     let tx=conn.transaction()?;
     let (session_id,direction,status):(String,String,String)=tx.query_row("SELECT session_id,direction,status FROM trades WHERE trade_id=?1",[&input.trade_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     if matches!(status.as_str(),"CLOSED"|"CANCELLED"){return Err(AppError::Validation("cannot move stop on a closed/cancelled trade".into()));}
+    ensure_scoped_standard_fields(&tx,&[("management.reason",required_text_present(input.reason.as_deref()))])?;
     let (tick_size,point_value)=instrument_spec_for_session(&tx,&session_id)?; if !price_tick_aligned(input.stop_price,tick_size){return Err(AppError::Validation(format!("stop must align to tick size {tick_size}")));}
     let ledger=trade_execution_ledger(&tx,&input.trade_id,&direction,point_value)?;
     let avg_entry=ledger.open_average_entry.ok_or_else(||AppError::Validation("cannot move stop without an open position".into()))?;
