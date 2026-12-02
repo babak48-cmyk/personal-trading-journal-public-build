@@ -1,3 +1,19 @@
+# PTJ-FM34-C5-EVIDENCE-ROLE-ACCESS-2026-12-03
+
+**Authority:** User-approved continuation of Category 5 after Category 3/4 targeted reconciliation. PUBLIC-only development branch `feature/ptj-c-transfer-integrity-2026-11-23`, PR #17; no merge or PRIVATE write.
+
+**Implementation:** Started at independently verified source `b022627eaddb3644023b6bae0275405a22fc864f`, prior exact CI `46992601339` SUCCESS. The backend `EvidenceObservationInput` already supports eight canonical roles, whereas the Quick/Detailed capture dropdown exposed five. Source `04767eef4625aa5e227d93115bd1d41913e48b1f` adds the three missing Detailed roles `LEVEL_SOURCE`, `MANAGEMENT_SIGNAL`, `EXIT_SIGNAL`; Quick continues to show a previously selected advanced role rather than silently disguising it. A focused frontend regression covers Detailed eligibility, Quick compactness and retained selection. Files: `app/src/App.tsx`, `app/src/evidenceValidation.ts`, `app/src/evidenceValidation.test.ts`. All three updated blobs read back independently; branch comparison confirms exactly three commits ahead of previous HEAD and no unrelated changed paths.
+
+**Verification:** Source persistence/read-back VERIFIED. New exact-source GitHub CI run `46996705635` was IN_PROGRESS at checkpoint preparation; do not mark frontend/Rust/package SUCCESS until independently checked. Installed Windows and user acceptance NOT RUN. No migration, application database change, backup operation, installer installation, merge or PRIVATE write. A CI-generated package, if successful, is not a reason for another intermediate DEMO install.
+
+**Categories 3/4 reconciliation:** The actual Field Manager inventory has genuine per-stage visibility/placement and text/order bindings, with protected historical execution stages and seven supported custom capture stages. Approved Stage Prompts and Default Values scope remains NOT YET VERIFIED from the governing newer addenda; do not invent or classify as implemented. Existing Windows scoped PASS in preceding checkpoints remains intact. Category 3/4 PARTIAL. Safe isolated upgrade rollback and scoped Windows subchecks remain OPEN.
+
+**Category 5:** This fixes one identified role-access gap; does not close the approved Evidence/Decision lifecycle, roles, timestamping or repeated decisions generally. Existing Evidence saved-label/UUID repair remains Windows-untested. No inference of observed evidence, no role changes to saved rows.
+
+**EXACT NEXT AUTHORIZED ACTION:** Check exact CI `46996705635` and address any failure on the authorized PUBLIC feature branch. Inspect only remaining Category 3/4 approved prompt/default contract and actual eligible connections, complete material open binding gaps safely; then continue coherent Category 5 Evidence/Decision capture/traceability enhancements. Preserve all previously accepted tests; bundle new Windows checks into one isolated DEMO later. No merge, PRIVATE write, production data/migration or destructive rollback.
+
+---
+
 # PTJ-MASTER-HANDOFF-FM34-WINDOWS-C5-RESUME-2026-12-03
 
 ## Verified resume point
