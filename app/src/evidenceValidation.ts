@@ -52,3 +52,10 @@ export function showAdvancedEvidenceRole(
 ):boolean {
   return !quickMode || selectedRole===advancedRole;
 }
+
+/** Historical capture labels win over mutable catalog names. Inactive or missing
+ * choices remain legible but never become eligible for a fresh capture. */
+export function evidenceSelectionDisplay(id:string,catalog:readonly {evidence_type_id:string;label:string;active?:boolean}[],savedLabel?:string){
+  const item=catalog.find(entry=>entry.evidence_type_id===id);
+  return {label:savedLabel?.trim()?savedLabel:item?.label?.trim()?item.label:'Unavailable evidence type',available:!!item&&item.active!==false};
+}

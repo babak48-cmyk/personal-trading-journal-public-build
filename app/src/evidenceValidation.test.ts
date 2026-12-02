@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evidenceRequiredIssues, evidenceSelectionIssues, showAdvancedEvidenceRole } from './evidenceValidation';
+import { evidenceRequiredIssues, evidenceSelectionIssues, showAdvancedEvidenceRole, evidenceSelectionDisplay } from './evidenceValidation';
 
 describe('atomic Evidence capture required-field checks', () => {
   it('keeps both observation details optional by default', () => {
@@ -80,5 +80,21 @@ describe('Evidence classification survives Quick and Detailed view switches',()=
     expect(showAdvancedEvidenceRole(true,'ENTRY_CONFIRMATION','INVALIDATION')).toBe(false);
     expect(showAdvancedEvidenceRole(true,'INVALIDATION','INVALIDATION')).toBe(true);
     expect(showAdvancedEvidenceRole(true,'INVALIDATION','ENTRY_CONFIRMATION')).toBe(false);
+  });
+});
+
+describe('Evidence selection readable identity across catalog changes',()=>{
+  const id='0a8b0fd2-e510-45a5-9e09-e45045c6b3ab';
+  const inactive=[{evidence_type_id:id,label:'Test Evidence D',active:false}];
+  it('keeps the captured historical name rather than a renamed inactive catalog label',()=>{
+    expect(evidenceSelectionDisplay(id,inactive,'Test Evidence C')).toEqual({label:'Test Evidence C',available:false});
+  });
+  it('shows a readable inactive draft name while fresh capture remains blocked',()=>{
+    expect(evidenceSelectionDisplay(id,inactive)).toEqual({label:'Test Evidence D',available:false});
+    expect(evidenceSelectionIssues([id],[])).toHaveLength(1);
+  });
+  it('never falls back to a raw UUID and restores eligibility when reactivated',()=>{
+    expect(evidenceSelectionDisplay(id,[])).toEqual({label:'Unavailable evidence type',available:false});
+    expect(evidenceSelectionDisplay(id,[{...inactive[0],active:true}])).toEqual({label:'Test Evidence D',available:true});
   });
 });
