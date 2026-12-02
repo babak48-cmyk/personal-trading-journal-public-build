@@ -1,3 +1,4 @@
+import {observationTimestamp} from './decisionAssessment';
 import type {DecisionReviewEvent} from './services/localApi';
 export type ReviewDraft={validity:''|'VALID'|'INVALID'|'UNKNOWN';reason:string;context:string;at:string;offset:string;evidence:string[];pending:{base:string|null;receipt:DecisionReviewEvent|null}|null};
 const nullable=(x:unknown)=>x===null||typeof x==='string';
@@ -25,8 +26,15 @@ export function reviewDraftPresentation(d:ReviewInputs){
  return {reason:!!(d.validity||d.reason),clock:!!(d.context.trim()||d.at||d.offset)};
 }
 export function reviewDraftConflict(d:ReviewInputs):{field:'reason'|'context';message:string}|null{
- if(!d.validity&&d.reason.trim())return {field:'reason',message:'Choose a validity assessment or explicitly clear the retained assessment reason.'};
+ if(!d.validity&&d.reason)return {field:'reason',message:'Choose a validity assessment or explicitly clear the retained assessment reason.'};
  if((d.validity==='VALID'||d.validity==='INVALID')&&!d.reason.trim())return {field:'reason',message:'Enter the required assessment reason.'};
  if(!d.context.trim()&&(d.at||d.offset))return {field:'context',message:'Enter observed market context or explicitly clear both retained time inputs.'};
  return null;
+}
+
+/** Validate the local clock and explicit offset separately for actionable focus. */
+export function reviewObservation(d:Pick<ReviewDraft,'at'|'offset'>,now:number):{observedAt:string|null;issue:{field:'clock'|'offset';message:string}|null}{
+ if(!d.at&&!d.offset)return {observedAt:null,issue:null};
+ try{if(!d.at)throw Error('Enter observation date/time or clear the UTC offset.');observationTimestamp(d.at,'+00:00');}catch(e){return {observedAt:null,issue:{field:'clock',message:String(e)}};}
+ try{const observedAt=observationTimestamp(d.at,d.offset);if(observedAt&&Date.parse(observedAt)>now)return {observedAt:null,issue:{field:'clock',message:'Observation cannot be in the future.'}};return {observedAt,issue:null};}catch(e){return {observedAt:null,issue:{field:'offset',message:String(e)}};}
 }

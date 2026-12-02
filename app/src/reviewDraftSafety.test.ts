@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {journalDraftKey,hasJournalDrafts,parseReviewDraft,reviewDraftPresentation,reviewDraftConflict,type ReviewDraft} from './reviewDraftSafety';
+import {journalDraftKey,hasJournalDrafts,parseReviewDraft,reviewDraftPresentation,reviewDraftConflict,reviewObservation,type ReviewDraft} from './reviewDraftSafety';
 const receipt={review_event_id:'r1',decision_id:'d1',recorded_at_utc:'2026-11-29T01:00:00Z',actor:'USER',validity:'VALID' as const,validity_reason:'Rules met',observed_context:null,observed_at:null,evidence_ids:['e1'],based_on_event_id:null};
 const draft:ReviewDraft={validity:'VALID',reason:'Rules met',context:'',at:'',offset:'',evidence:['e1'],pending:{base:null,receipt}};
 describe('database scoped journal drafts',()=>{
@@ -38,4 +38,16 @@ describe('independent review retained dependent inputs',()=>{
    expect(reviewDraftConflict({...d,at:'',offset:''})).toBeNull();
   }
  });
+});
+
+it('routes invalid or incomplete observation clocks and offsets without guessing timezone',()=>{
+ const now=Date.parse('2026-12-02T00:00:00Z');
+ expect(reviewObservation({at:'',offset:''},now)).toEqual({observedAt:null,issue:null});
+ expect(reviewObservation({at:'',offset:'+11:00'},now).issue?.field).toBe('clock');
+ expect(reviewObservation({at:'2026-11-30T12:00',offset:''},now).issue?.field).toBe('offset');
+ expect(reviewObservation({at:'2026-02-30T12:00',offset:'+11:00'},now).issue?.field).toBe('clock');
+ expect(reviewObservation({at:'2026-11-30T12:00',offset:'+14:30'},now).issue?.field).toBe('offset');
+ expect(reviewObservation({at:'2026-12-03T12:00',offset:'+11:00'},now).issue?.field).toBe('clock');
+ expect(reviewObservation({at:'2026-11-30T12:00',offset:'+11:00'},now)).toEqual({observedAt:'2026-11-30T12:00:00+11:00',issue:null});
+ expect(reviewDraftConflict({...draft,validity:'',reason:' '} )?.field).toBe('reason');
 });
