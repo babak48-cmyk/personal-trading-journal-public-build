@@ -1697,6 +1697,40 @@ fn validate_review_input(input:&SaveTradeReviewInput)->Result<(),AppError>{
     Ok(())
 }
 
+fn ensure_required_trade_review_fields(conn:&Connection,input:&SaveTradeReviewInput)->Result<(),AppError>{
+    let overrides=crate::db::setting(conn,"field_requirement_overrides_v1")?.unwrap_or_else(||"{}".into());
+    let map:serde_json::Value=serde_json::from_str(&overrides)
+        .map_err(|_|AppError::Validation("invalid saved field requirement settings".into()))?;
+    let rules=map.as_object().ok_or_else(||AppError::Validation("invalid saved field requirement settings".into()))?;
+    let present=|v:Option<&str>|v.is_some_and(|v|!v.trim().is_empty());
+    let fields=[
+        ("review.decisionQuality",present(input.decision_quality.as_deref())),
+        ("review.executionQuality",present(input.execution_quality.as_deref())),
+        ("review.managementQuality",present(input.management_quality.as_deref())),
+        ("review.exitReason",present(input.exit_reason_code.as_deref())),
+        ("review.exitNote",present(input.exit_reason_note.as_deref())),
+        ("review.note",present(input.note.as_deref())),
+        ("psychology.emotionAffected",input.emotion_affected.is_some()),
+        ("psychology.intensity",input.emotion_affected!=Some(true)||input.psychology_intensity.is_some()),
+    ];
+    for (field,answered) in fields {
+        if rules.get(field).and_then(|v|v.as_bool())==Some(true)&&!answered{
+            return Err(AppError::Validation(format!("Complete required field: {field}")));
+        }
+    }
+    if let Some(check)=get_trade_rule_check(conn,&input.trade_id)? {
+        if check.any_violation {
+            if check.violated_rule_version_ids.is_empty(){
+                return Err(AppError::Validation("Complete required field: rule.violatedIds".into()));
+            }
+            if rules.get("rule.note").and_then(|v|v.as_bool())==Some(true)&&!present(check.note.as_deref()){
+                return Err(AppError::Validation("Complete required field: rule.note".into()));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn save_trade_review(conn:&mut Connection,input:SaveTradeReviewInput)->Result<TradeReviewDto,AppError>{
     validate_review_input(&input)?;
     seed_mistake_types(conn)?;
@@ -1705,7 +1739,7 @@ pub fn save_trade_review(conn:&mut Connection,input:SaveTradeReviewInput)->Resul
     if trade_status!="CLOSED" && input.finalize==Some(true) {return Err(AppError::Validation("only a closed trade can finalize post-trade review".into()));}
     let existing:Option<(String,String)>=tx.query_row("SELECT review_id,status FROM trade_reviews WHERE trade_id=?1",[&input.trade_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
     if let Some((_,status))=&existing { if status=="COMPLETED" {return Err(AppError::Validation("completed trade review is immutable".into()));} }
-    if input.finalize==Some(true) { for stage in ["trade","post-trade-review"] { crate::custom_fields::ensure_required_values(&tx,stage,Some(&input.trade_id))?; } }
+    if input.finalize==Some(true) { ensure_required_trade_review_fields(&tx,&input)?; for stage in ["trade","post-trade-review"] { crate::custom_fields::ensure_required_values(&tx,stage,Some(&input.trade_id))?; } }
     let now=Utc::now().to_rfc3339();
     let review_id=existing.as_ref().map(|x|x.0.clone()).unwrap_or_else(||Uuid::new_v4().to_string());
     let status=if input.finalize==Some(true){"COMPLETED"}else{"DRAFT"};
@@ -4159,5 +4193,36 @@ mod scoped_session_review_required_tests {
         input.finalize=Some(false);
         // Draft persistence never invokes the finalization guard.
         assert_ne!(input.finalize,Some(true));
+    }
+}
+
+#[cfg(test)]
+mod scoped_trade_review_required_tests {
+    use super::*;
+    #[test]
+    fn required_review_respects_exception_scope_and_false_answer(){
+        let conn=Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+          CREATE TABLE trade_rule_checks(trade_rule_check_id TEXT,trade_id TEXT,checked_at TEXT,any_violation INTEGER,note TEXT);
+          CREATE TABLE rule_assessments(rule_version_id TEXT,trade_id TEXT,result TEXT);
+          INSERT INTO app_settings VALUES('field_requirement_overrides_v1','{\"review.note\":true,\"psychology.emotionAffected\":true,\"psychology.intensity\":true,\"rule.note\":true}');").unwrap();
+        let mut input=SaveTradeReviewInput{trade_id:"t".into(),decision_quality:None,execution_quality:None,management_quality:None,exit_reason_code:None,exit_reason_note:None,emotion_affected:None,psychology_state:None,psychology_intensity:None,psychology_stage:None,mistake_type_ids:vec![],note:Some(" ".into()),finalize:Some(true)};
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_err());
+        input.note=Some("Reviewed".into());
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_err());
+        input.emotion_affected=Some(false);
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_ok());
+        input.emotion_affected=Some(true);
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_err());
+        input.psychology_intensity=Some(3);
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_ok());
+        conn.execute_batch("INSERT INTO trade_rule_checks VALUES('r','t','now',1,NULL);").unwrap();
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_err());
+        conn.execute_batch("INSERT INTO rule_assessments VALUES('v','t','VIOLATED');").unwrap();
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_err());
+        conn.execute_batch("UPDATE trade_rule_checks SET note='Reason';").unwrap();
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_ok());
+        conn.execute_batch("UPDATE trade_rule_checks SET any_violation=0,note=NULL;").unwrap();
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_ok());
     }
 }
