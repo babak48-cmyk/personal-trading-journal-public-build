@@ -19,3 +19,14 @@ export function hasJournalDrafts(storage:Pick<Storage,'length'|'key'>,databasePa
  for(let i=0;i<storage.length;i++){const key=storage.key(i);if(key?.startsWith(prefix)||key?.startsWith('ptj.contextDraft.v1:'))return true;}
  return false;
 }
+
+type ReviewInputs=Pick<ReviewDraft,'validity'|'reason'|'context'|'at'|'offset'>;
+export function reviewDraftPresentation(d:ReviewInputs){
+ return {reason:!!(d.validity||d.reason),clock:!!(d.context.trim()||d.at||d.offset)};
+}
+export function reviewDraftConflict(d:ReviewInputs):{field:'reason'|'context';message:string}|null{
+ if(!d.validity&&d.reason.trim())return {field:'reason',message:'Choose a validity assessment or explicitly clear the retained assessment reason.'};
+ if((d.validity==='VALID'||d.validity==='INVALID')&&!d.reason.trim())return {field:'reason',message:'Enter the required assessment reason.'};
+ if(!d.context.trim()&&(d.at||d.offset))return {field:'context',message:'Enter observed market context or explicitly clear both retained time inputs.'};
+ return null;
+}

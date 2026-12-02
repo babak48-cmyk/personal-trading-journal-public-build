@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {journalDraftKey,hasJournalDrafts,parseReviewDraft,type ReviewDraft} from './reviewDraftSafety';
+import {journalDraftKey,hasJournalDrafts,parseReviewDraft,reviewDraftPresentation,reviewDraftConflict,type ReviewDraft} from './reviewDraftSafety';
 const receipt={review_event_id:'r1',decision_id:'d1',recorded_at_utc:'2026-11-29T01:00:00Z',actor:'USER',validity:'VALID' as const,validity_reason:'Rules met',observed_context:null,observed_at:null,evidence_ids:['e1'],based_on_event_id:null};
 const draft:ReviewDraft={validity:'VALID',reason:'Rules met',context:'',at:'',offset:'',evidence:['e1'],pending:{base:null,receipt}};
 describe('database scoped journal drafts',()=>{
@@ -19,5 +19,23 @@ describe('database scoped journal drafts',()=>{
   expect(()=>parseReviewDraft(JSON.stringify(draft),'d2')).toThrow();
   expect(()=>parseReviewDraft(JSON.stringify({...draft,pending:{base:'wrong',receipt}}),'d1')).toThrow();
   expect(()=>parseReviewDraft(JSON.stringify({...draft,evidence:[42]}),'d1')).toThrow();
+ });
+});
+
+describe('independent review retained dependent inputs',()=>{
+ it('keeps reason editable and blocks omission after validity is cleared',()=>{
+  const d={...draft,validity:'' as const};
+  expect(reviewDraftPresentation(d).reason).toBe(true);
+  expect(reviewDraftConflict(d)?.field).toBe('reason');
+  expect(reviewDraftConflict({...d,reason:''})).toBeNull();
+  expect(reviewDraftConflict({...d,validity:'VALID',reason:''})?.field).toBe('reason');
+ });
+ it('keeps clock and offset editable after context is cleared',()=>{
+  for(const time of [{at:'2026-11-29T01:00',offset:''},{at:'',offset:'+11:00'},{at:'2026-11-29T01:00',offset:'+11:00'}]){
+   const d={...draft,...time,context:''};
+   expect(reviewDraftPresentation(d).clock).toBe(true);
+   expect(reviewDraftConflict(d)?.field).toBe('context');
+   expect(reviewDraftConflict({...d,at:'',offset:''})).toBeNull();
+  }
  });
 });
