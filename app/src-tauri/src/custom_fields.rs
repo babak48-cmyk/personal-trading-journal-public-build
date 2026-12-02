@@ -1178,3 +1178,28 @@ mod native_catalog_label_tests{
         assert_eq!(crate::db::integrity_check(&db).unwrap(),"ok");
     }
 }
+
+#[cfg(test)]
+mod custom_requirement_switch_tests {
+    use super::*;
+    #[test]
+    fn custom_required_optional_switch_preserves_existing_answers_and_scopes(){
+        let mut db=Connection::open_in_memory().unwrap();
+        crate::db::migrate(&db).unwrap();
+        db.execute_batch("INSERT INTO workspaces(workspace_id,name,created_at) VALUES('switch-w','Synthetic','now'); INSERT INTO instruments(instrument_id,workspace_id,symbol,tick_size,point_value) VALUES('switch-i','switch-w','ES',0.25,50); INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at) VALUES('switch-s','switch-w','switch-i','2026-11-23','DEMO','now','DRAFT','now','now');").unwrap();
+        create_custom_field(&mut db,&CustomFieldDefinitionInput{field_id:"switch-number".into(),stage:"session".into(),field_type:"NUMBER".into(),label:"Number".into(),help_text:String::new(),required:false,display_order:0}).unwrap();
+        assert!(ensure_required_values(&db,"session",Some("switch-s")).is_ok());
+        edit_custom_field(&mut db,"switch-number","Number","",true,true,0).unwrap();
+        assert!(ensure_required_values(&db,"session",Some("switch-s")).is_err());
+        assert!(ensure_required_values(&db,"premarket-plan",Some("switch-s")).is_ok());
+        edit_custom_field(&mut db,"switch-number","Number","",false,true,0).unwrap();
+        assert!(ensure_required_values(&db,"session",Some("switch-s")).is_ok());
+        record_typed_value(&mut db,&TypedValueInput{event_id:"switch-answer".into(),field_id:"switch-number".into(),owner_stage:"session".into(),owner_id:"switch-s".into(),text_value:None,number_value:Some(0.0),boolean_value:None,date_value:None}).unwrap();
+        let before=read_typed_history(&db,"session","switch-s","switch-number").unwrap();
+        edit_custom_field(&mut db,"switch-number","Number","",true,true,0).unwrap();
+        assert!(ensure_required_values(&db,"session",Some("switch-s")).is_ok());
+        edit_custom_field(&mut db,"switch-number","Number","",false,true,0).unwrap();
+        assert_eq!(read_typed_history(&db,"session","switch-s","switch-number").unwrap(),before);
+        assert_eq!(crate::db::integrity_check(&db).unwrap(),"ok");
+    }
+}
