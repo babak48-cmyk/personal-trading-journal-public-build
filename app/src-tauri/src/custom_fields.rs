@@ -1063,3 +1063,52 @@ mod custom_order_transaction_tests {
         assert_eq!(label,"Original historical label");
     }
 }
+
+/// Validate persisted required answers at the lifecycle boundary, not draft inputs.
+pub fn ensure_required_values(conn:&Connection,stage:&str,owner:Option<&str>)->Result<(),AppError>{
+    let fields=list_custom_fields(conn)?;
+    for f in fields.into_iter().filter(|f|f.active&&f.required&&f.stage==stage){
+        let id=owner.ok_or_else(||invalid("save a session review draft before completing required custom fields"))?;
+        let present=match f.field_type.as_str(){
+            "SINGLE_SELECT"|"MULTI_SELECT"=>read_current_selection(conn,stage,id,&f.field_id)?.is_some_and(|v|{
+                !v.event_id.is_empty()&&!v.options.is_empty()&&v.options.len()<=100
+                &&(f.field_type!="SINGLE_SELECT"||v.options.len()==1)
+                &&v.options.iter().enumerate().all(|(i,o)|!o.option_id.trim().is_empty()&&!o.label_at_selection.trim().is_empty()&&o.ordinal==i as i64)
+                &&v.options.iter().map(|o|&o.option_id).collect::<std::collections::HashSet<_>>().len()==v.options.len()
+            }),
+            "TEXT"|"NUMBER"|"BOOLEAN"|"DATE"=>read_current_typed_value(conn,stage,id,&f.field_id)?.is_some_and(|v|{
+                !v.event_id.is_empty()&&v.value_type==f.field_type&&match f.field_type.as_str(){
+                    "TEXT"=>v.text_value.is_some_and(|s|!s.trim().is_empty()&&s.len()<=4000&&!s.chars().any(char::is_control)),
+                    "NUMBER"=>v.number_value.is_some_and(|n|n.is_finite()),
+                    "BOOLEAN"=>v.boolean_value.is_some(),
+                    "DATE"=>v.date_value.is_some_and(|s|valid_calendar_date(&s)),
+                    _=>false
+                }
+            }),
+            _=>false
+        };
+        if !present{return Err(AppError::Validation(format!("required {stage} custom field missing: {}",f.label)));}
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod required_boundary_tests {
+    use super::*;
+    #[test]
+    fn required_values_are_stage_and_owner_scoped_and_preserve_zero_false(){
+        let db=Connection::open_in_memory().unwrap();
+        crate::db::migrate(&db).unwrap();
+        for stage in ["session","premarket-plan","candidate","zone","trade","post-trade-review","session-review"]{
+            db.execute("INSERT INTO custom_field_definitions(field_id,stage,field_type,label,is_required) VALUES(?1,?1,'NUMBER',?1,1)",[stage]).unwrap();
+            assert!(ensure_required_values(&db,stage,Some("owner")).is_err());
+            db.execute("INSERT INTO custom_field_value_events(event_id,field_id,owner_stage,owner_id,value_type,number_value) VALUES(?1,?1,?1,'owner','NUMBER',0)",[stage]).unwrap();
+            assert!(ensure_required_values(&db,stage,Some("owner")).is_ok());
+            assert!(ensure_required_values(&db,stage,Some("other")).is_err());
+        }
+        db.execute("INSERT INTO custom_field_definitions(field_id,stage,field_type,label,is_required) VALUES('bool','session','BOOLEAN','Boolean',1)",[]).unwrap();
+        db.execute("INSERT INTO custom_field_value_events(event_id,field_id,owner_stage,owner_id,value_type,boolean_value) VALUES('bool-event','bool','session','owner','BOOLEAN',0)",[]).unwrap();
+        assert!(ensure_required_values(&db,"session",Some("owner")).is_ok());
+        assert!(ensure_required_values(&db,"session-review",None).is_err());
+    }
+}

@@ -708,6 +708,7 @@ pub fn confirm_initial_plan(conn: &mut Connection, input: ConfirmInitialPlanInpu
     if status != "DRAFT" && status != "PLANNING" { return Err(AppError::Validation("initial plan can only be confirmed from draft/planning".into())); }
     let existing: i64 = tx.query_row("SELECT COUNT(*) FROM session_plan_revisions WHERE session_id=?1", [&input.session_id], |r| r.get(0))?;
     if existing != 0 { return Err(AppError::Validation("initial plan already exists".into())); }
+    for stage in ["session","premarket-plan"] { crate::custom_fields::ensure_required_values(&tx,stage,Some(&input.session_id))?; }
     let revision_id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let expected = serde_json::to_string(&input.expected_context)?;
@@ -977,6 +978,7 @@ pub fn create_candidate_decision(conn: &Connection, input: CreateCandidateDecisi
     let (candidate_revision_id, candidate_intent, trend_relationship) = if let Some(ref cid) = input.candidate_id {
         let owner_session: String = conn.query_row("SELECT session_id FROM candidates WHERE candidate_id=?1", [cid], |r| r.get(0))?;
         if owner_session != input.session_id { return Err(AppError::Validation("candidate does not belong to session".into())); }
+        for stage in ["candidate","zone"] { crate::custom_fields::ensure_required_values(conn,stage,Some(cid))?; }
         let row: (String,String,Option<String>) = conn.query_row(
             "SELECT candidate_revision_id,directional_intent,trend_relationship FROM candidate_revisions WHERE candidate_id=?1 ORDER BY revision_number DESC LIMIT 1",
             [cid], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
@@ -1703,6 +1705,7 @@ pub fn save_trade_review(conn:&mut Connection,input:SaveTradeReviewInput)->Resul
     if trade_status!="CLOSED" && input.finalize==Some(true) {return Err(AppError::Validation("only a closed trade can finalize post-trade review".into()));}
     let existing:Option<(String,String)>=tx.query_row("SELECT review_id,status FROM trade_reviews WHERE trade_id=?1",[&input.trade_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
     if let Some((_,status))=&existing { if status=="COMPLETED" {return Err(AppError::Validation("completed trade review is immutable".into()));} }
+    if input.finalize==Some(true) { for stage in ["trade","post-trade-review"] { crate::custom_fields::ensure_required_values(&tx,stage,Some(&input.trade_id))?; } }
     let now=Utc::now().to_rfc3339();
     let review_id=existing.as_ref().map(|x|x.0.clone()).unwrap_or_else(||Uuid::new_v4().to_string());
     let status=if input.finalize==Some(true){"COMPLETED"}else{"DRAFT"};
@@ -1921,42 +1924,7 @@ pub fn save_session_review(conn:&mut Connection,input:SaveSessionReviewInput)->R
     }
     let existing:Option<(String,String)>=tx.query_row("SELECT review_id,status FROM session_reviews WHERE session_id=?1",[&input.session_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
     if let Some((_,s))=&existing {if s=="COMPLETED" {return Err(AppError::Validation("completed session review is immutable".into()));}}
-    if input.finalize==Some(true) {
-        // Enforce custom-field completion at the persistence boundary too, not only in React.
-        // A review_id must already exist to allow custom events to be attached to it.
-        let mut query=tx.prepare(
-            "SELECT field_id,field_type,label FROM custom_field_definitions WHERE stage='session-review' AND is_required=1 AND is_active=1 ORDER BY display_order,field_id"
-        )?;
-        let required=query.query_map([],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?
-            .collect::<Result<Vec<_>,_>>()?;
-        drop(query);
-        if !required.is_empty() && existing.is_none() {
-            return Err(AppError::Validation("save a session review draft before completing required custom fields".into()));
-        }
-        if let Some((review_id,_))=&existing {
-            for (field_id,field_type,label) in required {
-                let present=match field_type.as_str() {
-                    "SINGLE_SELECT" | "MULTI_SELECT" =>
-                        crate::custom_fields::read_current_selection(&tx,"session-review",review_id,&field_id)?
-                            .is_some_and(|value|!value.options.is_empty()),
-                    "TEXT" | "NUMBER" | "BOOLEAN" | "DATE" => {
-                        let value=crate::custom_fields::read_current_typed_value(&tx,"session-review",review_id,&field_id)?;
-                        value.is_some_and(|v|match field_type.as_str(){
-                            "TEXT"=>v.text_value.is_some_and(|s|!s.trim().is_empty()),
-                            "NUMBER"=>v.number_value.is_some_and(|n|n.is_finite()),
-                            "BOOLEAN"=>v.boolean_value.is_some(),
-                            "DATE"=>v.date_value.is_some_and(|s|!s.trim().is_empty()),
-                            _=>false
-                        })
-                    },
-                    _=>false
-                };
-                if !present {
-                    return Err(AppError::Validation(format!("required Session Review custom field missing: {label}")));
-                }
-            }
-        }
-    }
+    if input.finalize==Some(true) { crate::custom_fields::ensure_required_values(&tx,"session-review",existing.as_ref().map(|x|x.0.as_str()))?; }
     let now=Utc::now().to_rfc3339(); let review_id=existing.as_ref().map(|x|x.0.clone()).unwrap_or_else(||Uuid::new_v4().to_string());
     let review_status=if input.finalize==Some(true){"COMPLETED"}else{"DRAFT"}; let completed=if review_status=="COMPLETED"{Some(now.clone())}else{None};
     if existing.is_some(){
