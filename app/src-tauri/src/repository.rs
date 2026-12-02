@@ -2922,6 +2922,8 @@ mod decision_mismatch_persistence_tests {
         let db=Connection::open_in_memory().expect("isolated SQLite test database");
         db.execute_batch("
             CREATE TABLE sessions(session_id TEXT PRIMARY KEY, status TEXT NOT NULL);
+            CREATE TABLE custom_field_definitions(field_id TEXT PRIMARY KEY,stage TEXT NOT NULL,field_type TEXT NOT NULL,label TEXT NOT NULL,help_text TEXT NOT NULL DEFAULT '',is_required INTEGER NOT NULL DEFAULT 0,is_active INTEGER NOT NULL DEFAULT 1,display_order INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE custom_field_value_events(event_id TEXT PRIMARY KEY,field_id TEXT,owner_stage TEXT,owner_id TEXT,value_type TEXT,text_value TEXT,number_value REAL,boolean_value INTEGER,date_value TEXT,recorded_at TEXT DEFAULT CURRENT_TIMESTAMP);
             CREATE TABLE candidates(candidate_id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
             CREATE TABLE session_plan_revisions(session_id TEXT,revision_id TEXT,revision_number INTEGER);
             CREATE TABLE candidate_revisions(candidate_id TEXT,candidate_revision_id TEXT,revision_number INTEGER,directional_intent TEXT,trend_relationship TEXT);
@@ -2946,6 +2948,16 @@ mod decision_mismatch_persistence_tests {
             reason_note:None,decision_quality:None,decision_quality_note:None,
             plan_mismatch_reason:reason.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn candidate_decision_requires_saved_custom_value_before_insert() {
+        let db=memory_db();
+        db.execute("INSERT INTO custom_field_definitions(field_id,stage,field_type,label,is_required) VALUES('context','zone','TEXT','Context',1)",[]).unwrap();
+        assert!(create_candidate_decision(&db,input("NO_TRADE",None,None)).is_err());
+        assert_eq!(db.query_row("SELECT count(*) FROM candidate_decisions",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        db.execute("INSERT INTO custom_field_value_events(event_id,field_id,owner_stage,owner_id,value_type,text_value) VALUES('answer','context','zone','zone1','TEXT','Observed context')",[]).unwrap();
+        assert!(create_candidate_decision(&db,input("NO_TRADE",None,None)).is_ok());
     }
 
     #[test]
