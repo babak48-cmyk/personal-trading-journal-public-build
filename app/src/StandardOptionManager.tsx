@@ -22,10 +22,10 @@ export function StandardOptionManager({ onChanged }: { onChanged: () => Promise<
 
   useEffect(() => {
     let current = true;
-    localApi.listStandardOptions(catalog).then(items => {
+    readStandardOptionState(() => localApi.listStandardOptions(catalog), onChanged).then(items => {
       if (current) setRows(items);
     }).catch(reason => {
-      if (current) { setError(true); setNotice(String(reason)); }
+      if (current) { setRows(null); setError(true); setNotice(String(reason)); }
     });
     return () => { current = false; };
   }, [catalog, refresh]);
@@ -55,8 +55,7 @@ export function StandardOptionManager({ onChanged }: { onChanged: () => Promise<
       // A rejected transport response can also follow a committed native write.
       // Reconcile both the catalog and capture choices before permitting another edit.
       try {
-        const current = await localApi.listStandardOptions(catalog);
-        await onChanged();
+        const current = await readStandardOptionState(() => localApi.listStandardOptions(catalog), onChanged);
         setRows(current);
       } catch {
         setRows(null);
@@ -137,4 +136,11 @@ export function groupOrderedOptions<T>(items: readonly T[], groupOf: (item: T) =
     else groups.push([group, [item]]);
   }
   return groups;
+}
+
+/** A refreshed admin catalog must not unlock editing while capture choices are stale. */
+export async function readStandardOptionState<T>(read:()=>Promise<T>,refreshCapture:()=>Promise<void>):Promise<T>{
+  const items=await read();
+  await refreshCapture();
+  return items;
 }
