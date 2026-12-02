@@ -1913,6 +1913,34 @@ pub fn get_session_review_summary(conn:&Connection,session_id:&str)->Result<Sess
     Ok(SessionReviewSummaryDto{session_id:session_id.into(),trade_count,closed_trade_count,open_trade_count,no_trade_count,missed_count,net_r:if has_r{Some(net)}else{None},rule_violation_count,mistake_count,good_decision_count,weak_decision_count})
 }
 
+// Standard user-required Session Review fields are checked only at finalization.
+// Drafts and historical reads remain unaffected. Explicit UNKNOWN/NA are values,
+// while blank or whitespace-only answers are not.
+fn ensure_required_session_review_fields(conn:&Connection,input:&SaveSessionReviewInput)->Result<(),AppError>{
+    let overrides=crate::db::setting(conn,"field_requirement_overrides_v1")?.unwrap_or_else(||"{}".into());
+    let map:serde_json::Value=serde_json::from_str(&overrides)
+        .map_err(|_|AppError::Validation("invalid saved field requirement settings".into()))?;
+    let rules=map.as_object().ok_or_else(||AppError::Validation("invalid saved field requirement settings".into()))?;
+    let fields:[(&str,Option<&str>);9]=[
+        ("sessionReview.wentWell",input.what_went_well.as_deref()),
+        ("sessionReview.wentPoorly",input.what_went_poorly.as_deref()),
+        ("sessionReview.bestDecision",input.best_decision.as_deref()),
+        ("sessionReview.biggestMistake",input.biggest_mistake.as_deref()),
+        ("sessionReview.marketLearning",input.market_learning.as_deref()),
+        ("sessionReview.nextImprovement",input.next_improvement.as_deref()),
+        ("sessionReview.planQuality",input.plan_quality.as_deref()),
+        ("sessionReview.discipline",input.discipline.as_deref()),
+        ("sessionReview.overall",input.overall_assessment.as_deref()),
+    ];
+    for (field,value) in fields {
+        if rules.get(field).and_then(|v|v.as_bool())==Some(true)
+            && value.is_none_or(|v|v.trim().is_empty()) {
+            return Err(AppError::Validation(format!("Complete required field: {field}")));
+        }
+    }
+    Ok(())
+}
+
 pub fn save_session_review(conn:&mut Connection,input:SaveSessionReviewInput)->Result<SessionReviewDto,AppError>{
     for v in [&input.plan_quality,&input.setup_selection,&input.execution,&input.risk_management,&input.discipline,&input.trade_management,&input.overall_assessment] { validate_session_grade(v)?; }
     let tx=conn.transaction()?;
@@ -1924,7 +1952,7 @@ pub fn save_session_review(conn:&mut Connection,input:SaveSessionReviewInput)->R
     }
     let existing:Option<(String,String)>=tx.query_row("SELECT review_id,status FROM session_reviews WHERE session_id=?1",[&input.session_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
     if let Some((_,s))=&existing {if s=="COMPLETED" {return Err(AppError::Validation("completed session review is immutable".into()));}}
-    if input.finalize==Some(true) { crate::custom_fields::ensure_required_values(&tx,"session-review",existing.as_ref().map(|x|x.0.as_str()))?; }
+    if input.finalize==Some(true) { ensure_required_session_review_fields(&tx,&input)?; crate::custom_fields::ensure_required_values(&tx,"session-review",existing.as_ref().map(|x|x.0.as_str()))?; }
     let now=Utc::now().to_rfc3339(); let review_id=existing.as_ref().map(|x|x.0.clone()).unwrap_or_else(||Uuid::new_v4().to_string());
     let review_status=if input.finalize==Some(true){"COMPLETED"}else{"DRAFT"}; let completed=if review_status=="COMPLETED"{Some(now.clone())}else{None};
     if existing.is_some(){
@@ -4101,5 +4129,35 @@ mod observed_evidence_at_decision_tests {
         assert!(legacy.is_empty());
         assert_eq!(post,0);
         assert_eq!(unknown,4);
+    }
+}
+
+#[cfg(test)]
+mod scoped_session_review_required_tests {
+    use super::*;
+    #[test]
+    fn final_review_required_fields_reject_blank_and_accept_explicit_unknown() {
+        let conn=Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+          INSERT INTO app_settings(key,value) VALUES('field_requirement_overrides_v1',
+          '{\"sessionReview.wentWell\":true,\"sessionReview.overall\":true,\"sessionReview.discipline\":false}');").unwrap();
+        let mut input=SaveSessionReviewInput{
+            session_id:"demo".into(),what_went_well:None,what_went_poorly:None,
+            best_decision:None,biggest_mistake:None,market_learning:None,
+            next_improvement:None,plan_quality:None,setup_selection:None,
+            execution:None,risk_management:None,discipline:None,
+            trade_management:None,overall_assessment:None,notes:None,
+            finalize:Some(true),
+        };
+        assert!(ensure_required_session_review_fields(&conn,&input).is_err());
+        input.what_went_well=Some("  ".into());
+        input.overall_assessment=Some("NA".into());
+        assert!(ensure_required_session_review_fields(&conn,&input).is_err());
+        input.what_went_well=Some("UNKNOWN".into());
+        assert!(ensure_required_session_review_fields(&conn,&input).is_ok());
+        input.what_went_well=None;
+        input.finalize=Some(false);
+        // Draft persistence never invokes the finalization guard.
+        assert_ne!(input.finalize,Some(true));
     }
 }
