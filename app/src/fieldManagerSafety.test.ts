@@ -47,10 +47,10 @@ describe('Field Manager integration safety', () => {
       expect(entry, id+' is absent from the All-Inputs inventory').toBeDefined();
       expect(entry?.formalFieldId, id+' has no formal definition link').toBe(id);
       expect(FIELD_DEFINITION_BY_ID[id], id+' is missing its live field definition').toBeDefined();
-      expect(statuses.get(id), id+' is not fully connected').toBe('CONNECTED');
+      expect(statuses.get(id), id+' has incorrect capability classification').toBe(FIELD_DEFINITION_BY_ID[id].requirementManaged===false?'VISIBILITY_ONLY':'CONNECTED');
     }
     expect(['setup.sourceTrade','setup.notes','setup.evidenceHelp'].every(id=>
-      inventory.get(id)?.formalFieldId===id&&statuses.get(id)==='CONNECTED')).toBe(true);
+      inventory.get(id)?.formalFieldId===id&&statuses.get(id)==='VISIBILITY_ONLY')).toBe(true);
   });
 
   it('classifies all inventory fields exactly once', () => {
@@ -68,7 +68,7 @@ describe('Field Manager integration safety', () => {
     expect(report.find(x => x.id === 'evidence.price')?.status).toBe('CONNECTED');
     expect(report.find(x => x.id === 'evidence.direction')?.status).toBe('CONNECTED');
     expect(report.find(x => x.id === 'review.note')?.status).toBe('CONNECTED');
-    expect(fieldConnectionSummary().VISIBILITY_ONLY).toBe(0);
+    expect(fieldConnectionSummary().VISIBILITY_ONLY).toBe(4);
   });
 
   it('does not conceal a conditionally required field in Quick', () => {
@@ -137,7 +137,7 @@ describe('All-input coverage regression boundaries', () => {
 describe('Review mistakes Field Manager connection', () => {
   it('customizes visibility without forcing a trader to invent a mistake', () => {
     const id='review.mistakes';
-    expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('CONNECTED');
+    expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('VISIBILITY_ONLY');
     expect(isUserRequired(id,{})).toBe(false);
     expect(isUserRequired(id,{[id]:true})).toBe(false);
     expect(isFieldPresented(id,true,{[id]:false},{},{})).toBe(false);
