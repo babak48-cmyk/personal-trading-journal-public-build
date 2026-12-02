@@ -573,6 +573,15 @@ mod isolated_transfer_tests {
            INSERT INTO trade_reviews(review_id,trade_id,status,created_at,updated_at,completed_at,decision_quality)
              VALUES ('review1','t1','COMPLETED','2026-11-22','2026-11-22','2026-11-22','C'),
                     ('review2','t2','COMPLETED','2026-11-22','2026-11-22','2026-11-22','A');
+           ALTER TABLE evidence_types DROP COLUMN original_label;
+           ALTER TABLE evidence_types DROP COLUMN display_order;
+           ALTER TABLE mistake_types DROP COLUMN original_label;
+           ALTER TABLE mistake_types DROP COLUMN display_order;
+           ALTER TABLE rules DROP COLUMN original_label;
+           ALTER TABLE rules DROP COLUMN display_order;
+           ALTER TABLE evidence_observations DROP COLUMN label_at_selection;
+           ALTER TABLE trade_mistakes DROP COLUMN label_at_selection;
+           ALTER TABLE rule_assessments DROP COLUMN label_at_selection;
            DROP TABLE market_context_events;
             DROP TRIGGER market_context_option_no_delete;
             DROP TABLE market_context_options;

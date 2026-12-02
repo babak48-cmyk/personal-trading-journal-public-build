@@ -130,7 +130,10 @@ pub fn edit(conn: &mut Connection, catalog: Catalog, edit: Edit) -> Result<Vec<S
                 params![label.trim_matches(custom_fields::label_whitespace),id])?;
         }
         Edit::SetActive { id, active } => {
-            find(&id)?;
+            let index = find(&id)?;
+            if active {
+                validate_label(&rows[index].label, &rows, Some(&id))?;
+            }
             tx.execute(&format!("UPDATE {table} SET active=?1 WHERE {key}=?2"), params![active,id])?;
             if matches!(catalog, Catalog::Rule) && !active {
                 let available: bool = tx.query_row(

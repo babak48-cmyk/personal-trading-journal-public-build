@@ -2309,7 +2309,7 @@ mod journal_mistake_identity_tests{
         assert_eq!(refs[1].mistake_type_id,"b");
         conn.execute("UPDATE mistake_types SET original_label=label,label='Renamed' WHERE mistake_type_id='a'",[]).unwrap();
         let refs=trade_mistake_refs(&conn,"t").unwrap();
-        assert!(refs.iter().any(|r|r.mistake_type_id=="a"&&r.label=="Renamed"));
+        assert!(refs.iter().any(|r|r.mistake_type_id=="a"&&r.label=="Same"));
     }
 }
 
