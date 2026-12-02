@@ -1,3 +1,11 @@
+# PTJ-CATEGORY-3-4-RULE-ACTIVE-GUARD-2026-12-03
+
+PUBLIC only, PR #17; prior source 98f36d9dff2b085ac58a2bcfa56181c183d849db / CI 46902012266 SUCCESS. New source 1c093d9fa6aecae7778e4b2ac1a3adabe70f681b, app/src-tauri/src/repository.rs blob 8eb545279673f62c7f5714aed01d0abf5356eb78 independently read back and live branch HEAD verified. Native rule-check write now requires active parent rule as well as active version; transaction rollback preserves existing assessment on rejection. Added migrated in-memory SQLite regression for inactive parent, preserved prior check and reactivation. CI not yet observed; do not claim test PASS. No schema, real data, PRIVATE writes or merge.
+
+Recovered approved option-list scope from historical read-only PRIVATE docs/requirements/PTJ_FIELD_OPTION_MANAGER_USER_CLARIFICATION_2026-10-13.md on feature/gate3-inventory-coverage-2026-10-15: eligible choices across stages add/rename/reorder/deactivate/reactivate with stable IDs and historical snapshots; protected semantic codes remain locked. Confirmed Evidence/Mistake historical queries join mutable catalog labels, so naive rename is unsafe. Standard catalog management remains OPEN; must implement history-safe design, not claim solved. Legacy execution remains read-only; trade stage captures custom values; per-fill semantics not authorized by evidence inspected. No new label/help defect confirmed yet. Categories 3/4 PARTIAL. NEXT verify exact new CI, implement approved standard catalogs with historical interpretation and safe migration/rollback (obtain applicable migration authorization if needed), resolve remaining concrete gaps, then single cohesive isolated DEMO; preserve FM34-W01–W04 and scoped prior PASS. All earlier handoffs below retained. No known unsaved source.
+
+---
+
 # PTJ-MASTER-HANDOFF-CATEGORY-3-4-EXIT-GATE-2026-12-03
 
 ## Authority and objective
