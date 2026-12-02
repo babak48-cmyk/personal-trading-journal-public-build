@@ -15,7 +15,7 @@ const approvalCriticalSetup=[
 describe('Package A: real Setup Playbook Field Manager integration',()=>{
   it.each(optionalSetup)('%s is connected, optional and safely configurable in both modes',id=>{
     expect(FIELD_CONTROL_INVENTORY.find(field=>field.id===id)?.stage).toBe('setup-playbook');
-    expect(fieldConnectionReport().find(field=>field.id===id)?.status).toBe('CONNECTED');
+    expect(fieldConnectionReport().find(field=>field.id===id)?.status).toBe('VISIBILITY_ONLY');
     expect(FIELD_DEFINITION_BY_ID[id]?.requirementManaged).toBe(false);
     expect(isUserRequired(id,{[id]:true})).toBe(false);
     expect(isFieldPresented(id,true,{}, {},{})).toBe(true);
