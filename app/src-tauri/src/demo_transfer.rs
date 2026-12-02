@@ -130,6 +130,8 @@ fn ensure_pristine_reference_catalog(conn:&Connection)->Result<(),AppError>{
     let baseline=Connection::open_in_memory()?;
     db::migrate(&baseline)?;
     crate::repository::ensure_default_workspace(&baseline)?;
+    crate::repository::seed_mistake_types(&baseline)?;
+    crate::repository::seed_rules(&baseline)?;
     // A fresh, never-opened destination is genuinely empty: it may not have
     // the app's initial Workspace or seeded catalog rows yet. This is safe.
     // Any PARTIALLY populated catalog must match the full built-in baseline.
@@ -143,7 +145,10 @@ fn ensure_pristine_reference_catalog(conn:&Connection)->Result<(),AppError>{
     for (table,sql) in [
       ("instruments","SELECT instrument_id,symbol,display_name,tick_size,point_value,currency,active,market_type,display_order,user_defined,workspace_id FROM instruments"),
       ("level_source_types","SELECT source_type_id,code,label,source_group,active,user_defined,description,display_order,manager_group,workspace_id FROM level_source_types"),
-      ("evidence_types","SELECT evidence_type_id,code,label,family,active,research_status,user_defined,workspace_id FROM evidence_types"),
+      ("evidence_types","SELECT evidence_type_id,code,label,family,active,research_status,user_defined,workspace_id,ROW_NUMBER() OVER(PARTITION BY workspace_id ORDER BY display_order,family,label,evidence_type_id) FROM evidence_types"),
+      ("mistake_types","SELECT mistake_type_id,code,label,mistake_group,active,user_defined,ROW_NUMBER() OVER(ORDER BY display_order,mistake_group,label,mistake_type_id) FROM mistake_types"),
+      ("rules","SELECT rule_id,code,label,scope,active,user_defined,workspace_id,ROW_NUMBER() OVER(PARTITION BY workspace_id ORDER BY display_order,scope,label,rule_id) FROM rules"),
+      ("rule_versions","SELECT rule_version_id,rule_id,version_label,definition,status,effective_to FROM rule_versions"),
       ("market_context_options","SELECT dimension||':'||option_key,dimension,option_key,label,active,builtin FROM market_context_options"),
     ]{
         let collect=|c:&Connection|->Result<HashMap<String,Vec<Value>>,AppError>{
@@ -169,8 +174,9 @@ fn ensure_pristine_reference_catalog(conn:&Connection)->Result<(),AppError>{
         }
         // A missing built-in reference is also a destination customization.
         // Comparing only extant destination rows silently accepted deletions.
+        let lazily_seeded = matches!(table, "mistake_types" | "rules" | "rule_versions");
         for id in references.keys(){
-            if !uninitialized && !actual.contains_key(id){
+            if !uninitialized && !(lazily_seeded && actual.is_empty()) && !actual.contains_key(id){
                 return Err(AppError::Validation(format!(
                     "Package C destination is missing baseline {table} registry entry {id}; transfer is blocked to preserve settings"
                 )));

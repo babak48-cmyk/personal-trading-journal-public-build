@@ -1224,3 +1224,19 @@ pub fn list_market_context_options(app:AppHandle)->Result<Vec<crate::market_cont
 pub fn add_market_context_option(app:AppHandle,dimension:String,label:String)->Result<crate::market_context::ContextOption,AppError>{let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;crate::market_context::add_option(&conn,&dimension,&label)}
 #[tauri::command]
 pub fn set_market_context_option_active(app:AppHandle,dimension:String,key:String,active:bool)->Result<(),AppError>{let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;crate::market_context::set_option_active(&conn,&dimension,&key,active)}
+
+#[tauri::command]
+pub fn list_standard_options(app: AppHandle, catalog: crate::standard_options::Catalog)
+    -> Result<Vec<crate::standard_options::StandardOption>, AppError>
+{
+    let conn = open_custom_fields_write(&app)?;
+    crate::standard_options::list(&conn, catalog)
+}
+
+#[tauri::command]
+pub fn edit_standard_option(app: AppHandle, catalog: crate::standard_options::Catalog, edit: crate::standard_options::Edit)
+    -> Result<Vec<crate::standard_options::StandardOption>, AppError>
+{
+    let mut conn = open_custom_fields_write(&app)?;
+    crate::standard_options::edit(&mut conn, catalog, edit)
+}

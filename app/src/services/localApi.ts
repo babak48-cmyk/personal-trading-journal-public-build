@@ -181,7 +181,15 @@ export type SaveTradeReviewInput = {
   exit_reason_code?:string|null; exit_reason_note?:string|null; emotion_affected?:boolean|null; psychology_state?:string|null;
   psychology_intensity?:number|null; psychology_stage?:'ENTRY'|'MANAGEMENT'|'EXIT'|'MULTIPLE'|null; mistake_type_ids:string[]; note?:string|null; finalize?:boolean|null;
 };
+export type StandardCatalog = 'evidence' | 'mistake' | 'rule';
+export type StandardOption = { id: string; code: string; label: string; group: string; active: boolean };
+export type StandardOptionEdit =
+  | { action: 'add'; label: string; scope?: string; definition?: string }
+  | { action: 'rename'; id: string; label: string }
+  | { action: 'set_active'; id: string; active: boolean }
+  | { action: 'move'; id: string; earlier: boolean };
 export type TradeReview = {
+  mistake_labels?: Record<string, string>;
   review_id:string; trade_id:string; status:'DRAFT'|'COMPLETED'; decision_quality?:string|null; execution_quality?:string|null; management_quality?:string|null;
   exit_reason_code?:string|null; exit_reason_note?:string|null; emotion_affected?:boolean|null; psychology_state?:string|null; psychology_intensity?:number|null;
   psychology_stage?:string|null; mistake_type_ids:string[]; note?:string|null; completed_at?:string|null;
@@ -190,7 +198,7 @@ export type TradeReview = {
 
 export type RuleItem = { rule_id:string; rule_version_id:string; code:string; label:string; scope:'TRADE'|'SESSION'|'BOTH'; version_label:string };
 export type SaveTradeRuleCheckInput = { trade_id:string; any_violation:boolean; violated_rule_version_ids:string[]; note?:string|null };
-export type TradeRuleCheck = { trade_rule_check_id:string; trade_id:string; any_violation:boolean; violated_rule_version_ids:string[]; note?:string|null; checked_at:string };
+export type TradeRuleCheck = { violated_rule_labels?: Record<string, string>; violated_rule_versions?: Record<string, string>; trade_rule_check_id:string; trade_id:string; any_violation:boolean; violated_rule_version_ids:string[]; note?:string|null; checked_at:string };
 export type SessionReviewSummary = { session_id:string; trade_count:number; closed_trade_count:number; open_trade_count:number; no_trade_count:number; missed_count:number; net_r?:number|null; rule_violation_count:number; mistake_count:number; good_decision_count:number; weak_decision_count:number };
 export type SaveSessionReviewInput = { session_id:string; what_went_well?:string|null; what_went_poorly?:string|null; best_decision?:string|null; biggest_mistake?:string|null; market_learning?:string|null; next_improvement?:string|null; plan_quality?:'GOOD'|'ACCEPTABLE'|'NEEDS_IMPROVEMENT'|'NA'|null; setup_selection?:'GOOD'|'ACCEPTABLE'|'NEEDS_IMPROVEMENT'|'NA'|null; execution?:'GOOD'|'ACCEPTABLE'|'NEEDS_IMPROVEMENT'|'NA'|null; risk_management?:'GOOD'|'ACCEPTABLE'|'NEEDS_IMPROVEMENT'|'NA'|null; discipline?:'GOOD'|'ACCEPTABLE'|'NEEDS_IMPROVEMENT'|'NA'|null; trade_management?:'GOOD'|'ACCEPTABLE'|'NEEDS_IMPROVEMENT'|'NA'|null; overall_assessment?:'GOOD'|'ACCEPTABLE'|'NEEDS_IMPROVEMENT'|'NA'|null; notes?:string|null; finalize?:boolean|null };
 export type SessionReview = SaveSessionReviewInput & { review_id:string; status:'DRAFT'|'COMPLETED'; completed_at?:string|null };
@@ -309,6 +317,8 @@ export const localApi = {
   createLevelSource: (input:CreateLevelSourceInput) => invoke<LevelSourceType>('create_level_source',{input}),
   updateLevelSource: (input:UpdateLevelSourceInput) => invoke<LevelSourceType>('update_level_source',{input}),
   reorderLevelSources: (source_type_ids:string[]) => invoke<LevelSourceType[]>('reorder_level_sources',{input:{source_type_ids}}),
+  listStandardOptions: (catalog: StandardCatalog) => invoke<StandardOption[]>('list_standard_options', { catalog }),
+  editStandardOption: (catalog: StandardCatalog, edit: StandardOptionEdit) => invoke<StandardOption[]>('edit_standard_option', { catalog, edit }),
   listEvidenceTypes: () => invoke<EvidenceType[]>('list_evidence_types'),
   confirmInitialPlan: (input:ConfirmInitialPlanInput) => invoke<{revision_id:string;candidate_ids:string[];session_status:string}>('confirm_initial_plan',{input}),
   getCurrentPlan: (sessionId:string) => invoke<CurrentPlan>('get_current_plan',{sessionId}),

@@ -165,19 +165,19 @@ pub struct ManagedOption {
     pub active: bool,
     pub display_order: i64,
 }
-fn label_whitespace(c: char) -> bool {
+pub(crate) fn label_whitespace(c: char) -> bool {
     // ECMAScript trim()/\s includes BOM and excludes U+0085.
     matches!(c, '\t'..='\r' | ' ' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
         | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
 }
 
-fn valid_label(label:&str)->bool {
+pub(crate) fn valid_label(label:&str)->bool {
     label.len() <= 240
         && !label.chars().any(char::is_control)
         && !label.trim_matches(label_whitespace).is_empty()
 }
 
-fn normalized_label(label: &str) -> String {
+pub(crate) fn normalized_label(label: &str) -> String {
     let normalizer = icu_normalizer::ComposingNormalizerBorrowed::new_nfkc();
     normalizer.normalize(label)
         .split(label_whitespace)

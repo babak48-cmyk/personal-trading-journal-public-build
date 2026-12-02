@@ -17,6 +17,7 @@ mod setup_playbook;
 mod paths;
 mod decision_reviews;
 mod market_context;
+mod standard_options;
 mod repository;
 mod restore;
 mod weekly_actions;
@@ -240,6 +241,8 @@ pub fn run() {
             commands::save_trade_review,
             commands::get_trade_review,
             commands::list_rules,
+            commands::list_standard_options,
+            commands::edit_standard_option,
             commands::save_trade_rule_check,
             commands::get_trade_rule_check,
             commands::get_session_review_summary,
