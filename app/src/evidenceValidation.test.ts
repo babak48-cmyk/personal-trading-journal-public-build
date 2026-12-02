@@ -75,6 +75,14 @@ describe('Evidence classification survives Quick and Detailed view switches',()=
     expect(showAdvancedEvidenceRole(true,'GENERAL_OBSERVATION','ENTRY_CONFIRMATION')).toBe(false);
     expect(showAdvancedEvidenceRole(true,'SETUP_SUPPORT','INVALIDATION')).toBe(false);
   });
+  it('exposes all eight canonical roles in Detailed and retains three other advanced roles in Quick',()=>{
+    for(const role of ['LEVEL_SOURCE','MANAGEMENT_SIGNAL','EXIT_SIGNAL'] as const){
+      expect(showAdvancedEvidenceRole(false,'GENERAL_OBSERVATION',role)).toBe(true);
+      expect(showAdvancedEvidenceRole(true,'GENERAL_OBSERVATION',role)).toBe(false);
+      expect(showAdvancedEvidenceRole(true,role,role)).toBe(true);
+    }
+    expect(showAdvancedEvidenceRole(true,'MANAGEMENT_SIGNAL','EXIT_SIGNAL')).toBe(false);
+  });
   it('displays the actual previously selected advanced role in Quick',()=>{
     expect(showAdvancedEvidenceRole(true,'ENTRY_CONFIRMATION','ENTRY_CONFIRMATION')).toBe(true);
     expect(showAdvancedEvidenceRole(true,'ENTRY_CONFIRMATION','INVALIDATION')).toBe(false);
