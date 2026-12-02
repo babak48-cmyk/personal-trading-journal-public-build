@@ -403,9 +403,24 @@ mod backup_integrity_tests {
         for (id,number,boolean) in [("number",Some(0.0),None),("bool",None,Some(false))]{
             record_typed_value(&mut c,&TypedValueInput{event_id:format!("value-{id}"),field_id:id.into(),owner_stage:"session".into(),owner_id:"custom-s".into(),text_value:None,number_value:number,boolean_value:boolean,date_value:None}).unwrap();
         }
+        // Persist the actual settings rows used by the Field Manager. The
+        // custom presentation writer also validates canonical field identity.
+        crate::custom_presentation::save(&c,r#"{"choice":{"visible":true,"placement":"QUICK_AND_DETAILED"},"number":{"visible":false,"placement":"DETAILED_ONLY"},"bool":{"visible":true,"placement":"DETAILED_ONLY"}}"#).unwrap();
         edit_custom_field(&mut c,"bool","bool","Historical only",false,false,2).unwrap();
+        let settings=[
+            ("field_requirement_overrides_v1",r#"{"plan.mainScenario":true}"#),
+            ("field_visibility_preferences_v1",r#"{"plan.alternativeScenario":false}"#),
+            ("field_placement_preferences_v1",r#"{"decision.quality":"DETAILED_ONLY"}"#),
+            ("field_order_preferences_v1",r#"{"plan.mainScenario":1,"plan.alternativeScenario":0}"#),
+            ("field_text_preferences_v1",r#"{"plan.mainScenario":{"label":"Primary thesis","help":"Before entry"}}"#),
+        ];
+        for (key,value) in settings {
+            c.execute("INSERT INTO app_settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",rusqlite::params![key,value]).unwrap();
+        }
         let snapshot=|conn:&rusqlite::Connection|{
             serde_json::json!({
+                "standard_preferences":settings.iter().map(|(key,_)|(*key,db::setting(conn,key).unwrap())).collect::<std::collections::BTreeMap<_,_>>(),
+                "custom_presentation":crate::custom_presentation::get(conn).unwrap(),
                 "fields":list_custom_fields(conn).unwrap(),
                 "options":list_options(conn,"choice").unwrap(),
                 "selections":read_selection_history(conn,"session","custom-s","choice").unwrap(),
