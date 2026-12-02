@@ -383,6 +383,57 @@ mod backup_integrity_tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn custom_catalog_and_typed_history_survive_isolated_backup_restore(){
+        use crate::custom_fields::*;
+        let root=std::env::temp_dir().join(format!("ptj-custom-roundtrip-{}",uuid::Uuid::new_v4()));
+        let make=|root:PathBuf|{let p=AppPaths{data:root.join("data"),attachments:root.join("attachments"),backups:root.join("backups"),exports:root.join("exports"),logs:root.join("logs"),root};for dir in [&p.root,&p.data,&p.attachments,&p.backups,&p.exports,&p.logs]{fs::create_dir_all(dir).unwrap();}p};
+        let source=make(root.join("source"));let target=make(root.join("target"));
+        let mut c=db::open_database(&source.database()).unwrap();
+        c.execute_batch("INSERT INTO workspaces(workspace_id,name,created_at) VALUES('custom-w','Synthetic','now'); INSERT INTO instruments(instrument_id,workspace_id,symbol,tick_size,point_value) VALUES('custom-i','custom-w','ES',0.25,50); INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at) VALUES('custom-s','custom-w','custom-i','2026-11-23','DEMO','now','DRAFT','now','now');").unwrap();
+        for (id,kind,order) in [("choice","MULTI_SELECT",0),("number","NUMBER",1),("bool","BOOLEAN",2)]{
+            create_custom_field(&mut c,&CustomFieldDefinitionInput{field_id:id.into(),stage:"session".into(),field_type:kind.into(),label:id.into(),help_text:"Synthetic help".into(),required:false,display_order:order}).unwrap();
+        }
+        for (id,label,order) in [("first","Original label",0),("second","Other",1)]{
+            create_option(&mut c,&OptionDefinitionInput{option_id:id.into(),field_id:"choice".into(),label:label.into(),display_order:order}).unwrap();
+        }
+        record_select(&mut c,&RecordSelectInput{event_id:"selection-original".into(),field_id:"choice".into(),owner_stage:"session".into(),owner_id:"custom-s".into(),option_ids:vec!["first".into(),"second".into()]}).unwrap();
+        edit_option(&mut c,"choice","first","Renamed",false,0).unwrap();
+        record_select(&mut c,&RecordSelectInput{event_id:"selection-later".into(),field_id:"choice".into(),owner_stage:"session".into(),owner_id:"custom-s".into(),option_ids:vec!["second".into()]}).unwrap();
+        edit_custom_field(&mut c,"choice","Renamed field","Updated help",true,true,0).unwrap();
+        for (id,number,boolean) in [("number",Some(0.0),None),("bool",None,Some(false))]{
+            record_typed_value(&mut c,&TypedValueInput{event_id:format!("value-{id}"),field_id:id.into(),owner_stage:"session".into(),owner_id:"custom-s".into(),text_value:None,number_value:number,boolean_value:boolean,date_value:None}).unwrap();
+        }
+        edit_custom_field(&mut c,"bool","bool","Historical only",false,false,2).unwrap();
+        let snapshot=|conn:&rusqlite::Connection|{
+            serde_json::json!({
+                "fields":list_custom_fields(conn).unwrap(),
+                "options":list_options(conn,"choice").unwrap(),
+                "selections":read_selection_history(conn,"session","custom-s","choice").unwrap(),
+                "number":read_typed_history(conn,"session","custom-s","number").unwrap(),
+                "boolean":read_typed_history(conn,"session","custom-s","bool").unwrap()
+            })
+        };
+        let expected=snapshot(&c);
+        assert_eq!(read_snapshots(&c,"selection-original").unwrap()[0].label_at_selection,"Original label");
+        assert_eq!(read_current_typed_value(&c,"session","custom-s","number").unwrap().unwrap().number_value,Some(0.0));
+        assert_eq!(read_current_typed_value(&c,"session","custom-s","bool").unwrap().unwrap().boolean_value,Some(false));
+        drop(c);
+        let archive=crate::backup::create_backup(&source).unwrap();
+        let bytes=fs::read(&archive).unwrap();
+        let receipt=replace_live_from_backup(&target,&archive).unwrap();
+        assert_eq!(receipt.integrity,"ok");
+        let restored=db::open_database(&target.database()).unwrap();
+        assert_eq!(snapshot(&restored),expected);
+        assert_eq!(db::foreign_key_violation_count(&restored).unwrap(),0);
+        drop(restored);
+        let original=db::open_database(&source.database()).unwrap();
+        assert_eq!(snapshot(&original),expected);
+        drop(original);
+        assert_eq!(fs::read(&archive).unwrap(),bytes);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn failing_final_postcopy_check_rolls_back_existing_target_and_preserves_original_archive(){
         let root=std::env::temp_dir().join(format!("ptj-post-restore-rollback-{}",uuid::Uuid::new_v4()));
         fn fixture(root:PathBuf)->AppPaths{
