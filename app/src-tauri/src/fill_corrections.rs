@@ -527,11 +527,7 @@ mod tests{
         // Package C #9: the existing analytics aggregation consumes
         // trade_metrics, so corrected net flows through with honest R count.
         let analytics=crate::repository::get_analytics_summary(&db,
-            crate::repository::JournalFilterInput{
-                date_from:None,date_to:None,instrument_symbol:None,direction:None,
-                decision_quality:None,rule_status:None,level_source_type_id:None,
-                evidence_type_id:None,evidence_timing:None,
-            }).unwrap();
+            crate::repository::JournalFilterInput::default()).unwrap();
         assert_eq!(analytics.trade_count,1);
         assert_eq!(analytics.net_pnl,Some(605.0));
         assert_eq!(analytics.pnl_currency.as_deref(),Some("USD"));
@@ -547,11 +543,7 @@ mod tests{
             backups:root.join("backups"),exports:root.join("exports"),
             logs:root.join("logs"),root:root.clone(),
         };
-        let mk_filter=||crate::repository::JournalFilterInput{
-            date_from:None,date_to:None,instrument_symbol:None,direction:None,
-            decision_quality:None,rule_status:None,level_source_type_id:None,
-            evidence_type_id:None,evidence_timing:None,
-        };
+        let mk_filter=||crate::repository::JournalFilterInput::default();
         let csv=crate::exports::export_csv(&db,&paths,mk_filter()).unwrap();
         let csv_text=std::fs::read_to_string(&csv.path).unwrap();
         assert!(csv_text.contains("net_pnl_effective"));
