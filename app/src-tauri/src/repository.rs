@@ -3892,6 +3892,88 @@ mod gc_persisted_contract_acceptance_tests {
     }
 
     #[test]
+    fn filter_catalog_comparative_closed_history_benchmark() {
+        let (conn,session_id)=gc_closed_fixture(false);
+        conn.execute_batch("
+            INSERT INTO setups(setup_id,workspace_id,name,active,user_defined)
+                SELECT 'catalog-setup',workspace_id,'Current setup name',0,1 FROM sessions;
+            INSERT INTO setup_versions(setup_version_id,setup_id,version_label,status)
+                VALUES('catalog-v1','catalog-setup','v1','ACTIVE'),
+                      ('catalog-v2','catalog-setup','v2','ACTIVE');
+            INSERT INTO setup_playbook_details(version_id,version_number,created_at,name_snapshot,is_approved)
+                VALUES('catalog-v1',1,'2026-01-01T00:00:00Z','Original setup',1),
+                      ('catalog-v2',2,'2026-01-02T00:00:00Z','Later setup',1);
+            INSERT INTO mistake_types(mistake_type_id,code,label,mistake_group,active,user_defined,original_label)
+                VALUES('catalog-mistake','CATALOG_MISTAKE','Renamed mistake','TEST',0,1,'Original mistake');
+        ").unwrap();
+        conn.execute_batch("BEGIN").unwrap();
+        // 500 synthetic trading days, two closed trades each, with full fills and initial risk.
+        // Preserve the original fixture, and use distinct original entry times within each day.
+        let start=chrono::NaiveDate::from_ymd_opt(2024,1,1).unwrap();
+        for day in 0..500 {
+            let date=(start+chrono::Duration::days(day)).format("%Y-%m-%d").to_string();
+            let sid=format!("benchmark-session-{day}");
+            let opened=format!("{date}T07:00:00Z");
+            conn.execute("INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at,instrument_currency_snapshot)
+                SELECT ?1,workspace_id,instrument_id,?2,'DEMO',?3,'CLOSED',?3,?3,instrument_currency_snapshot FROM sessions WHERE session_id=?4",
+                params![sid,date,opened,session_id]).unwrap();
+            conn.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure)
+                VALUES(?1,?2,?3,?3,'TREND')",params![format!("benchmark-context-{day}"),sid,opened]).unwrap();
+            for slot in 0..2 {
+                let n=day*2+slot;
+                let d=format!("benchmark-d-{n}");
+                let t=format!("benchmark-t-{n}");
+                let hour=8+slot;
+                let at=format!("{date}T{hour:02}:00:00Z");
+                let entry=format!("{date}T{hour:02}:00:01Z");
+                let exit=format!("{date}T{hour:02}:02:00Z");
+                conn.execute("INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction)
+                    VALUES(?1,?2,?3,'TRADE','LONG')",params![d,sid,at]).unwrap();
+                let setup=if slot==0{Some("catalog-v1")}else{None};
+                conn.execute("INSERT INTO trades(trade_id,decision_id,session_id,direction,status,setup_version_id)
+                    VALUES(?1,?2,?3,'LONG','CLOSED',?4)",params![t,d,sid,setup]).unwrap();
+                if slot==1 {
+                    conn.execute("INSERT INTO setup_trade_links(trade_id,version_id,linked_at) VALUES(?1,'catalog-v2',?2)",params![t,exit]).unwrap();
+                }
+                conn.execute("INSERT INTO execution_fills(execution_id,trade_id,occurred_at,action,side,price,quantity,commission,fees)
+                    VALUES(?1,?2,?3,'ENTRY','BUY',4100.0,1,2.0,1.0),
+                          (?4,?2,?5,'EXIT','SELL',4100.5,1,2.0,1.0)",
+                    params![format!("benchmark-entry-{n}"),t,entry,format!("benchmark-exit-{n}"),exit]).unwrap();
+                conn.execute("INSERT INTO risk_snapshots(risk_snapshot_id,trade_id,occurred_at,snapshot_type,stop_price,quantity,risk_dollars)
+                    VALUES(?1,?2,?3,'INITIAL',4099.5,1,50.0)",params![format!("benchmark-risk-{n}"),t,entry]).unwrap();
+                conn.execute("INSERT INTO trade_mistakes(trade_mistake_id,trade_id,mistake_type_id,occurred_at,label_at_selection)
+                    VALUES(?1,?2,'catalog-mistake',?3,'Recorded mistake')",params![format!("benchmark-mistake-{n}"),t,exit]).unwrap();
+            }
+        }
+        conn.execute_batch("COMMIT").unwrap();
+        let start=std::time::Instant::now();
+        let full=list_journal_trades(&conn,JournalFilterInput::default()).unwrap();
+        let old_elapsed=start.elapsed();
+        let start=std::time::Instant::now();
+        let catalog=list_journal_filter_catalog(&conn).unwrap();
+        let new_elapsed=start.elapsed();
+        assert_eq!(full.len(),1001);
+        assert_eq!(full.len(),catalog.len());
+        for (old,new) in full.iter().zip(catalog.iter()) {
+            assert_eq!(old.session_id,new.session_id);
+            assert_eq!(old.session_date,new.session_date);
+            assert_eq!(old.instrument_symbol,new.instrument_symbol);
+            assert_eq!(old.setup_version_id,new.setup_version_id);
+            assert_eq!(old.setup_version_name,new.setup_version_name);
+            assert_eq!(serde_json::to_value(&old.mistake_refs).unwrap(),serde_json::to_value(&new.mistake_refs).unwrap());
+            assert_eq!(serde_json::to_value(&old.observed_market_context).unwrap(),serde_json::to_value(&new.observed_market_context).unwrap());
+        }
+        assert_eq!(catalog.iter().filter(|r|r.setup_version_id.as_deref()==Some("catalog-v1") && r.setup_version_name.as_deref()==Some("Original setup")).count(),500);
+        assert_eq!(catalog.iter().filter(|r|r.setup_version_id.as_deref()==Some("catalog-v2") && r.setup_version_name.as_deref()==Some("Later setup")).count(),500);
+        assert_eq!(catalog.iter().filter(|r|r.mistake_refs.iter().any(|m|m.mistake_type_id=="catalog-mistake"&&m.label=="Recorded mistake")).count(),1000);
+        assert_eq!(full.iter().filter(|r|r.realized_r.is_some()).count(),1001);
+        println!("C12 BENCHMARK rows={} old_ms={:.3} new_ms={:.3} old_payload_bytes={} new_payload_bytes={}",
+            full.len(),old_elapsed.as_secs_f64()*1000.0,new_elapsed.as_secs_f64()*1000.0,
+            serde_json::to_vec(&full).unwrap().len(),serde_json::to_vec(&catalog).unwrap().len());
+        // Timing is diagnostic, not a brittle CI threshold.
+    }
+
+    #[test]
     fn gc_persisted_partial_exits_have_correct_contract_ticks_net_cost_and_r(){
         let (conn,session_id)=gc_closed_fixture(false);
         let spec=instrument_spec_for_session(&conn,&session_id).unwrap();
