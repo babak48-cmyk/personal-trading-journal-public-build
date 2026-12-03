@@ -1,3 +1,9 @@
+# PTJ-FINAL-WINDOWS-SAFETY-01-02-2026-12-04
+
+Expected installed source 1996daed6d792242105116c14976c2dd5c1d1ca8, CI 47153620783 SUCCESS, artifact 15751501753. User reports installation. FINAL-01 scoped screenshot evidence PASS: running Package C Isolated DEMO title, Database OK, Relations OK, schema v21, DB size 772.0 KB, one attachment, Package C isolated storage paths, backup creation success to D:\TRADING JURNAL DEMO BACKUP and recent backup. Exact local installer hash and individual prior-record reconciliation not established by screenshots; do not infer full upgrade acceptance. FINAL-02 user explicitly reports PASS on read-only validation of new backup. Archive bytes/external independent retention and actual restore not verified. NEXT FINAL-03 run installed beta self-test and record result, then changed/unverified functional checks only. Final Audit and maintenance warning disposition remain open. No source change, merge, PRIVATE write or destructive operation.
+
+---
+
 # PTJ-FINAL-AUDIT-TRACEABILITY-INTERIM-2026-12-04
 
 Authority: user confirmed current approved product first; future C10 expansion preferred over C11, both deferred pending separate authorization. User postponed final product naming until delivery; do not change identity now. Reviewed mounted MR-1.12 register and canonical checkpoint evidence; this is an interim requirement-family reconciliation, NOT final requirement-level closure.
