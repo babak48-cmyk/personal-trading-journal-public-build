@@ -34,6 +34,7 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: app/package-lock.json
+      - run: node scripts/verify-tauri-alignment.mjs
       - run: npm ci
       - name: Dependency audit diagnostics (full and production-only; no automatic upgrades)
         run: |
@@ -125,73 +126,6 @@ jobs:
             app/src-tauri/rust-audit.json
           if-no-files-found: error
 
-  # Validate compatible JS Tauri bindings against the already audited native graph.
-  security-tauri-alignment:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
-    runs-on: windows-latest
-    timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: app
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: app/src-tauri
-      - name: Align JS Tauri bindings with exact audited native versions
-        run: |
-          npm install --package-lock-only --ignore-scripts --save-exact @tauri-apps/api@2.13.0 @tauri-apps/plugin-dialog@2.9.0
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm audit --json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm ci
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/verify-package-c-isolation.mjs
-      - name: Verify candidate installer against unchanged audited native graph
-        run: |
-          python -m pip install --disable-pip-version-check Pillow==11.3.0
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/build-approved-icon.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run tauri build -- --config src-tauri/tauri.packagec.conf.json --bundles nsis
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git diff --exit-code -- src-tauri/Cargo.lock
-      - name: Emit exact public candidate JS manifest and lock for recovery
-        if: success()
-        shell: pwsh
-        run: |
-          foreach ($name in @('package.json','package-lock.json')) {
-            $bytes = [IO.File]::ReadAllBytes((Join-Path $PWD $name))
-            $encoded = [Convert]::ToBase64String($bytes)
-            $total = [int][Math]::Ceiling($encoded.Length / 2048.0)
-            for ($i=0; $i -lt $total; $i++) {
-              $chunk = $encoded.Substring($i*2048, [Math]::Min(2048,$encoded.Length-$i*2048))
-              Write-Output "PTJ_LOCK_RECOVERY verified-js/$name $($i+1)/$total $chunk"
-            }
-            $hash = (Get-FileHash $name -Algorithm SHA256).Hash.ToLower()
-            Write-Output "PTJ_LOCK_VERIFIED verified-js/$name $hash"
-          }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: PTJ-C12-TAURI-ALIGNMENT-CANDIDATE-NOT-RELEASE
-          path: |
-            app/package.json
-            app/package-lock.json
-          if-no-files-found: error
-
   # One cohesive isolated Package C release candidate on the authorized PR.
   package-c-demo:
     if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
@@ -213,6 +147,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/src-tauri
+      - run: node scripts/verify-tauri-alignment.mjs
       - run: npm ci
       - run: npm test
       - run: npm run build
