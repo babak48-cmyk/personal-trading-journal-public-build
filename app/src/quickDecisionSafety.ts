@@ -60,3 +60,15 @@ export function quickDecisionSwitchDisposition(
      (requestedType===null || currentType===requestedType))return 'SAME';
   return currentZoneId!==null && dirty?'PROMPT':'SWITCH';
 }
+
+/** Read-only temporal context, NOT a persisted causal/explicit evidence link.
+ * Never assign a same-time or timezone-unknown observation to an attempt. */
+export type AttemptEvidenceTiming='BEFORE_PREVIOUS'|'BETWEEN_DECISIONS'|'AFTER_DECISION'|'AMBIGUOUS';
+export function attemptEvidenceTiming(observedAt:string,decisionAt:string,previousAt?:string):AttemptEvidenceTiming {
+  const parse=(s:string)=>/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(s)?Date.parse(s):NaN;
+  const e=parse(observedAt),d=parse(decisionAt),p=previousAt===undefined?undefined:parse(previousAt);
+  if(!Number.isFinite(e)||!Number.isFinite(d)||(p!==undefined&&(!Number.isFinite(p)||p>=d))||e===d||e===p)return 'AMBIGUOUS';
+  if(e>d)return 'AFTER_DECISION';
+  if(p!==undefined&&e<p)return 'BEFORE_PREVIOUS';
+  return 'BETWEEN_DECISIONS';
+}
