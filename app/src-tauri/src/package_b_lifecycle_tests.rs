@@ -43,15 +43,31 @@ fn one_zone_two_trades_partial_exit_cost_risk_and_deferred_reviews_remain_indepe
       VALUES ('zone-1','s1','instrument-ES','PRE_SESSION','2026-11-15T08:02:00Z','p1');
       INSERT INTO candidate_revisions(candidate_revision_id,candidate_id,revision_number,created_at,directional_intent,price_mode,change_type)
       VALUES ('zone-rev-1','zone-1',1,'2026-11-15T08:03:00Z','LONG','RANGE','INITIAL');
+      INSERT INTO candidate_status_events(status_event_id,candidate_id,status,occurred_at)
+      VALUES('zone-open','zone-1','WATCHING','2026-11-15T08:03:00Z');
+      INSERT INTO candidates(candidate_id,session_id,instrument_id,identified_when,created_at)
+      VALUES('zone-2','s1','instrument-ES','PRE_SESSION','2026-11-15T08:04:00Z'),
+            ('zone-other','s2','instrument-ES','PRE_SESSION','2026-11-16T08:04:00Z');
+      INSERT INTO candidate_revisions(candidate_revision_id,candidate_id,revision_number,created_at,directional_intent,price_mode,change_type)
+      VALUES('rev-2','zone-2',1,'2026-11-15T08:04:00Z','LONG','RANGE','INITIAL'),
+            ('rev-other','zone-other',1,'2026-11-16T08:04:00Z','LONG','RANGE','INITIAL');
     ").unwrap();
 
     let decision_a=create_candidate_decision(&conn,CreateCandidateDecisionInput{
+      reentry_from_trade_id:None,
         evidence_ids:vec![],
       session_id:"s1".into(),candidate_id:Some("zone-1".into()),
       decision_type:"TRADE".into(),intended_direction:Some("LONG".into()),
       reason_code:None,reason_note:None,decision_quality:None,
       decision_quality_note:None,plan_mismatch_reason:None,
     }).unwrap();
+    let attempt = |previous: &str, session: &str, zone: &str| CreateCandidateDecisionInput {
+        reentry_from_trade_id:Some(previous.into()), evidence_ids:vec![],
+        session_id:session.into(), candidate_id:Some(zone.into()),
+        decision_type:"TRADE".into(), intended_direction:Some("LONG".into()),
+        reason_code:None, reason_note:Some("Fresh independent attempt".into()),
+        decision_quality:None, decision_quality_note:None, plan_mismatch_reason:None,
+    };
     let first=create_trade_with_entry(&mut conn,CreateTradeExecutionInput{
       decision_id:decision_a.decision_id.clone(),entry_price:5000.0,
       stop_price:4996.0,quantity:2.0,order_type:Some("MARKET".into()),
@@ -65,6 +81,7 @@ fn one_zone_two_trades_partial_exit_cost_risk_and_deferred_reviews_remain_indepe
       stop_price:4996.0,quantity:2.0,order_type:None,
       planned_target_price:None,commission:Some(0.0),fees:Some(0.0),
     }).is_err(),"One Decision must never create two Trades");
+    assert!(create_candidate_decision(&conn,attempt(&first.metrics.trade_id,"s1","zone-1")).is_err());
     let partial=add_trade_fill(&mut conn,fill(&first.metrics.trade_id,"EXIT",5004.0,1.0,2.5)).unwrap();
     assert_eq!(partial.metrics.status,"PARTIALLY_CLOSED");
     assert_eq!(partial.metrics.open_quantity,1.0);
@@ -88,13 +105,31 @@ fn one_zone_two_trades_partial_exit_cost_risk_and_deferred_reviews_remain_indepe
     assert_eq!(closed_a.fills.len(),3);
     assert!(add_trade_fill(&mut conn,fill(&first.metrics.trade_id,"EXIT",5010.0,1.0,2.5)).is_err());
 
-    let decision_b=create_candidate_decision(&conn,CreateCandidateDecisionInput{
-        evidence_ids:vec![],
-      session_id:"s1".into(),candidate_id:Some("zone-1".into()),
-      decision_type:"TRADE".into(),intended_direction:Some("LONG".into()),
-      reason_code:None,reason_note:Some("Fresh independent attempt".into()),
-      decision_quality:None,decision_quality_note:None,plan_mismatch_reason:None,
+    for (previous,session,zone) in [("missing","s1","zone-1"),
+        (first.metrics.trade_id.as_str(),"s1","zone-2"),(first.metrics.trade_id.as_str(),"s2","zone-other")] {
+        assert!(create_candidate_decision(&conn,attempt(previous,session,zone)).is_err());
+    }
+    conn.execute_batch("CREATE TRIGGER reject_test_reentry BEFORE INSERT ON candidate_decisions
+        WHEN NEW.reentry_from_trade_id IS NOT NULL BEGIN SELECT RAISE(ABORT,'synthetic write failure'); END;").unwrap();
+    assert!(create_candidate_decision(&conn,attempt(&first.metrics.trade_id,"s1","zone-1")).is_err());
+    assert_eq!(list_candidate_decisions(&conn,"zone-1").unwrap().len(),1);
+    conn.execute_batch("DROP TRIGGER reject_test_reentry;").unwrap();
+
+    let fresh=add_evidence_observation(&conn,EvidenceObservationInput {
+        session_id:"s1".into(),candidate_id:Some("zone-1".into()),evidence_type_id:"evidence-ATS".into(),
+        role:"ENTRY_CONFIRMATION".into(),direction:Some("BUY".into()),price:None,
+        numeric_value:None,strength:None,present:Some(true),note:None,
     }).unwrap();
+    let mut input=attempt(&first.metrics.trade_id,"s1","zone-1");
+    input.evidence_ids=vec![fresh.clone()];
+    let decision_b=create_candidate_decision(&conn,input).unwrap();
+    assert_eq!(decision_b.capture_evidence_ids,Some(vec![fresh]));
+    assert_eq!(decision_a.capture_evidence_ids,Some(vec![]));
+    let pending=list_unexecuted_trade_decisions(&conn,"s1").unwrap();
+    assert_eq!(pending.len(),1);
+    assert_eq!(pending[0].decision_id,decision_b.decision_id);
+    assert_eq!(pending[0].reentry_from_trade_id.as_deref(),Some(first.metrics.trade_id.as_str()));
+    assert_eq!(conn.query_row("SELECT COUNT(*) FROM trades",[],|r|r.get::<_,i64>(0)).unwrap(),1);
     assert_ne!(decision_a.decision_id,decision_b.decision_id);
     assert_eq!(decision_a.based_on_candidate_revision_id,decision_b.based_on_candidate_revision_id);
     let second=create_trade_with_entry(&mut conn,CreateTradeExecutionInput{
@@ -103,6 +138,7 @@ fn one_zone_two_trades_partial_exit_cost_risk_and_deferred_reviews_remain_indepe
       planned_target_price:None,commission:Some(2.0),fees:Some(0.5),
     }).unwrap();
     assert_ne!(first.metrics.trade_id,second.metrics.trade_id);
+    assert_eq!(second.metrics.identity.reentry_from_trade_id.as_deref(),Some(first.metrics.trade_id.as_str()));
     let closed_b=add_trade_fill(&mut conn,fill(&second.metrics.trade_id,"EXIT",5001.0,1.0,2.5)).unwrap();
     assert_eq!(closed_b.metrics.gross_realized_pnl,Some(-200.0));
     assert_eq!(closed_b.metrics.net_realized_pnl,Some(-205.0));
@@ -135,6 +171,11 @@ fn one_zone_two_trades_partial_exit_cost_risk_and_deferred_reviews_remain_indepe
       "SELECT COUNT(*) FROM candidate_decisions WHERE candidate_id='zone-1'",[],|r|r.get(0)
     ).unwrap();
     assert_eq!(decisions,2,"Original independent Decisions must remain immutable");
+    let third=create_candidate_decision(&conn,attempt(&second.metrics.trade_id,"s1","zone-1")).unwrap();
+    assert_ne!(third.decision_id,decision_b.decision_id);
+    assert_eq!(third.reentry_from_trade_id.as_deref(),Some(second.metrics.trade_id.as_str()));
+    assert_eq!(list_candidate_decisions(&conn,"zone-1").unwrap().len(),3);
+    crate::reentry::verify_all(&conn).unwrap();
 }
 
 #[test]
@@ -150,6 +191,7 @@ fn gc_short_partial_exits_respect_real_contract_ticks_costs_and_original_risk() 
     ").unwrap();
     // An intentionally unplanned decision must have its own explicit reason.
     let decision=create_candidate_decision(&conn,CreateCandidateDecisionInput{
+      reentry_from_trade_id:None,
         evidence_ids:vec![],
         session_id:"gc-session".into(),candidate_id:None,
         decision_type:"TRADE".into(),intended_direction:Some("SHORT".into()),

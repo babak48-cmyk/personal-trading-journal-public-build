@@ -30,6 +30,7 @@ pub struct DemoTransferPreview {
     pub decision_review_events:i64,
     pub market_context_events:i64,
     pub decision_evidence_links:i64,
+    pub reentry_links:i64,
     pub attachments:usize,
     pub original_backup_untouched:bool,
 }
@@ -65,6 +66,7 @@ fn count(conn:&Connection,table:&str)->Result<i64,AppError>{
         "candidate_revisions"=>"SELECT COUNT(*) FROM candidate_revisions",
         "candidate_status_events"=>"SELECT COUNT(*) FROM candidate_status_events",
         "candidate_sources"=>"SELECT COUNT(*) FROM candidate_sources",
+        "reentry_links"=>"SELECT COUNT(*) FROM candidate_decisions WHERE reentry_from_trade_id IS NOT NULL",
         "candidate_decisions"=>"SELECT COUNT(*) FROM candidate_decisions",
         "session_plan_revisions"=>"SELECT COUNT(*) FROM session_plan_revisions",
         "evidence_observations"=>"SELECT COUNT(*) FROM evidence_observations",
@@ -273,6 +275,7 @@ pub fn preview(paths:&AppPaths,archive:&Path)->Result<DemoTransferPreview,AppErr
         decision_review_events:count(&c,"decision_review_events")?,
         market_context_events:count(&c,"market_context_events")?,
         decision_evidence_links:count(&c,"decision_capture_evidence")?,
+        reentry_links:count(&c,"reentry_links")?,
         attachments:info.attachment_count,
         original_backup_untouched:true,
     })
@@ -311,7 +314,7 @@ pub fn import_into_empty(paths:&AppPaths,archive:&Path,expected_archive_sha:&str
            count(c,"candidate_source_price_correction_events")?!=confirmed.source_price_correction_events||
            count(c,"weekly_learning_action_events")?!=confirmed.weekly_learning_action_events||
            count(c,"decision_review_events")?!=confirmed.decision_review_events||count(c,"market_context_events")?!=confirmed.market_context_events
-           ||count(c,"decision_capture_evidence")?!=confirmed.decision_evidence_links{
+           ||count(c,"decision_capture_evidence")?!=confirmed.decision_evidence_links||count(c,"reentry_links")?!=confirmed.reentry_links{
             return Err(AppError::Validation(
               "Package C post-install record counts disagree with verified B preview; rollback required".into()));
         }
@@ -577,6 +580,9 @@ mod isolated_transfer_tests {
            INSERT INTO trade_reviews(review_id,trade_id,status,created_at,updated_at,completed_at,decision_quality)
              VALUES ('review1','t1','COMPLETED','2026-11-22','2026-11-22','2026-11-22','C'),
                     ('review2','t2','COMPLETED','2026-11-22','2026-11-22','2026-11-22','A');
+           DROP TRIGGER decision_reentry_scope;
+           DROP INDEX idx_decision_reentry_prior;
+           ALTER TABLE candidate_decisions DROP COLUMN reentry_from_trade_id;
            DROP TABLE decision_capture_evidence;
            ALTER TABLE candidate_decisions DROP COLUMN capture_evidence_count;
            ALTER TABLE evidence_types DROP COLUMN original_label;
@@ -626,6 +632,7 @@ mod isolated_transfer_tests {
         assert_eq!(observed.plan_revisions,0);
         assert_eq!(observed.evidence_events,0);
         assert_eq!(observed.decision_evidence_links,0);
+        assert_eq!(observed.reentry_links,0);
         assert_eq!(observed.weekly_learning_action_events,0);
         assert_eq!(observed.decision_review_events,0);
         // The database is identical, but the attachment differs. A database-

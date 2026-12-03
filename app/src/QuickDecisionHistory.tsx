@@ -68,6 +68,7 @@ export function DecisionHistoryList({rows,limit=12,evidence}:{rows:readonly Cand
         </summary>
         <div className="savedDecisionDetails">
           <p><b>Decision ID:</b> <span>{d.decision_id}</span></p>
+          {d.reentry_from_trade_id&&<p title={d.reentry_from_trade_id}><b>Re-entry from Trade</b> · {shortRecordId(d.reentry_from_trade_id)}</p>}
           <p><b>Recorded reason:</b> <span>{d.reason_code||'Not recorded'}</span></p>
           <p><b>Decision note:</b> <span>{d.reason_note||'No note recorded'}</span></p>
           <p><b>Decision quality:</b> <span>{d.decision_quality||'Not recorded'}</span></p>
@@ -89,6 +90,7 @@ export function PendingTradeDecisionRow({decision,current,onResume,disabled=fals
       <SavedDecisionTime timestamp={decision.occurred_at}/>
       <strong>{decision.intended_direction??'Unknown direction'} · {zoneIdentity(decision.candidate_id,zoneLabel)}</strong>
       <small title={decision.decision_id}>Decision ID: {shortRecordId(decision.decision_id)} · Awaiting entry{decision.reason_code?' · '+decision.reason_code:''}</small>
+      {decision.reentry_from_trade_id&&<small title={decision.reentry_from_trade_id}>Re-entry from Trade · {shortRecordId(decision.reentry_from_trade_id)}</small>}
       {decision.reason_note&&<span>{decision.reason_note}</span>}
     </div>
     <button type="button" disabled={disabled||current} onClick={onResume} ><JournalIcon name={current?'closed':'reentry'}/>{current?'Current entry':'Resume original Decision'}</button>

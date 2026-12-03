@@ -28,7 +28,7 @@ export type BackupInfo = { backup_version: number; created_at_utc: string; schem
 export type RestoreResult = { restored_from: string; safety_backup: string; integrity: string; restored_at_utc: string };
 export type DemoTransferPreview = {
   source_schema_version:number;target_schema_version:number;database_sha256:string;archive_sha256:string;
-  sessions:number;trades:number;zones:number;decisions:number;plan_revisions:number;evidence_events:number;risk_snapshots:number;fills:number;reviews:number;correction_events:number;initial_risk_correction_events:number;source_type_correction_events:number;source_price_correction_events:number;weekly_learning_action_events:number;decision_review_events:number;market_context_events:number;decision_evidence_links:number;
+  sessions:number;trades:number;zones:number;decisions:number;plan_revisions:number;evidence_events:number;risk_snapshots:number;fills:number;reviews:number;correction_events:number;initial_risk_correction_events:number;source_type_correction_events:number;source_price_correction_events:number;weekly_learning_action_events:number;decision_review_events:number;market_context_events:number;decision_evidence_links:number;reentry_links:number;
   attachments:number;original_backup_untouched:boolean;
 };
 
@@ -59,11 +59,12 @@ export type AddLiveCandidateResult = { plan_revision_id:string; candidate_id:str
 export type PlanConsistency = { active_candidate_count:number; cancelled_candidate_count:number; warning_codes:string[] };
 
 export type CandidateDecisionInput = {
+  reentry_from_trade_id?:string|null;
   evidence_ids?: string[];
   session_id:string; candidate_id?:string|null; decision_type:'TRADE'|'NO_TRADE'|'MISSED'; intended_direction?:'LONG'|'SHORT'|null;
   reason_code?:string|null; reason_note?:string|null; decision_quality?:'A'|'B'|'C'|'INVALID'|'UNCLEAR'|null; decision_quality_note?:string|null; plan_mismatch_reason?:string|null;
 };
-export type CandidateDecision = { capture_evidence_ids?:string[]|null; decision_id:string; candidate_id?:string|null; occurred_at:string; decision_type:string; intended_direction?:string|null; reason_code?:string|null; reason_note?:string|null; decision_quality?:string|null; plan_alignment?:string|null; plan_mismatch_reason?:string|null; based_on_plan_revision_id?:string|null; based_on_candidate_revision_id?:string|null };
+export type CandidateDecision = { reentry_from_trade_id?:string|null; capture_evidence_ids?:string[]|null; decision_id:string; candidate_id?:string|null; occurred_at:string; decision_type:string; intended_direction?:string|null; reason_code?:string|null; reason_note?:string|null; decision_quality?:string|null; plan_alignment?:string|null; plan_mismatch_reason?:string|null; based_on_plan_revision_id?:string|null; based_on_candidate_revision_id?:string|null };
 
 export type CreateTradeExecutionInput = {
   decision_id:string; entry_price:number; stop_price:number; quantity:number; order_type?:'MARKET'|'LIMIT'|'STOP'|'OTHER'|null;
@@ -74,7 +75,7 @@ export type AddTradeFillInput = {
   commission?:number|null; fees?:number|null; note?:string|null;
 };
 export type MoveStopInput = { trade_id:string; stop_price:number; reason?:string|null; was_rule_compliant?:boolean|null };
-export type TradeRecordIdentity = {decision_id:string|null;candidate_id:string|null;zone_label:string|null;decision_note:string|null;decision_occurred_at:string|null};
+export type TradeRecordIdentity = {reentry_from_trade_id?:string|null;decision_id:string|null;candidate_id:string|null;zone_label:string|null;decision_note:string|null;decision_occurred_at:string|null};
 export type CrossSessionPendingReview = {trade_id:string;direction:string;review_status:'NONE'|'DRAFT';session:SessionSummary;identity?:TradeRecordIdentity};
 export type TradeMetrics = {
   trade_id:string; session_id:string; candidate_id?:string|null; identity?:TradeRecordIdentity; direction:string; status:string; average_entry?:number|null;

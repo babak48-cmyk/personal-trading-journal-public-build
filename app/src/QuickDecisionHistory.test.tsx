@@ -60,3 +60,12 @@ it('renders explicit capture links separately from temporal context and legacy u
   expect(renderToStaticMarkup(<DecisionHistoryList rows={[decision]}/>)).toContain('Capture linkage was not recorded');
   expect(renderToStaticMarkup(<DecisionHistoryList rows={[{...decision,capture_evidence_ids:[]}]}/>)).toContain('No Evidence was linked at capture');
 });
+
+it('shows saved Re-entry provenance in history and pending entry without inferring legacy links',()=>{
+  const repeat={...decision,reentry_from_trade_id:'prior-trade-stable-id'};
+  const html=renderToStaticMarkup(<DecisionHistoryList rows={[repeat]}/>);
+  expect(html).toContain('Re-entry from Trade');
+  expect(html).toContain('prior-trade-stable-id');
+  expect(renderToStaticMarkup(<PendingTradeDecisionRow decision={repeat} current={false} onResume={()=>{}}/>)).toContain('Re-entry from Trade');
+  expect(renderToStaticMarkup(<DecisionHistoryList rows={[decision]}/>)).not.toContain('Re-entry from Trade');
+});

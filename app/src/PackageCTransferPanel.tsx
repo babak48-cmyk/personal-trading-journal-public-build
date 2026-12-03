@@ -78,7 +78,7 @@ export function PackageCTransferPanel({databasePath}:{databasePath:string}){
       <strong>Read-only preflight passed — no import yet</strong>
       <p>Source schema {preview.source_schema_version} → Package C schema {preview.target_schema_version}.
         Sessions {preview.sessions}; Trades {preview.trades}; Zones {preview.zones}; Decisions {preview.decisions};
-        Plan revisions {preview.plan_revisions}; Evidence {preview.evidence_events}; Decision evidence links {preview.decision_evidence_links}; Fills {preview.fills};
+        Plan revisions {preview.plan_revisions}; Evidence {preview.evidence_events}; Decision evidence links {preview.decision_evidence_links}; Re-entry links {preview.reentry_links}; Fills {preview.fills};
         Risk snapshots {preview.risk_snapshots}; Reviews {preview.reviews}; Attachments {preview.attachments}.</p>
       <p>Audited Fill events {preview.correction_events}; Initial Risk events {preview.initial_risk_correction_events};
         Source Type events {preview.source_type_correction_events}; Source Price events {preview.source_price_correction_events};

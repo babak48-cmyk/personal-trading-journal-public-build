@@ -966,6 +966,7 @@ pub fn list_plan_timeline(conn:&Connection,session_id:&str)->Result<Vec<Timeline
 
 #[derive(Debug, Deserialize)]
 pub struct CreateCandidateDecisionInput {
+    pub reentry_from_trade_id: Option<String>,
     #[serde(default)]
     pub evidence_ids: Vec<String>,
     pub session_id: String,
@@ -981,6 +982,7 @@ pub struct CreateCandidateDecisionInput {
 
 #[derive(Debug, Serialize)]
 pub struct CandidateDecisionDto {
+    pub reentry_from_trade_id: Option<String>,
     pub capture_evidence_ids: Option<Vec<String>>,
     pub decision_id: String,
     pub candidate_id: Option<String>,
@@ -1072,10 +1074,13 @@ pub fn create_candidate_decision(conn: &Connection, input: CreateCandidateDecisi
 
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
+    if let Some(previous) = input.reentry_from_trade_id.as_deref() {
+        crate::reentry::validate_capture(conn,previous,&id,&input.session_id,input.candidate_id.as_deref(),&now)?;
+    }
     crate::decision_evidence::validate(conn,&input.session_id,input.candidate_id.as_deref(),&now,&input.evidence_ids)?;
     conn.execute(
-        "INSERT INTO candidate_decisions(decision_id,candidate_id,session_id,occurred_at,decision_type,reason_code,reason_note,decision_quality,decision_quality_note,based_on_plan_revision_id,based_on_candidate_revision_id,provenance,intended_direction,plan_alignment,plan_mismatch_reason,capture_evidence_count) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'NATIVE',?12,?13,?14,?15)",
-        params![id,input.candidate_id,input.session_id,now,input.decision_type,input.reason_code,input.reason_note,input.decision_quality,input.decision_quality_note,latest_plan,candidate_revision_id,input.intended_direction,alignment,stored_mismatch_reason,input.evidence_ids.len() as i64]
+        "INSERT INTO candidate_decisions(decision_id,candidate_id,session_id,occurred_at,decision_type,reason_code,reason_note,decision_quality,decision_quality_note,based_on_plan_revision_id,based_on_candidate_revision_id,provenance,intended_direction,plan_alignment,plan_mismatch_reason,capture_evidence_count,reentry_from_trade_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'NATIVE',?12,?13,?14,?15,?16)",
+        params![id,input.candidate_id,input.session_id,now,input.decision_type,input.reason_code,input.reason_note,input.decision_quality,input.decision_quality_note,latest_plan,candidate_revision_id,input.intended_direction,alignment,stored_mismatch_reason,input.evidence_ids.len() as i64,input.reentry_from_trade_id]
     )?;
 
     for (ordinal, evidence_id) in input.evidence_ids.iter().enumerate() {
@@ -1086,6 +1091,7 @@ pub fn create_candidate_decision(conn: &Connection, input: CreateCandidateDecisi
 
     Ok(CandidateDecisionDto {
         capture_evidence_ids: Some(input.evidence_ids),
+        reentry_from_trade_id: input.reentry_from_trade_id,
         decision_id: id,
         candidate_id: input.candidate_id,
         occurred_at: now,
@@ -1102,9 +1108,10 @@ pub fn create_candidate_decision(conn: &Connection, input: CreateCandidateDecisi
 }
 
 pub fn list_candidate_decisions(conn: &Connection, candidate_id: &str) -> Result<Vec<CandidateDecisionDto>, AppError> {
-    let mut stmt = conn.prepare("SELECT decision_id,candidate_id,occurred_at,decision_type,intended_direction,reason_code,reason_note,decision_quality,plan_alignment,plan_mismatch_reason,based_on_plan_revision_id,based_on_candidate_revision_id,capture_evidence_count FROM candidate_decisions WHERE candidate_id=?1 ORDER BY (julianday(occurred_at) IS NULL),julianday(occurred_at) DESC,rowid DESC")?;
+    let mut stmt = conn.prepare("SELECT decision_id,candidate_id,occurred_at,decision_type,intended_direction,reason_code,reason_note,decision_quality,plan_alignment,plan_mismatch_reason,based_on_plan_revision_id,based_on_candidate_revision_id,capture_evidence_count,reentry_from_trade_id FROM candidate_decisions WHERE candidate_id=?1 ORDER BY (julianday(occurred_at) IS NULL),julianday(occurred_at) DESC,rowid DESC")?;
     let rows = stmt.query_map([candidate_id], |r| Ok((CandidateDecisionDto {
         capture_evidence_ids: None,
+        reentry_from_trade_id:r.get(13)?,
         decision_id:r.get(0)?, candidate_id:r.get(1)?, occurred_at:r.get(2)?, decision_type:r.get(3)?, intended_direction:r.get(4)?, reason_code:r.get(5)?, reason_note:r.get(6)?, decision_quality:r.get(7)?, plan_alignment:r.get(8)?, plan_mismatch_reason:r.get(9)?, based_on_plan_revision_id:r.get(10)?, based_on_candidate_revision_id:r.get(11)?
     },r.get::<_,Option<i64>>(12)?)))?.collect::<Result<Vec<_>,_>>()?;
     rows.into_iter().map(|(mut decision, count)| {
@@ -1122,7 +1129,7 @@ pub fn list_unexecuted_trade_decisions(conn:&Connection,session_id:&str)->Result
     let mut stmt=conn.prepare(
         "SELECT cd.decision_id,cd.candidate_id,cd.occurred_at,cd.decision_type,cd.intended_direction,
                 cd.reason_code,cd.reason_note,cd.decision_quality,cd.plan_alignment,
-                cd.plan_mismatch_reason,cd.based_on_plan_revision_id,cd.based_on_candidate_revision_id,cd.capture_evidence_count
+                cd.plan_mismatch_reason,cd.based_on_plan_revision_id,cd.based_on_candidate_revision_id,cd.capture_evidence_count,cd.reentry_from_trade_id
          FROM candidate_decisions cd
          WHERE cd.session_id=?1 AND cd.decision_type='TRADE'
            AND NOT EXISTS(SELECT 1 FROM trades t WHERE t.decision_id=cd.decision_id)
@@ -1130,6 +1137,7 @@ pub fn list_unexecuted_trade_decisions(conn:&Connection,session_id:&str)->Result
     )?;
     let decisions=stmt.query_map([session_id],|r|Ok((CandidateDecisionDto{
         capture_evidence_ids: None,
+        reentry_from_trade_id:r.get(13)?,
         decision_id:r.get(0)?,candidate_id:r.get(1)?,occurred_at:r.get(2)?,
         decision_type:r.get(3)?,intended_direction:r.get(4)?,reason_code:r.get(5)?,
         reason_note:r.get(6)?,decision_quality:r.get(7)?,plan_alignment:r.get(8)?,
@@ -1377,6 +1385,7 @@ fn trade_execution_ledger(conn:&Connection,trade_id:&str,direction:&str,point_va
 /// not a fabricated decision-time snapshot. Missing historical metadata stays null.
 #[derive(Debug, Serialize)]
 pub struct TradeRecordIdentityDto {
+    pub reentry_from_trade_id: Option<String>,
     pub decision_id: Option<String>,
     pub candidate_id: Option<String>,
     pub zone_label: Option<String>,
@@ -1385,14 +1394,14 @@ pub struct TradeRecordIdentityDto {
 }
 fn trade_record_identity(conn:&Connection,trade_id:&str)->Result<TradeRecordIdentityDto,AppError>{
     Ok(conn.query_row(
-        "SELECT d.decision_id,t.candidate_id,c.label,d.reason_note,d.occurred_at
+        "SELECT d.decision_id,t.candidate_id,c.label,d.reason_note,d.occurred_at,d.reentry_from_trade_id
          FROM trades t
          LEFT JOIN candidate_decisions d ON d.decision_id=t.decision_id AND d.session_id=t.session_id
          LEFT JOIN candidates c ON c.candidate_id=t.candidate_id AND c.session_id=t.session_id
          WHERE t.trade_id=?1",
         [trade_id],|r|Ok(TradeRecordIdentityDto{
             decision_id:r.get(0)?,candidate_id:r.get(1)?,zone_label:r.get(2)?,
-            decision_note:r.get(3)?,decision_occurred_at:r.get(4)?,
+            decision_note:r.get(3)?,decision_occurred_at:r.get(4)?,reentry_from_trade_id:r.get(5)?,
         })
     )?)
 }
@@ -1653,7 +1662,7 @@ mod cross_session_review_queue_tests {
             instrument_tick_size_snapshot REAL,instrument_point_value_snapshot REAL,
             instrument_currency_snapshot TEXT);
           CREATE TABLE trades(trade_id TEXT PRIMARY KEY,session_id TEXT,direction TEXT,status TEXT,decision_id TEXT,candidate_id TEXT);
-          CREATE TABLE candidate_decisions(decision_id TEXT PRIMARY KEY,session_id TEXT,reason_note TEXT,occurred_at TEXT);
+          CREATE TABLE candidate_decisions(decision_id TEXT PRIMARY KEY,session_id TEXT,reason_note TEXT,occurred_at TEXT,reentry_from_trade_id TEXT);
           CREATE TABLE candidates(candidate_id TEXT PRIMARY KEY,session_id TEXT,label TEXT);
           CREATE TABLE trade_reviews(trade_id TEXT UNIQUE,status TEXT);
           INSERT INTO instruments VALUES('i','ES','E-mini S&P 500',0.25,50,'USD');
@@ -1661,7 +1670,7 @@ mod cross_session_review_queue_tests {
             VALUES('a','i','2026-11-12','DEMO','ACTIVE','2026-11-12T09:00:00'),
                   ('b','i','2026-11-13','DEMO','CLOSED','2026-11-13T09:00:00');
           INSERT INTO candidates VALUES('zone-a','a','Support A'),('zone-b','b','Resistance B');
-          INSERT INTO candidate_decisions VALUES('decision-a','a','First attempt','2026-11-12T09:10:00Z'),('decision-b','b','Second attempt','2026-11-13T09:10:00Z');
+          INSERT INTO candidate_decisions(decision_id,session_id,reason_note,occurred_at) VALUES('decision-a','a','First attempt','2026-11-12T09:10:00Z'),('decision-b','b','Second attempt','2026-11-13T09:10:00Z');
           INSERT INTO trades VALUES('a-pending','a','LONG','CLOSED','decision-a','zone-a'),
                                    ('b-draft','b','SHORT','CLOSED','decision-b','zone-b'),
                                    ('b-completed','b','LONG','CLOSED',NULL,NULL),
@@ -3146,7 +3155,7 @@ mod decision_mismatch_persistence_tests {
                 decision_id TEXT PRIMARY KEY,candidate_id TEXT,session_id TEXT,occurred_at TEXT,
                 decision_type TEXT,reason_code TEXT,reason_note TEXT,decision_quality TEXT,
                 decision_quality_note TEXT,based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT,
-                provenance TEXT,intended_direction TEXT,plan_alignment TEXT,plan_mismatch_reason TEXT,capture_evidence_count INTEGER
+                provenance TEXT,intended_direction TEXT,plan_alignment TEXT,plan_mismatch_reason TEXT,capture_evidence_count INTEGER,reentry_from_trade_id TEXT
             );
             INSERT INTO sessions VALUES('s1','ACTIVE');
             INSERT INTO candidates VALUES('zone1','s1');
@@ -3157,6 +3166,7 @@ mod decision_mismatch_persistence_tests {
 
     fn input(kind:&str,direction:Option<&str>,reason:Option<&str>) -> CreateCandidateDecisionInput {
         CreateCandidateDecisionInput{
+            reentry_from_trade_id:None,
             evidence_ids:vec![],
             session_id:"s1".into(),candidate_id:Some("zone1".into()),
             decision_type:kind.into(),intended_direction:direction.map(str::to_string),
@@ -4248,7 +4258,7 @@ mod pending_trade_decision_recovery_tests {
               decision_id TEXT,candidate_id TEXT,session_id TEXT,occurred_at TEXT,
               decision_type TEXT,intended_direction TEXT,reason_code TEXT,reason_note TEXT,
               decision_quality TEXT,plan_alignment TEXT,plan_mismatch_reason TEXT,
-              based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT,capture_evidence_count INTEGER
+              based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT,capture_evidence_count INTEGER,reentry_from_trade_id TEXT
             );
             CREATE TABLE trades (trade_id TEXT,decision_id TEXT);
             INSERT INTO candidate_decisions(decision_id,candidate_id,session_id,occurred_at,decision_type,intended_direction,reason_code,reason_note,decision_quality,plan_alignment,plan_mismatch_reason,based_on_plan_revision_id,based_on_candidate_revision_id) VALUES
@@ -4316,7 +4326,7 @@ mod decision_absolute_time_order_tests {
                 occurred_at TEXT,decision_type TEXT,intended_direction TEXT,
                 reason_code TEXT,reason_note TEXT,decision_quality TEXT,
                 plan_alignment TEXT,plan_mismatch_reason TEXT,
-                based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT,capture_evidence_count INTEGER
+                based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT,capture_evidence_count INTEGER,reentry_from_trade_id TEXT
             );
             CREATE TABLE trades(trade_id TEXT PRIMARY KEY,decision_id TEXT);
             INSERT INTO candidate_decisions(decision_id,candidate_id,session_id,occurred_at,decision_type)

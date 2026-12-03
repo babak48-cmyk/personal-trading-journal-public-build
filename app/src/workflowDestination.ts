@@ -37,6 +37,7 @@ export function removeEntryValidation(ids:readonly string[]):string[]{return ids
 export function tradeDecisionContext(identity?:import('./services/localApi').TradeRecordIdentity):string{
   if(!identity)return 'Decision context unavailable';
   const parts=[identity.decision_id?'Decision '+shortRecordId(identity.decision_id):'Decision link unavailable',zoneIdentity(identity.candidate_id,identity.zone_label)];
+  if(identity.reentry_from_trade_id)parts.push('Re-entry from Trade '+shortRecordId(identity.reentry_from_trade_id));
   if(identity.decision_occurred_at)parts.push(identity.decision_occurred_at);
   if(identity.decision_note?.trim())parts.push(identity.decision_note);
   return parts.join(' · ');

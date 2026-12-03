@@ -17,6 +17,7 @@ mod setup_playbook;
 mod paths;
 mod decision_reviews;
 mod decision_evidence;
+mod reentry;
 mod market_context;
 mod standard_options;
 mod field_guidance;
