@@ -137,6 +137,7 @@ pub struct EvidenceObservationInput {
 #[derive(Debug, Serialize)]
 pub struct EvidenceObservationDto {
     pub present: bool,
+    pub trade_id: Option<String>,
     pub evidence_id: String,
     pub occurred_at: String,
     pub candidate_id: Option<String>,
@@ -876,8 +877,8 @@ pub fn add_evidence_observations_atomic(conn:&mut Connection,inputs:Vec<Evidence
 }
 
 pub fn list_candidate_evidence(conn:&Connection,candidate_id:&str)->Result<Vec<EvidenceObservationDto>,AppError>{
-    let mut stmt=conn.prepare("SELECT eo.evidence_id,COALESCE(eo.occurred_at,''),eo.candidate_id,eo.evidence_type_id,COALESCE(eo.label_at_selection,et.original_label,et.label),eo.role,eo.direction,eo.price,eo.numeric_value,eo.strength,eo.note,eo.present FROM evidence_observations eo JOIN evidence_types et ON et.evidence_type_id=eo.evidence_type_id WHERE eo.candidate_id=?1 ORDER BY eo.occurred_at DESC,eo.rowid DESC")?;
-    let rows=stmt.query_map([candidate_id],|r|Ok(EvidenceObservationDto{evidence_id:r.get(0)?,occurred_at:r.get(1)?,candidate_id:r.get(2)?,evidence_type_id:r.get(3)?,evidence_label:r.get(4)?,role:r.get(5)?,direction:r.get(6)?,price:r.get(7)?,numeric_value:r.get(8)?,strength:r.get(9)?,note:r.get(10)?,present:r.get::<_,i64>(11)?==1}))?;
+    let mut stmt=conn.prepare("SELECT eo.evidence_id,COALESCE(eo.occurred_at,''),eo.candidate_id,eo.evidence_type_id,COALESCE(eo.label_at_selection,et.original_label,et.label),eo.role,eo.direction,eo.price,eo.numeric_value,eo.strength,eo.note,eo.present,eo.trade_id FROM evidence_observations eo JOIN evidence_types et ON et.evidence_type_id=eo.evidence_type_id WHERE eo.candidate_id=?1 ORDER BY eo.occurred_at DESC,eo.rowid DESC")?;
+    let rows=stmt.query_map([candidate_id],|r|Ok(EvidenceObservationDto{trade_id:r.get(12)?,evidence_id:r.get(0)?,occurred_at:r.get(1)?,candidate_id:r.get(2)?,evidence_type_id:r.get(3)?,evidence_label:r.get(4)?,role:r.get(5)?,direction:r.get(6)?,price:r.get(7)?,numeric_value:r.get(8)?,strength:r.get(9)?,note:r.get(10)?,present:r.get::<_,i64>(11)?==1}))?;
     Ok(rows.collect::<Result<Vec<_>,_>>()?)
 }
 
@@ -965,6 +966,8 @@ pub fn list_plan_timeline(conn:&Connection,session_id:&str)->Result<Vec<Timeline
 
 #[derive(Debug, Deserialize)]
 pub struct CreateCandidateDecisionInput {
+    #[serde(default)]
+    pub evidence_ids: Vec<String>,
     pub session_id: String,
     pub candidate_id: Option<String>,
     pub decision_type: String,
@@ -978,6 +981,7 @@ pub struct CreateCandidateDecisionInput {
 
 #[derive(Debug, Serialize)]
 pub struct CandidateDecisionDto {
+    pub capture_evidence_ids: Option<Vec<String>>,
     pub decision_id: String,
     pub candidate_id: Option<String>,
     pub occurred_at: String,
@@ -1024,6 +1028,8 @@ pub fn create_candidate_decision(conn: &Connection, input: CreateCandidateDecisi
         && input.reason_note.as_deref().unwrap_or("").trim().is_empty() {
         return Err(AppError::Validation("No-trade and Missed decisions require a reason".into()));
     }
+    let tx = conn.unchecked_transaction()?;
+    let conn = &*tx;
     let session_status: String = conn.query_row("SELECT status FROM sessions WHERE session_id=?1", [&input.session_id], |r| r.get(0))?;
     if session_status != "ACTIVE" { return Err(AppError::Validation("decisions require an active session".into())); }
 
@@ -1066,12 +1072,20 @@ pub fn create_candidate_decision(conn: &Connection, input: CreateCandidateDecisi
 
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
+    crate::decision_evidence::validate(conn,&input.session_id,input.candidate_id.as_deref(),&now,&input.evidence_ids)?;
     conn.execute(
-        "INSERT INTO candidate_decisions(decision_id,candidate_id,session_id,occurred_at,decision_type,reason_code,reason_note,decision_quality,decision_quality_note,based_on_plan_revision_id,based_on_candidate_revision_id,provenance,intended_direction,plan_alignment,plan_mismatch_reason) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'NATIVE',?12,?13,?14)",
-        params![id,input.candidate_id,input.session_id,now,input.decision_type,input.reason_code,input.reason_note,input.decision_quality,input.decision_quality_note,latest_plan,candidate_revision_id,input.intended_direction,alignment,stored_mismatch_reason]
+        "INSERT INTO candidate_decisions(decision_id,candidate_id,session_id,occurred_at,decision_type,reason_code,reason_note,decision_quality,decision_quality_note,based_on_plan_revision_id,based_on_candidate_revision_id,provenance,intended_direction,plan_alignment,plan_mismatch_reason,capture_evidence_count) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'NATIVE',?12,?13,?14,?15)",
+        params![id,input.candidate_id,input.session_id,now,input.decision_type,input.reason_code,input.reason_note,input.decision_quality,input.decision_quality_note,latest_plan,candidate_revision_id,input.intended_direction,alignment,stored_mismatch_reason,input.evidence_ids.len() as i64]
     )?;
 
+    for (ordinal, evidence_id) in input.evidence_ids.iter().enumerate() {
+        conn.execute("INSERT INTO decision_capture_evidence(decision_id,evidence_id,ordinal) VALUES(?1,?2,?3)",
+            params![id,evidence_id,ordinal as i64])?;
+    }
+    tx.commit()?;
+
     Ok(CandidateDecisionDto {
+        capture_evidence_ids: Some(input.evidence_ids),
         decision_id: id,
         candidate_id: input.candidate_id,
         occurred_at: now,
@@ -1088,11 +1102,15 @@ pub fn create_candidate_decision(conn: &Connection, input: CreateCandidateDecisi
 }
 
 pub fn list_candidate_decisions(conn: &Connection, candidate_id: &str) -> Result<Vec<CandidateDecisionDto>, AppError> {
-    let mut stmt = conn.prepare("SELECT decision_id,candidate_id,occurred_at,decision_type,intended_direction,reason_code,reason_note,decision_quality,plan_alignment,plan_mismatch_reason,based_on_plan_revision_id,based_on_candidate_revision_id FROM candidate_decisions WHERE candidate_id=?1 ORDER BY (julianday(occurred_at) IS NULL),julianday(occurred_at) DESC,rowid DESC")?;
-    let rows = stmt.query_map([candidate_id], |r| Ok(CandidateDecisionDto {
+    let mut stmt = conn.prepare("SELECT decision_id,candidate_id,occurred_at,decision_type,intended_direction,reason_code,reason_note,decision_quality,plan_alignment,plan_mismatch_reason,based_on_plan_revision_id,based_on_candidate_revision_id,capture_evidence_count FROM candidate_decisions WHERE candidate_id=?1 ORDER BY (julianday(occurred_at) IS NULL),julianday(occurred_at) DESC,rowid DESC")?;
+    let rows = stmt.query_map([candidate_id], |r| Ok((CandidateDecisionDto {
+        capture_evidence_ids: None,
         decision_id:r.get(0)?, candidate_id:r.get(1)?, occurred_at:r.get(2)?, decision_type:r.get(3)?, intended_direction:r.get(4)?, reason_code:r.get(5)?, reason_note:r.get(6)?, decision_quality:r.get(7)?, plan_alignment:r.get(8)?, plan_mismatch_reason:r.get(9)?, based_on_plan_revision_id:r.get(10)?, based_on_candidate_revision_id:r.get(11)?
-    }))?.collect::<Result<Vec<_>,_>>()?;
-    Ok(rows)
+    },r.get::<_,Option<i64>>(12)?)))?.collect::<Result<Vec<_>,_>>()?;
+    rows.into_iter().map(|(mut decision, count)| {
+        decision.capture_evidence_ids = crate::decision_evidence::read(conn,&decision.decision_id,count)?;
+        Ok(decision)
+    }).collect()
 }
 
 /// Chronological sorting must compare absolute instants (RFC3339 may have offsets),
@@ -1104,20 +1122,24 @@ pub fn list_unexecuted_trade_decisions(conn:&Connection,session_id:&str)->Result
     let mut stmt=conn.prepare(
         "SELECT cd.decision_id,cd.candidate_id,cd.occurred_at,cd.decision_type,cd.intended_direction,
                 cd.reason_code,cd.reason_note,cd.decision_quality,cd.plan_alignment,
-                cd.plan_mismatch_reason,cd.based_on_plan_revision_id,cd.based_on_candidate_revision_id
+                cd.plan_mismatch_reason,cd.based_on_plan_revision_id,cd.based_on_candidate_revision_id,cd.capture_evidence_count
          FROM candidate_decisions cd
          WHERE cd.session_id=?1 AND cd.decision_type='TRADE'
            AND NOT EXISTS(SELECT 1 FROM trades t WHERE t.decision_id=cd.decision_id)
          ORDER BY (julianday(cd.occurred_at) IS NULL),julianday(cd.occurred_at) DESC,cd.rowid DESC"
     )?;
-    let decisions=stmt.query_map([session_id],|r|Ok(CandidateDecisionDto{
+    let decisions=stmt.query_map([session_id],|r|Ok((CandidateDecisionDto{
+        capture_evidence_ids: None,
         decision_id:r.get(0)?,candidate_id:r.get(1)?,occurred_at:r.get(2)?,
         decision_type:r.get(3)?,intended_direction:r.get(4)?,reason_code:r.get(5)?,
         reason_note:r.get(6)?,decision_quality:r.get(7)?,plan_alignment:r.get(8)?,
         plan_mismatch_reason:r.get(9)?,based_on_plan_revision_id:r.get(10)?,
         based_on_candidate_revision_id:r.get(11)?
-    }))?.collect::<Result<Vec<_>,_>>()?;
-    Ok(decisions)
+    },r.get::<_,Option<i64>>(12)?)))?.collect::<Result<Vec<_>,_>>()?;
+    decisions.into_iter().map(|(mut decision, count)| {
+        decision.capture_evidence_ids = crate::decision_evidence::read(conn,&decision.decision_id,count)?;
+        Ok(decision)
+    }).collect()
 }
 
 // =============================
@@ -3124,7 +3146,7 @@ mod decision_mismatch_persistence_tests {
                 decision_id TEXT PRIMARY KEY,candidate_id TEXT,session_id TEXT,occurred_at TEXT,
                 decision_type TEXT,reason_code TEXT,reason_note TEXT,decision_quality TEXT,
                 decision_quality_note TEXT,based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT,
-                provenance TEXT,intended_direction TEXT,plan_alignment TEXT,plan_mismatch_reason TEXT
+                provenance TEXT,intended_direction TEXT,plan_alignment TEXT,plan_mismatch_reason TEXT,capture_evidence_count INTEGER
             );
             INSERT INTO sessions VALUES('s1','ACTIVE');
             INSERT INTO candidates VALUES('zone1','s1');
@@ -3135,12 +3157,49 @@ mod decision_mismatch_persistence_tests {
 
     fn input(kind:&str,direction:Option<&str>,reason:Option<&str>) -> CreateCandidateDecisionInput {
         CreateCandidateDecisionInput{
+            evidence_ids:vec![],
             session_id:"s1".into(),candidate_id:Some("zone1".into()),
             decision_type:kind.into(),intended_direction:direction.map(str::to_string),
             reason_code:if kind=="TRADE"{None}else{Some("MISSING_CONFIRMATION".into())},
             reason_note:None,decision_quality:None,decision_quality_note:None,
             plan_mismatch_reason:reason.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn decision_evidence_selection_is_scoped_independent_and_atomic() {
+        let db=memory_db();
+        db.execute_batch("CREATE TABLE evidence_observations(evidence_id TEXT PRIMARY KEY,session_id TEXT,candidate_id TEXT,trade_id TEXT,occurred_at TEXT);
+          CREATE TABLE decision_capture_evidence(decision_id TEXT,evidence_id TEXT,ordinal INTEGER,UNIQUE(decision_id,evidence_id));
+          INSERT INTO evidence_observations VALUES
+            ('support','s1','zone1',NULL,'2026-01-01T09:00:00+11:00'),
+            ('contrary','s1','zone1',NULL,'2026-01-01T09:02:00+11:00'),
+            ('other-zone','s1','zone2',NULL,'2026-01-01T09:00:00Z'),
+            ('other-session','s2','zone1',NULL,'2026-01-01T09:00:00Z'),
+            ('future','s1','zone1',NULL,'9999-01-01T09:00:00Z'),
+            ('unknown','s1','zone1',NULL,NULL),
+            ('trade','s1','zone1','existing','2026-01-01T09:00:00Z');").unwrap();
+        let make=|kind:&str, ids:&[&str]| {
+            let mut decision=input(kind,if kind=="TRADE" {Some("LONG")} else {None},None);
+            decision.evidence_ids=ids.iter().map(|id| (*id).into()).collect();
+            decision
+        };
+        let first=create_candidate_decision(&db,make("TRADE",&["support"])).unwrap();
+        let second=create_candidate_decision(&db,make("NO_TRADE",&["contrary"])).unwrap();
+        let third=create_candidate_decision(&db,make("MISSED",&["contrary","support"])).unwrap();
+        let rows=list_candidate_decisions(&db,"zone1").unwrap();
+        for (decision, expected) in [(&first,vec!["support"]),(&second,vec!["contrary"]),(&third,vec!["contrary","support"])] {
+            assert_eq!(rows.iter().find(|row| row.decision_id==decision.decision_id).unwrap().capture_evidence_ids.as_ref().unwrap(),&expected);
+        }
+        for bad in ["other-zone","other-session","future","unknown","trade","missing"] {
+            assert!(create_candidate_decision(&db,make("MISSED",&[bad])).is_err());
+        }
+        assert!(create_candidate_decision(&db,make("MISSED",&["support","support"])).is_err());
+        db.execute_batch("CREATE TRIGGER test_link_fail BEFORE INSERT ON decision_capture_evidence
+          WHEN NEW.ordinal=1 BEGIN SELECT RAISE(ABORT,'synthetic second-link failure'); END;").unwrap();
+        assert!(create_candidate_decision(&db,make("MISSED",&["support","contrary"])).is_err());
+        assert_eq!(list_candidate_decisions(&db,"zone1").unwrap().len(),3);
+        assert_eq!(db.query_row("SELECT count(*) FROM decision_capture_evidence",[],|row|row.get::<_,i64>(0)).unwrap(),4);
     }
 
     #[test]
@@ -3221,7 +3280,7 @@ mod decision_mismatch_persistence_tests {
                 evidence_type_id TEXT PRIMARY KEY,label TEXT NOT NULL,active INTEGER NOT NULL
             , original_label TEXT);
             CREATE TABLE evidence_observations(
-                evidence_id TEXT PRIMARY KEY,session_id TEXT NOT NULL,candidate_id TEXT,
+                evidence_id TEXT PRIMARY KEY,session_id TEXT NOT NULL,candidate_id TEXT,trade_id TEXT,
                 evidence_type_id TEXT NOT NULL,role TEXT NOT NULL,occurred_at TEXT NOT NULL,
                 direction TEXT,price REAL,numeric_value REAL,strength REAL,
                 present INTEGER NOT NULL,note TEXT,provenance TEXT NOT NULL
@@ -4189,10 +4248,10 @@ mod pending_trade_decision_recovery_tests {
               decision_id TEXT,candidate_id TEXT,session_id TEXT,occurred_at TEXT,
               decision_type TEXT,intended_direction TEXT,reason_code TEXT,reason_note TEXT,
               decision_quality TEXT,plan_alignment TEXT,plan_mismatch_reason TEXT,
-              based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT
+              based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT,capture_evidence_count INTEGER
             );
             CREATE TABLE trades (trade_id TEXT,decision_id TEXT);
-            INSERT INTO candidate_decisions VALUES
+            INSERT INTO candidate_decisions(decision_id,candidate_id,session_id,occurred_at,decision_type,intended_direction,reason_code,reason_note,decision_quality,plan_alignment,plan_mismatch_reason,based_on_plan_revision_id,based_on_candidate_revision_id) VALUES
               ('d-executed','zone-1','session-a','2026-11-12T09:00:00Z','TRADE','LONG',NULL,NULL,NULL,NULL,NULL,NULL,'rev-1'),
               ('d-pending','zone-1','session-a','2026-11-12T09:05:00Z','TRADE','LONG',NULL,NULL,NULL,NULL,NULL,NULL,'rev-1'),
               ('d-pending-2','zone-1','session-a','2026-11-12T09:07:00Z','TRADE','SHORT',NULL,NULL,NULL,NULL,NULL,NULL,'rev-2'),
@@ -4257,7 +4316,7 @@ mod decision_absolute_time_order_tests {
                 occurred_at TEXT,decision_type TEXT,intended_direction TEXT,
                 reason_code TEXT,reason_note TEXT,decision_quality TEXT,
                 plan_alignment TEXT,plan_mismatch_reason TEXT,
-                based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT
+                based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT,capture_evidence_count INTEGER
             );
             CREATE TABLE trades(trade_id TEXT PRIMARY KEY,decision_id TEXT);
             INSERT INTO candidate_decisions(decision_id,candidate_id,session_id,occurred_at,decision_type)

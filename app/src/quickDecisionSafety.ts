@@ -14,11 +14,11 @@ export function missingTradeDirection(direction:ExplicitTradeDirection,decisionT
 /** Pending editor values are not a saved Decision.
  * Switching Zones or canceling requires consent only when the user actually entered content. */
 export function hasUnsavedDecisionCapture(input:Readonly<{
-  note:string;reason:string;quality:string;mismatchReason:string;
+  note:string;reason:string;quality:string;mismatchReason:string;evidenceIds?:readonly string[];
   direction:ExplicitTradeDirection;defaultDirection:ExplicitTradeDirection;
   decisionType:'TRADE'|'NO_TRADE'|'MISSED';initialType:'TRADE'|'NO_TRADE'|'MISSED';
 }>):boolean{
-  return !!input.note.trim()||!!input.reason.trim()||!!input.quality.trim()
+  return !!input.evidenceIds?.length||!!input.note.trim()||!!input.reason.trim()||!!input.quality.trim()
     ||!!input.mismatchReason.trim()||input.direction!==input.defaultDirection
     ||input.decisionType!==input.initialType;
 }
@@ -71,4 +71,15 @@ export function attemptEvidenceTiming(observedAt:string,decisionAt:string,previo
   if(e>d)return 'AFTER_DECISION';
   if(p!==undefined&&e<p)return 'BEFORE_PREVIOUS';
   return 'BETWEEN_DECISIONS';
+}
+
+/** Eligible saved evidence is independent of the inferred attempt windows. */
+export function selectableDecisionEvidence(
+  rows: readonly import('./services/localApi').EvidenceObservation[],
+  zone: string,
+  now: number,
+) {
+  return rows.filter(row => row.candidate_id === zone && !row.trade_id
+    && /(?:Z|[+-][0-9]{2}:[0-9]{2})$/i.test(row.occurred_at)
+    && Date.parse(row.occurred_at) <= now);
 }

@@ -21,10 +21,10 @@ import { zoneRequiredIssues, zoneRangeOrderIssue } from './zoneRequired';
 import { tradePositionDisclosure } from './tradeMetricsDisclosure';
 import { hasUncertainWrite, canAcknowledgeVerifiedHistory, captureInputsLocked } from './writeOutcomeGuard';
 import { previewEntryRisk } from './entryRiskPreview';
-import { directionFromZoneIntent, missingTradeDirection, hasUnsavedDecisionCapture, requiresDecisionLeaveGate, confirmedEvidenceZoneDestination, quickDecisionSwitchDisposition, type ExplicitTradeDirection } from './quickDecisionSafety';
+import { directionFromZoneIntent, missingTradeDirection, hasUnsavedDecisionCapture, selectableDecisionEvidence, requiresDecisionLeaveGate, confirmedEvidenceZoneDestination, quickDecisionSwitchDisposition, type ExplicitTradeDirection } from './quickDecisionSafety';
 import { hasUnsavedEvidenceDraft, shouldPromptEvidencePageLeave } from './quickEvidenceDraftGuard';
 import { scopedQuickDraftKey } from './quickDraftIdentity';
-import { DecisionHistoryList, PendingTradeDecisionRow } from './QuickDecisionHistory';
+import { DecisionEvidencePicker, DecisionHistoryList, PendingTradeDecisionRow } from './QuickDecisionHistory';
 import { visibleOrderedEvidenceFields, EVIDENCE_DETAILS_ORDER } from './visibleOrderedEvidenceFields';
 import { visibleOrderedDecisionFields, DECISION_DETAILS_ORDER } from './visibleOrderedDecisionFields';
 import { hasUnsavedEntryInputs, hasUnsavedManagementInputs, hasUnsavedReviewChanges } from './quickUnsavedCapture';
@@ -317,8 +317,9 @@ export function App(){
   const [pendingDirectEvidenceZone,setPendingDirectEvidenceZone]=useState<CurrentCandidate|null>(null);
   const decisionDraftsRef=useRef<Record<string,{
     decisionType:'TRADE'|'NO_TRADE'|'MISSED';direction:ExplicitTradeDirection;reason:string;note:string;
-    quality:'A'|'B'|'C'|'INVALID'|'UNCLEAR'|'';mismatchReason:string;
+    quality:'A'|'B'|'C'|'INVALID'|'UNCLEAR'|'';mismatchReason:string;evidenceIds:string[];
   }>>({});
+  const [decisionEvidenceIds,setDecisionEvidenceIds]=useState<string[]>([]);
   const decisionSavingRef=useRef(false);
   const [decisionSaving,setDecisionSaving]=useState(false);
   const [decisionSaveFeedback,setDecisionSaveFeedback]=useState('');
@@ -1450,7 +1451,7 @@ export function App(){
     if(keep){
       decisionDraftsRef.current[key]={
         decisionType,direction:decisionDirection,reason:decisionReason,note:decisionNote,
-        quality:decisionQuality,mismatchReason,
+        quality:decisionQuality,mismatchReason,evidenceIds:decisionEvidenceIds,
       };
       setMessage('Unsaved Decision draft kept in memory for this running app; it was NOT saved to the journal database.');
     }else{
@@ -1461,7 +1462,7 @@ export function App(){
   }
   function decisionEditorHasUnsavedInput():boolean{
     return !!decisionCandidate&&hasUnsavedDecisionCapture({
-      note:decisionNote,reason:decisionReason,quality:decisionQuality,mismatchReason,
+      note:decisionNote,reason:decisionReason,quality:decisionQuality,mismatchReason,evidenceIds:decisionEvidenceIds,
       direction:decisionDirection,defaultDirection:directionFromZoneIntent(decisionCandidate.directional_intent),
       decisionType,initialType:decisionInitialType,
     });
@@ -1489,6 +1490,7 @@ export function App(){
     setDecisionType(savedDraft?.decisionType??type);setDecisionInitialType(type);
     setDecisionReason(savedDraft?.reason??'');setDecisionNote(savedDraft?.note??'');
     setDecisionQuality(savedDraft?.quality??'');setMismatchReason(savedDraft?.mismatchReason??'');
+    setDecisionEvidenceIds(savedDraft?.evidenceIds??[]);
     setDecisionDirection(savedDraft?.direction??directionFromZoneIntent(c.directional_intent));
     const generation=sessionLoadRequestRef.current;
     void localApi.listCandidateDecisions(c.candidate_id).then(rows=>{
@@ -1502,6 +1504,11 @@ export function App(){
     const isTrade=decisionType==='TRADE';
     if(isTrade&&pendingTradeDecision){
       setDecisionSaveFeedback('An earlier TRADE decision is still open for entry. Use Continue trade entry to finish it or close the entry editor. This decision draft stays available.');
+      return;
+    }
+    const eligible=selectableDecisionEvidence(candidateEvidence[decisionCandidate.candidate_id]??[],decisionCandidate.candidate_id,Date.now());
+    if(decisionEvidenceIds.some(id=>!eligible.some(item=>item.evidence_id===id))){
+      setDecisionSaveFeedback('Remove any unavailable Evidence selections or refresh saved history before saving.');
       return;
     }
     const decisionMissing:ValidationIssue[]=[];
@@ -1539,7 +1546,7 @@ export function App(){
       return;
     }
     try{
-      const saved=await localApi.createCandidateDecision({session_id:active.session_id,candidate_id:decisionCandidate.candidate_id,decision_type:decisionType,intended_direction:isTrade?(decisionDirection||null):null,reason_code:decisionReason||null,reason_note:decisionNote||null,decision_quality:decisionQuality||null,decision_quality_note:null,plan_mismatch_reason:opposite?(mismatchReason||null):null});
+      const saved=await localApi.createCandidateDecision({session_id:active.session_id,candidate_id:decisionCandidate.candidate_id,decision_type:decisionType,intended_direction:isTrade?(decisionDirection||null):null,reason_code:decisionReason||null,reason_note:decisionNote||null,decision_quality:decisionQuality||null,decision_quality_note:null,plan_mismatch_reason:opposite?(mismatchReason||null):null,evidence_ids:decisionEvidenceIds});
       // Once the backend acknowledges a decision, do not report a later history-refresh
       // failure as a failed save: retrying could create a duplicate decision.
       try {
@@ -1552,6 +1559,7 @@ export function App(){
       try { setTimeline(await localApi.listPlanTimeline(active.session_id)); }
       catch (refreshError) { setMessage('Decision saved, but timeline could not refresh: '+String(refreshError)); }
       delete decisionDraftsRef.current[decisionDraftKey(decisionCandidate.candidate_id,decisionType)];
+      setDecisionEvidenceIds([]);
       setDecisionClosePrompt(false);setPendingDecisionPage(null);
       if(isTrade){ clearPreviousEntryValidation(); setUnexecutedRefreshToken(v=>v+1);setNotebookPage('EXECUTION'); setPendingTradeDecision(saved); setEntryPrice(null); setStopPrice(null); setTradeQty(1); setPlannedTarget(null); setEntryCommissionInput('');setEntryFeesInput(''); setMessage('Trade decision saved. Record only entry, stop and quantity now.'); focusQuickEntryInput(saved.decision_id); }
       else {const notice=`${decisionType.replace('_','-')} saved for this Zone. You can record another decision if the Zone is revisited.`;setMessage(notice);setLastDecisionNotice(notice);}
@@ -2341,6 +2349,10 @@ export function App(){
             <div className="decisionSnapshot"><span><b><JournalIcon name="plan"/>Planned intent</b>{decisionCandidate.directional_intent}</span><span><b><JournalIcon name="details"/>Status</b>{decisionCandidate.current_status}</span><span><b><JournalIcon name="level"/>Sources</b>{decisionCandidate.sources.slice(0,3).join(' · ')||'—'}</span></div>
             {decisionClosePrompt&&<div className="warningBox" id="decision-unsaved-close-warning" role="alertdialog" aria-label="Unsaved Decision" aria-modal="false"><strong>UNSAVED Decision — not recorded</strong><p>Closing without keeping this draft loses your current inputs. Existing saved Decisions will not be changed.</p><div className="rowActions"><button type="button" className="primary" onClick={()=>setDecisionClosePrompt(false)}>Keep editing</button><button type="button" onClick={()=>resolveDecisionClose(true)}>Close and keep draft</button><button type="button" onClick={()=>resolveDecisionClose(false)}>Discard draft and close</button></div></div>}
             {pendingDecisionPage&&<div className="warningBox" id="decision-page-navigation-warning" role="alertdialog" aria-label="Unsaved Decision navigation" aria-modal="false"><strong>UNSAVED Decision — not recorded</strong><p>Go to another page without recording a Decision? This draft stays in the editor; return to Decision to continue.</p><div className="rowActions"><button type="button" className="primary" onClick={()=>{setPendingDecisionPage(null);setPendingDirectEvidenceZone(null);}}>Keep editing</button><button type="button" onClick={continueWithDecisionDraftPreserved}>Continue and keep draft</button></div></div>}
+            <DecisionEvidencePicker
+              eligible={candidateEvidence[decisionCandidate.candidate_id]&&selectableDecisionEvidence(candidateEvidence[decisionCandidate.candidate_id],decisionCandidate.candidate_id,Date.now())}
+              selected={decisionEvidenceIds} locked={captureInputsLocked(decisionSaving,decisionSaveUncertainZoneId,decisionCandidate.candidate_id)}
+              onToggle={id=>setDecisionEvidenceIds(ids=>ids.includes(id)?ids.filter(value=>value!==id):ids.length<32?[...ids,id]:ids)}/>
             <div className="rowActions"><button type="button" disabled={decisionSaving} onClick={requestCloseDecisionEditor}>Cancel</button><button className="primary" disabled={captureInputsLocked(decisionSaving,decisionSaveUncertainZoneId,decisionCandidate.candidate_id)} onClick={saveDecision}>{decisionSaving?'Saving…':'Save decision'}</button></div>{decisionSaveFeedback&&<p role="alert" className="warningBox">{decisionSaveFeedback}</p>}{hasUncertainWrite(decisionSaveUncertainZoneId,decisionCandidate.candidate_id)&&<div className="rowActions"><button type="button" disabled={decisionHistoryVerifying} onClick={verifyDecisionWriteOutcome}>{decisionHistoryVerifying?'Checking…':'Refresh saved decisions'}</button><button type="button" disabled={!canAcknowledgeVerifiedHistory(decisionSaveUncertainZoneId,decisionHistoryCheckedZoneId,decisionCandidate.candidate_id)} onClick={()=>{setDecisionSaveUncertainZoneId(null);setDecisionHistoryCheckedZoneId(null);setDecisionSaveFeedback('Retry enabled by manual acknowledgement. Ensure the attempted Decision is absent from history before saving again.');}}>I checked history — enable retry</button></div>}
             {(candidateDecisions[decisionCandidate.candidate_id]??[]).length>0&&<details><summary><JournalIcon name="restore"/>Previous decisions at this zone</summary><DecisionHistoryList rows={candidateDecisions[decisionCandidate.candidate_id]??[]} evidence={candidateEvidence[decisionCandidate.candidate_id]}/></details>}
           </div>}

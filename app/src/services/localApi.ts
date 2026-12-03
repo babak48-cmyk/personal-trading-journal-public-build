@@ -28,7 +28,7 @@ export type BackupInfo = { backup_version: number; created_at_utc: string; schem
 export type RestoreResult = { restored_from: string; safety_backup: string; integrity: string; restored_at_utc: string };
 export type DemoTransferPreview = {
   source_schema_version:number;target_schema_version:number;database_sha256:string;archive_sha256:string;
-  sessions:number;trades:number;zones:number;decisions:number;plan_revisions:number;evidence_events:number;risk_snapshots:number;fills:number;reviews:number;correction_events:number;initial_risk_correction_events:number;source_type_correction_events:number;source_price_correction_events:number;weekly_learning_action_events:number;decision_review_events:number;market_context_events:number;
+  sessions:number;trades:number;zones:number;decisions:number;plan_revisions:number;evidence_events:number;risk_snapshots:number;fills:number;reviews:number;correction_events:number;initial_risk_correction_events:number;source_type_correction_events:number;source_price_correction_events:number;weekly_learning_action_events:number;decision_review_events:number;market_context_events:number;decision_evidence_links:number;
   attachments:number;original_backup_untouched:boolean;
 };
 
@@ -37,7 +37,7 @@ export type CreateLevelSourceInput = { label:string; source_group:string; descri
 export type UpdateLevelSourceInput = { source_type_id:string; label:string; source_group:string; description?:string|null; active:boolean; display_order:number };
 export type EvidenceType = { evidence_type_id:string; code:string; label:string; family:string; research_status:string; active?:boolean };
 export type EvidenceObservationInput = { present?:boolean; session_id:string; candidate_id?:string|null; evidence_type_id:string; role:'LEVEL_SOURCE'|'SETUP_SUPPORT'|'ENTRY_CONFIRMATION'|'CONTRADICTING_EVIDENCE'|'INVALIDATION'|'MANAGEMENT_SIGNAL'|'EXIT_SIGNAL'|'GENERAL_OBSERVATION'; direction?:'BUY'|'SELL'|'NEUTRAL'|null; price?:number|null; numeric_value?:number|null; strength?:number|null; note?:string|null };
-export type EvidenceObservation = { present?:boolean; evidence_id:string; occurred_at:string; candidate_id?:string|null; evidence_type_id:string; evidence_label:string; role:string; direction?:string|null; price?:number|null; numeric_value?:number|null; strength?:number|null; note?:string|null };
+export type EvidenceObservation = { trade_id?:string|null; present?:boolean; evidence_id:string; occurred_at:string; candidate_id?:string|null; evidence_type_id:string; evidence_label:string; role:string; direction?:string|null; price?:number|null; numeric_value?:number|null; strength?:number|null; note?:string|null };
 export type CandidateSourceInput = { source_type_id: string; is_primary?: boolean; source_price?: number|null; note?: string|null };
 export type CandidateDraftInput = {
   label?: string|null; directional_intent: 'LONG'|'SHORT'|'CONDITIONAL'|'WATCH'|'UNKNOWN';
@@ -59,10 +59,11 @@ export type AddLiveCandidateResult = { plan_revision_id:string; candidate_id:str
 export type PlanConsistency = { active_candidate_count:number; cancelled_candidate_count:number; warning_codes:string[] };
 
 export type CandidateDecisionInput = {
+  evidence_ids?: string[];
   session_id:string; candidate_id?:string|null; decision_type:'TRADE'|'NO_TRADE'|'MISSED'; intended_direction?:'LONG'|'SHORT'|null;
   reason_code?:string|null; reason_note?:string|null; decision_quality?:'A'|'B'|'C'|'INVALID'|'UNCLEAR'|null; decision_quality_note?:string|null; plan_mismatch_reason?:string|null;
 };
-export type CandidateDecision = { decision_id:string; candidate_id?:string|null; occurred_at:string; decision_type:string; intended_direction?:string|null; reason_code?:string|null; reason_note?:string|null; decision_quality?:string|null; plan_alignment?:string|null; plan_mismatch_reason?:string|null; based_on_plan_revision_id?:string|null; based_on_candidate_revision_id?:string|null };
+export type CandidateDecision = { capture_evidence_ids?:string[]|null; decision_id:string; candidate_id?:string|null; occurred_at:string; decision_type:string; intended_direction?:string|null; reason_code?:string|null; reason_note?:string|null; decision_quality?:string|null; plan_alignment?:string|null; plan_mismatch_reason?:string|null; based_on_plan_revision_id?:string|null; based_on_candidate_revision_id?:string|null };
 
 export type CreateTradeExecutionInput = {
   decision_id:string; entry_price:number; stop_price:number; quantity:number; order_type?:'MARKET'|'LIMIT'|'STOP'|'OTHER'|null;

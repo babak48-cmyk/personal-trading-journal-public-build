@@ -55,6 +55,7 @@ fn validate_archived_sqlite(db_bytes:&[u8], declared_schema:u32)->Result<(),AppE
     }
     if declared_schema>=16 { crate::decision_reviews::verify_all(&conn)?; }
     if declared_schema>=17 { crate::market_context::verify_all(&conn)?; }
+    if declared_schema>=20 { crate::decision_evidence::verify_all(&conn)?; }
     Ok(())
 }
 
@@ -162,6 +163,7 @@ pub fn restore_to_staging(paths: &AppPaths, backup_path: &Path) -> Result<PathBu
     crate::source_price_corrections::verify_all(&conn)?;
     crate::decision_reviews::verify_all(&conn)?;
     crate::market_context::verify_all(&conn)?;
+    crate::decision_evidence::verify_all(&conn)?;
     drop(conn);
     guard.0 = None;
     Ok(staging)
@@ -277,6 +279,7 @@ where F:FnOnce(&rusqlite::Connection)->Result<(),AppError> {
         crate::source_price_corrections::verify_all(&conn)?;
     crate::decision_reviews::verify_all(&conn)?;
     crate::market_context::verify_all(&conn)?;
+    crate::decision_evidence::verify_all(&conn)?;
         postcheck(&conn)?;
         // A restored database is a new draft generation even at the same path.
         // Only local editor namespace metadata changes; journal history remains untouched.
@@ -354,6 +357,13 @@ mod backup_integrity_tests {
         let source=make(root.join("source"));let target=make(root.join("target"));
         let mut c=db::open_database(&source.database()).unwrap();
         c.execute_batch("INSERT INTO workspaces(workspace_id,name,created_at) VALUES('w','Synthetic','now'); INSERT INTO instruments(instrument_id,workspace_id,symbol,tick_size,point_value) VALUES('i','w','ES',0.25,50); INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at) VALUES('s','w','i','2026-11-23','DEMO','now','CLOSED','now','now'); INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction) VALUES('d','s','2026-11-23T08:00:00Z','MISSED','LONG');").unwrap();
+        c.execute_batch("INSERT INTO candidates(candidate_id,session_id,instrument_id,identified_when,created_at) VALUES('z','s','i','PRE_SESSION','now');
+          INSERT INTO evidence_types(evidence_type_id,workspace_id,code,label,family) VALUES('et','w','TEST','Test Evidence','Test');
+          INSERT INTO evidence_observations(evidence_id,session_id,candidate_id,evidence_type_id,role,occurred_at,present)
+          VALUES('e','s','z','et','INVALIDATION','2026-11-23T07:59:00Z',0);
+          INSERT INTO candidate_decisions(decision_id,candidate_id,session_id,occurred_at,decision_type,capture_evidence_count)
+          VALUES('linked','z','s','2026-11-23T08:00:00Z','NO_TRADE',1);
+          INSERT INTO decision_capture_evidence VALUES('linked','e',0);").unwrap();
         use crate::decision_reviews::{save,list,SaveDecisionReviewInput};
         let first=save(&mut c,SaveDecisionReviewInput{decision_id:"d".into(),validity:Some("VALID".into()),validity_reason:Some("Synthetic reason".into()),observed_context:None,observed_at:None,evidence_ids:vec![],based_on_event_id:None}).unwrap();
         save(&mut c,SaveDecisionReviewInput{decision_id:"d".into(),validity:None,validity_reason:None,observed_context:Some("Synthetic observation".into()),observed_at:Some("2026-11-23T08:00:00Z".into()),evidence_ids:vec![],based_on_event_id:Some(first.review_event_id)}).unwrap();
@@ -365,12 +375,21 @@ mod backup_integrity_tests {
         let expected=serde_json::to_value(list(&c,"d").unwrap()).unwrap();drop(c);
         fs::write(source.attachments.join("synthetic.png"),b"synthetic image").unwrap();
         let archive=crate::backup::create_backup(&source).unwrap();let bytes=fs::read(&archive).unwrap();
+        let transfer=make(root.join("transfer"));
+        let preview=crate::demo_transfer::preview(&transfer,&archive).unwrap();
+        assert_eq!(preview.decision_evidence_links,1);
+        crate::demo_transfer::import_into_empty(&transfer,&archive,&preview.archive_sha256).unwrap();
+        let transferred=db::open_database(&transfer.database()).unwrap();
+        assert_eq!(crate::repository::list_candidate_decisions(&transferred,"z").unwrap()[0].capture_evidence_ids,Some(vec!["e".into()]));
+        drop(transferred);
         let receipt=replace_live_from_backup(&target,&archive).unwrap();assert_eq!(receipt.integrity,"ok");
         let restored=db::open_database(&target.database()).unwrap();
         let generation:String=restored.query_row("SELECT value FROM app_settings WHERE key='draft_restore_generation_v1'",[],|r|r.get(0)).unwrap();
         assert!(uuid::Uuid::parse_str(&generation).is_ok());
         assert_eq!(serde_json::to_value(list(&restored,"d").unwrap()).unwrap(),expected);
         assert_eq!(restored.query_row("SELECT decision_type FROM candidate_decisions WHERE decision_id='d'",[],|r|r.get::<_,String>(0)).unwrap(),"MISSED");
+        assert_eq!(crate::repository::list_candidate_decisions(&restored,"z").unwrap()[0].capture_evidence_ids,Some(vec!["e".into()]));
+        assert!(restored.query_row("SELECT capture_evidence_count FROM candidate_decisions WHERE decision_id='d'",[],|row|row.get::<_,Option<i64>>(0)).unwrap().is_none());
         assert_eq!(crate::market_context::list(&restored,"s").unwrap(),expected_context);
         assert_eq!(crate::market_context::options(&restored).unwrap(),expected_catalog);
         let context=crate::market_context::at_decision(&restored,"s",Some("2026-11-23T08:00:00Z")).unwrap().unwrap();

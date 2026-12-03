@@ -46,6 +46,7 @@ fn one_zone_two_trades_partial_exit_cost_risk_and_deferred_reviews_remain_indepe
     ").unwrap();
 
     let decision_a=create_candidate_decision(&conn,CreateCandidateDecisionInput{
+        evidence_ids:vec![],
       session_id:"s1".into(),candidate_id:Some("zone-1".into()),
       decision_type:"TRADE".into(),intended_direction:Some("LONG".into()),
       reason_code:None,reason_note:None,decision_quality:None,
@@ -88,6 +89,7 @@ fn one_zone_two_trades_partial_exit_cost_risk_and_deferred_reviews_remain_indepe
     assert!(add_trade_fill(&mut conn,fill(&first.metrics.trade_id,"EXIT",5010.0,1.0,2.5)).is_err());
 
     let decision_b=create_candidate_decision(&conn,CreateCandidateDecisionInput{
+        evidence_ids:vec![],
       session_id:"s1".into(),candidate_id:Some("zone-1".into()),
       decision_type:"TRADE".into(),intended_direction:Some("LONG".into()),
       reason_code:None,reason_note:Some("Fresh independent attempt".into()),
@@ -148,6 +150,7 @@ fn gc_short_partial_exits_respect_real_contract_ticks_costs_and_original_risk() 
     ").unwrap();
     // An intentionally unplanned decision must have its own explicit reason.
     let decision=create_candidate_decision(&conn,CreateCandidateDecisionInput{
+        evidence_ids:vec![],
         session_id:"gc-session".into(),candidate_id:None,
         decision_type:"TRADE".into(),intended_direction:Some("SHORT".into()),
         reason_code:None,reason_note:Some("Synthetic short".into()),

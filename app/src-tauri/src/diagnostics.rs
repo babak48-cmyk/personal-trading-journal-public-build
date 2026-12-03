@@ -112,6 +112,7 @@ pub fn run() -> Result<BetaSelfTestResult, AppError> {
         // A NO_TRADE decision is independent of trade execution and must retain
         // its confirmed-plan provenance in an isolated DEMO database.
         let decision = repository::create_candidate_decision(&conn, repository::CreateCandidateDecisionInput {
+            evidence_ids:vec![],
             session_id: session.session_id.clone(),
             candidate_id: Some(confirmed.candidate_ids[0].clone()),
             decision_type: "NO_TRADE".into(),
@@ -167,6 +168,7 @@ pub fn run() -> Result<BetaSelfTestResult, AppError> {
         steps.push("Explicitly absent Evidence + independent presence readback: PASS".into());
 
         let missed = repository::create_candidate_decision(&conn, repository::CreateCandidateDecisionInput {
+            evidence_ids:vec![],
             session_id: session.session_id.clone(),
             candidate_id: Some(confirmed.candidate_ids[0].clone()),
             decision_type: "MISSED".into(),
@@ -178,6 +180,7 @@ pub fn run() -> Result<BetaSelfTestResult, AppError> {
             plan_mismatch_reason: None,
         })?;
         let trade_intent = repository::create_candidate_decision(&conn, repository::CreateCandidateDecisionInput {
+            evidence_ids:vec![],
             session_id: session.session_id.clone(),
             candidate_id: Some(confirmed.candidate_ids[0].clone()),
             decision_type: "TRADE".into(),

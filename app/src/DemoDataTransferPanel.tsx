@@ -68,6 +68,7 @@ export function DemoDataTransferPanel(){
         <span><b>Decisions</b>{preview.decisions}</span>
         <span><b>Plan revisions</b>{preview.plan_revisions}</span>
         <span><b>Evidence events</b>{preview.evidence_events}</span>
+        <span><b>Decision evidence links</b>{preview.decision_evidence_links}</span>
         <span><b>Risk snapshots</b>{preview.risk_snapshots}</span>
         <span><b>Fills</b>{preview.fills}</span>
         <span><b>Reviews</b>{preview.reviews}</span>

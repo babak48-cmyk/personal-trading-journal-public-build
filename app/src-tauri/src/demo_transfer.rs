@@ -29,6 +29,7 @@ pub struct DemoTransferPreview {
     pub weekly_learning_action_events:i64,
     pub decision_review_events:i64,
     pub market_context_events:i64,
+    pub decision_evidence_links:i64,
     pub attachments:usize,
     pub original_backup_untouched:bool,
 }
@@ -100,6 +101,7 @@ fn count(conn:&Connection,table:&str)->Result<i64,AppError>{
         "candidate_source_price_correction_events"=>"SELECT COUNT(*) FROM candidate_source_price_correction_events",
         "weekly_learning_action_events"=>"SELECT COUNT(*) FROM weekly_learning_action_events",
         "decision_review_events"=>"SELECT COUNT(*) FROM decision_review_events",
+        "decision_capture_evidence"=>"SELECT COUNT(*) FROM decision_capture_evidence",
         "market_context_events"=>"SELECT COUNT(*) FROM market_context_events",
         _=>return Err(AppError::Validation("invalid transfer inventory table".into())),
     };
@@ -118,7 +120,7 @@ const JOURNAL_EVENT_TABLES:&[&str]=&[
     "user_defined_instruments","user_defined_setups","user_defined_level_sources",
     "setup_trade_links","fill_correction_events","initial_risk_correction_events",
     "candidate_source_type_correction_events","candidate_source_price_correction_events",
-    "weekly_learning_action_events","decision_review_events","market_context_events",
+    "weekly_learning_action_events","decision_review_events","market_context_events","decision_capture_evidence",
 ];
 /// Refuse replacement of a destination whose built-in registries were
 /// edited, even when their user_defined flag remains false. Compare against
@@ -270,6 +272,7 @@ pub fn preview(paths:&AppPaths,archive:&Path)->Result<DemoTransferPreview,AppErr
         weekly_learning_action_events:count(&c,"weekly_learning_action_events")?,
         decision_review_events:count(&c,"decision_review_events")?,
         market_context_events:count(&c,"market_context_events")?,
+        decision_evidence_links:count(&c,"decision_capture_evidence")?,
         attachments:info.attachment_count,
         original_backup_untouched:true,
     })
@@ -307,7 +310,8 @@ pub fn import_into_empty(paths:&AppPaths,archive:&Path,expected_archive_sha:&str
            count(c,"candidate_source_type_correction_events")?!=confirmed.source_type_correction_events||
            count(c,"candidate_source_price_correction_events")?!=confirmed.source_price_correction_events||
            count(c,"weekly_learning_action_events")?!=confirmed.weekly_learning_action_events||
-           count(c,"decision_review_events")?!=confirmed.decision_review_events||count(c,"market_context_events")?!=confirmed.market_context_events{
+           count(c,"decision_review_events")?!=confirmed.decision_review_events||count(c,"market_context_events")?!=confirmed.market_context_events
+           ||count(c,"decision_capture_evidence")?!=confirmed.decision_evidence_links{
             return Err(AppError::Validation(
               "Package C post-install record counts disagree with verified B preview; rollback required".into()));
         }
@@ -573,6 +577,8 @@ mod isolated_transfer_tests {
            INSERT INTO trade_reviews(review_id,trade_id,status,created_at,updated_at,completed_at,decision_quality)
              VALUES ('review1','t1','COMPLETED','2026-11-22','2026-11-22','2026-11-22','C'),
                     ('review2','t2','COMPLETED','2026-11-22','2026-11-22','2026-11-22','A');
+           DROP TABLE decision_capture_evidence;
+           ALTER TABLE candidate_decisions DROP COLUMN capture_evidence_count;
            ALTER TABLE evidence_types DROP COLUMN original_label;
            ALTER TABLE evidence_types DROP COLUMN display_order;
            ALTER TABLE mistake_types DROP COLUMN original_label;
@@ -619,6 +625,7 @@ mod isolated_transfer_tests {
         assert_eq!(observed.zones,0);
         assert_eq!(observed.plan_revisions,0);
         assert_eq!(observed.evidence_events,0);
+        assert_eq!(observed.decision_evidence_links,0);
         assert_eq!(observed.weekly_learning_action_events,0);
         assert_eq!(observed.decision_review_events,0);
         // The database is identical, but the attachment differs. A database-

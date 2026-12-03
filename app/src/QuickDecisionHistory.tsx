@@ -14,6 +14,47 @@ function SavedDecisionTime({timestamp}:{timestamp:string}){
 }
 
 
+function EvidenceDescription({ evidence }: { evidence: EvidenceObservation }) {
+  return <>
+    <SavedDecisionTime timestamp={evidence.occurred_at}/>
+    <b>{evidence.evidence_label}</b>
+    <small>{evidence.present===true?'Present':evidence.present===false?'Explicitly absent':'Presence unknown'} · {evidence.role} · {evidence.direction??'Direction unknown'}{evidence.price!=null?' · '+evidence.price:''}</small>
+    {evidence.note&&<span>{evidence.note}</span>}
+  </>;
+}
+
+export function DecisionEvidencePicker({ eligible, selected, locked, onToggle }: {
+  eligible: readonly EvidenceObservation[] | undefined;
+  selected: readonly string[];
+  locked: boolean;
+  onToggle: (id: string) => void;
+}) {
+  return <details>
+    <summary>Link saved Evidence (optional) · {selected.length} selected</summary>
+    {eligible===undefined?<p>Saved Zone evidence could not be loaded.</p>:eligible.length===0&&<p>No eligible saved Evidence for this Zone.</p>}
+    {eligible?.map(item=><label className="evidenceRow" key={item.evidence_id}>
+      <input type="checkbox" aria-label={'Link '+item.evidence_label} checked={selected.includes(item.evidence_id)}
+        disabled={locked || selected.length>=32&&!selected.includes(item.evidence_id)}
+        onChange={()=>onToggle(item.evidence_id)}/>
+      <span><EvidenceDescription evidence={item}/></span>
+    </label>)}
+    {selected.filter(id=>!eligible?.some(item=>item.evidence_id===id)).map(id=>
+      <button type="button" key={id} disabled={locked} onClick={()=>onToggle(id)}>Remove unavailable selection · {shortRecordId(id)}</button>)}
+  </details>;
+}
+
+function CaptureEvidence({ decision, evidence }: { decision: CandidateDecision; evidence?: readonly EvidenceObservation[] }) {
+  const ids = decision.capture_evidence_ids;
+  return <section aria-label="Evidence linked when decision was saved">
+    <h4>Evidence linked when decision was saved</h4>
+    {ids==null?<p>Capture linkage was not recorded for this decision.</p>:ids.length===0?<p>No Evidence was linked at capture.</p>:
+      ids.map(id=>{
+        const item=evidence?.find(row=>row.evidence_id===id&&row.candidate_id===decision.candidate_id);
+        return <div className="evidenceRow" key={id}>{item?<EvidenceDescription evidence={item}/>:<span title={id}>Linked observation · {shortRecordId(id)} · Details unavailable</span>}</div>;
+      })}
+  </section>;
+}
+
 /** Read-only saved decision history. Does not create or modify a Decision. */
 export function DecisionHistoryList({rows,limit=12,evidence}:{rows:readonly CandidateDecision[];limit?:number;evidence?:readonly EvidenceObservation[]}){
   if(!rows.length)return <p className="subtle">No saved Decisions for this Zone.</p>;
@@ -31,6 +72,7 @@ export function DecisionHistoryList({rows,limit=12,evidence}:{rows:readonly Cand
           <p><b>Decision note:</b> <span>{d.reason_note||'No note recorded'}</span></p>
           <p><b>Decision quality:</b> <span>{d.decision_quality||'Not recorded'}</span></p>
           {d.plan_mismatch_reason&&<p><b>Opposite-plan reason:</b> <span>{d.plan_mismatch_reason}</span></p>}
+          <CaptureEvidence decision={d} evidence={evidence}/>
           <AttemptEvidenceContext decision={d} decisions={rows} evidence={evidence}/>
           <small>Read-only saved history. Opening details does not edit or duplicate a Decision.</small>
         </div>

@@ -2,7 +2,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension};
 use crate::error::AppError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 19;
+pub const CURRENT_SCHEMA_VERSION: u32 = 20;
 const MIGRATION_001: &str = include_str!("../migrations/001_initial.sql");
 const MIGRATION_002: &str = include_str!("../migrations/002_decision_workflow.sql");
 const MIGRATION_003: &str = include_str!("../migrations/003_execution_core.sql");
@@ -23,6 +23,8 @@ const MIGRATION_017: &str = include_str!("../migrations/017_market_context_event
 const MIGRATION_018: &str = include_str!("../migrations/018_market_context_options.sql");
 
 const MIGRATION_019: &str = include_str!("../migrations/019_standard_option_catalogs.sql");
+
+const MIGRATION_020: &str = include_str!("../migrations/020_decision_evidence.sql");
 
 // Refuse newer databases before changing connection journal settings or running
 // migrations. An older installer must never operate against a newer schema.
@@ -186,6 +188,12 @@ pub(crate) fn migrate(conn: &Connection) -> Result<(), AppError> {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(MIGRATION_019).map_err(|_| AppError::Migration(19))?;
         tx.execute("UPDATE schema_meta SET schema_version=19 WHERE id=1", [])?;
+        tx.commit()?;
+    }
+    if version < 20 {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(MIGRATION_020).map_err(|_| AppError::Migration(20))?;
+        tx.execute("UPDATE schema_meta SET schema_version=20 WHERE id=1", [])?;
         tx.commit()?;
     }
     Ok(())

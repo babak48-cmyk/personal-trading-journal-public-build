@@ -118,3 +118,11 @@ describe('Repeated Zone decision evidence timing',()=>{
     expect(attemptEvidenceTiming('2026-12-03T11:20:00+11:00',d,p)).toBe('AMBIGUOUS');
   });
 });
+
+it('offers only timestamp-verified saved Zone observations and protects a links-only draft', async ()=>{
+  const {selectableDecisionEvidence,hasUnsavedDecisionCapture}=await import('./quickDecisionSafety');
+  const row={evidence_id:'e',candidate_id:'z',occurred_at:'2026-11-12T10:00:00+11:00',evidence_type_id:'x',evidence_label:'E',role:'INVALIDATION',present:false};
+  const available=selectableDecisionEvidence([row,{...row,evidence_id:'future',occurred_at:'2099-01-01T00:00:00Z'},{...row,evidence_id:'trade',trade_id:'t'},{...row,evidence_id:'foreign',candidate_id:'other'},{...row,evidence_id:'unknown',occurred_at:'2026-11-12T10:00:00'}],'z',Date.parse('2026-11-12T10:30:00+11:00'));
+  expect(available).toEqual([row]);
+  expect(hasUnsavedDecisionCapture({note:'',reason:'',quality:'',mismatchReason:'',direction:'LONG',defaultDirection:'LONG',decisionType:'TRADE',initialType:'TRADE',evidenceIds:['e']})).toBe(true);
+});
