@@ -1,3 +1,17 @@
+# PTJ-C7-INITIAL-SOURCE-REVIEW-ONLY-2026-12-03
+
+Date: 2026-12-03 (Australia/Sydney). Authorized PUBLIC PR #17, development branch `feature/ptj-c-transfer-integrity-2026-11-23`. Live source HEAD `13f1ad5c42a896ee97bcc0b47e3e6ef7b7e0c22b`, exact CI 47062500118 SUCCESS. Category 6 development/automated closure remains valid; installed Windows acceptance OPEN. User explicitly requested durable recording even of review-only activity.
+
+## Work actually performed
+- Independently read Category 6 closure and confirmed live PR HEAD and exact successful CI (frontend, Rust, package-c-demo). No additional Category 6 implementation in this ordinary-chat session after Work closure.
+- Began Category 7 — Psychology & Review. Inspected `app/src/App.tsx` around review ownership/loading, `applyReview`, `openTradeDetail`, `saveReview`, `saveSessionReview`, and `app/src-tauri/src/repository.rs` around `validate_review_input`, `ensure_required_trade_review_fields`, `save_trade_review`. Existing code supports deferred review, owner verification, conditional emotion details, explicit decision/execution/management quality and draft/finalization pathways. This is preliminary inspection, not exhaustive requirements verification or acceptance.
+- No source edits, source commits, new tests, migration, installer, real database operations, PRIVATE changes or merge were performed in this session. No unsaved source changes. Category 7 remains OPEN/PARTIAL; no new test PASS claimed. This checkpoint is documentation only.
+
+## Exact next approved action
+Trace MR-1.12 and Quick Workflow v1.1 against Category 7 implementation and tests, concentrating on exception-based psychology, lifecycle stage, optional intensity, process quality independent of P&L, draft versus completed Review, owner-safe deferred recovery and actionable Session Review. Implement concrete approved gaps, run relevant regressions, independently verify exact CI and persist checkpoint. Do not repeat accepted Windows tests; retain pending integrated DEMO checks and all prior requirements. Proceed to Category 8 only after Category 7 development gate is verified.
+
+---
+
 # PTJ-C6-REENTRY-EXECUTION-CLOSURE-2026-12-03
 
 PUBLIC PR #17, branch `feature/ptj-c-transfer-integrity-2026-11-23`, final verified HEAD `13f1ad5c42a896ee97bcc0b47e3e6ef7b7e0c22b`. Baseline `d4c41f7323dde4523d7c47dff3f55e9bd8e39ddc` and CI 47044909702 SUCCESS. Preserve preceding C6 commits `bb12f60388e3ade23a0655140646317996fab514`, `e829f750aa71a12c34ad943b8e24420cbf26dd28`, and `d4c41f7323dde4523d7c47dff3f55e9bd8e39ddc`: Entry/Fill/Stop input locks, mutually exclusive management writes, owner-scoped uncertain attempts/recovery, Session/Decision/Trade receipt verification and six supporting regressions. All 20 changed paths independently read back on final tree.
