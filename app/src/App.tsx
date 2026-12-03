@@ -1425,6 +1425,7 @@ export function App(){
       const rows=await localApi.listCandidateDecisions(candidateId);
       if(activeSessionIdRef.current!==owner||request!==historyReadRequestRef.current)return;
       setCandidateDecisions(v=>({...v,[candidateId]:rows}));
+      try{const evidence=await localApi.listCandidateEvidence(candidateId);if(activeSessionIdRef.current===owner&&request===historyReadRequestRef.current)setCandidateEvidence(v=>({...v,[candidateId]:evidence}));}catch{if(activeSessionIdRef.current===owner&&request===historyReadRequestRef.current)setCandidateEvidence(v=>{const next={...v};delete next[candidateId];return next;});}
     }catch(e){
       if(activeSessionIdRef.current===owner&&request===historyReadRequestRef.current)setHistoryOnlyError('Could not load saved Decisions: '+String(e));
     }finally{
@@ -1493,6 +1494,7 @@ export function App(){
     void localApi.listCandidateDecisions(c.candidate_id).then(rows=>{
       if(sessionLoadRequestRef.current===generation)setCandidateDecisions(v=>({...v,[c.candidate_id]:rows}));
     }).catch(()=>{}); // History can be refreshed from the Zone without affecting the draft.
+    void localApi.listCandidateEvidence(c.candidate_id).then(rows=>{if(sessionLoadRequestRef.current===generation)setCandidateEvidence(v=>({...v,[c.candidate_id]:rows}));}).catch(()=>{if(sessionLoadRequestRef.current===generation)setCandidateEvidence(v=>{const next={...v};delete next[c.candidate_id];return next;});});
     return true;
   }
   async function saveDecision(){
@@ -2324,7 +2326,7 @@ export function App(){
               <button type="button" disabled={!historyOnlyZoneId||historyOnlyLoading} onClick={()=>{if(historyOnlyZoneId)void inspectSavedZoneDecisions(historyOnlyZoneId);}}>{historyOnlyLoading?'Loading…':'View saved decisions'}</button>
             </div>
             {historyOnlyError&&<p role="alert" className="warningBox">{historyOnlyError}</p>}
-            {!historyOnlyLoading&&historyOnlyZoneId&&!historyOnlyError&&candidateDecisions[historyOnlyZoneId]&&<DecisionHistoryList rows={candidateDecisions[historyOnlyZoneId]}/>}
+            {!historyOnlyLoading&&historyOnlyZoneId&&!historyOnlyError&&candidateDecisions[historyOnlyZoneId]&&<DecisionHistoryList rows={candidateDecisions[historyOnlyZoneId]} evidence={candidateEvidence[historyOnlyZoneId]}/>}
           </div>}
           {lastDecisionNotice&&!decisionCandidate&&<p role="status" className="okBox">{lastDecisionNotice}</p>}
           {decisionCandidate&&<div className="panel decisionPanel" id="journal-quick-decision" data-zone-id={decisionCandidate.candidate_id} tabIndex={-1}><StagePrompt stage="decision"/><div className="panelTitle"><div><h2><JournalIcon name="checklist"/>{reentryFromTradeId?'New attempt':'Decision'} · {decisionCandidate.label||'Zone'}</h2><p className="subtle">Quick mode records only what matters now. Detailed review can be completed later.</p></div><button type="button" onClick={requestCloseDecisionEditor}>Close</button></div>
@@ -2340,7 +2342,7 @@ export function App(){
             {decisionClosePrompt&&<div className="warningBox" id="decision-unsaved-close-warning" role="alertdialog" aria-label="Unsaved Decision" aria-modal="false"><strong>UNSAVED Decision — not recorded</strong><p>Closing without keeping this draft loses your current inputs. Existing saved Decisions will not be changed.</p><div className="rowActions"><button type="button" className="primary" onClick={()=>setDecisionClosePrompt(false)}>Keep editing</button><button type="button" onClick={()=>resolveDecisionClose(true)}>Close and keep draft</button><button type="button" onClick={()=>resolveDecisionClose(false)}>Discard draft and close</button></div></div>}
             {pendingDecisionPage&&<div className="warningBox" id="decision-page-navigation-warning" role="alertdialog" aria-label="Unsaved Decision navigation" aria-modal="false"><strong>UNSAVED Decision — not recorded</strong><p>Go to another page without recording a Decision? This draft stays in the editor; return to Decision to continue.</p><div className="rowActions"><button type="button" className="primary" onClick={()=>{setPendingDecisionPage(null);setPendingDirectEvidenceZone(null);}}>Keep editing</button><button type="button" onClick={continueWithDecisionDraftPreserved}>Continue and keep draft</button></div></div>}
             <div className="rowActions"><button type="button" disabled={decisionSaving} onClick={requestCloseDecisionEditor}>Cancel</button><button className="primary" disabled={captureInputsLocked(decisionSaving,decisionSaveUncertainZoneId,decisionCandidate.candidate_id)} onClick={saveDecision}>{decisionSaving?'Saving…':'Save decision'}</button></div>{decisionSaveFeedback&&<p role="alert" className="warningBox">{decisionSaveFeedback}</p>}{hasUncertainWrite(decisionSaveUncertainZoneId,decisionCandidate.candidate_id)&&<div className="rowActions"><button type="button" disabled={decisionHistoryVerifying} onClick={verifyDecisionWriteOutcome}>{decisionHistoryVerifying?'Checking…':'Refresh saved decisions'}</button><button type="button" disabled={!canAcknowledgeVerifiedHistory(decisionSaveUncertainZoneId,decisionHistoryCheckedZoneId,decisionCandidate.candidate_id)} onClick={()=>{setDecisionSaveUncertainZoneId(null);setDecisionHistoryCheckedZoneId(null);setDecisionSaveFeedback('Retry enabled by manual acknowledgement. Ensure the attempted Decision is absent from history before saving again.');}}>I checked history — enable retry</button></div>}
-            {(candidateDecisions[decisionCandidate.candidate_id]??[]).length>0&&<details><summary><JournalIcon name="restore"/>Previous decisions at this zone</summary><DecisionHistoryList rows={candidateDecisions[decisionCandidate.candidate_id]??[]}/></details>}
+            {(candidateDecisions[decisionCandidate.candidate_id]??[]).length>0&&<details><summary><JournalIcon name="restore"/>Previous decisions at this zone</summary><DecisionHistoryList rows={candidateDecisions[decisionCandidate.candidate_id]??[]} evidence={candidateEvidence[decisionCandidate.candidate_id]}/></details>}
           </div>}
 
           </div>
