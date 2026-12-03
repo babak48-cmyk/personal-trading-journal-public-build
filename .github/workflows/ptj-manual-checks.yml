@@ -94,6 +94,86 @@ jobs:
         working-directory: app/src-tauri
         run: cargo test --locked --lib
 
+  # C12: evaluate upgrades on a disposable checkout, never publish this candidate.
+  security-dev-candidate:
+    if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve explicitly selected patched tools without force or lifecycle scripts
+        run: npm install --package-lock-only --ignore-scripts --save-dev --save-exact vite@6.4.5 vitest@5.1.2
+      - name: Audit candidate before installing it
+        run: |
+          set +e
+          npm audit --json > candidate-audit.json
+          rc=$?
+          cat candidate-audit.json
+          exit "$rc"
+      - name: Install exact candidate and verify compatibility
+        run: |
+          npm ci
+          npm test
+          npm run build
+          node scripts/verify-package-c-isolation.mjs
+      - name: Preserve candidate lockfile and audit evidence for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PTJ-C12-SECURITY-CANDIDATE-NOT-RELEASE
+          path: |
+            app/package.json
+            app/package-lock.json
+            app/candidate-audit.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # Audit the resolved native graph separately; findings fail this diagnostic job.
+  security-rust-audit:
+    if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Resolve native lockfile on isolated runner
+        working-directory: app/src-tauri
+        run: cargo metadata --format-version 1 --no-deps > /dev/null
+      - name: Resolve full dependency graph without compiling platform code
+        working-directory: app/src-tauri
+        run: cargo fetch --target x86_64-pc-windows-msvc
+      - name: Install pinned RustSec audit tool
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - name: Audit resolved graph (all targets, no suppressed advisories)
+        working-directory: app/src-tauri
+        run: |
+          sha256sum Cargo.lock
+          set +e
+          cargo audit --json > rust-audit.json
+          rc=$?
+          cat rust-audit.json
+          exit "$rc"
+      - name: Preserve resolved lock and audit findings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PTJ-C12-RUST-AUDIT-EVIDENCE
+          path: |
+            app/src-tauri/Cargo.lock
+            app/src-tauri/rust-audit.json
+          if-no-files-found: error
+          retention-days: 7
+
   # One cohesive isolated Package C release candidate on the authorized PR.
   package-c-demo:
     if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
