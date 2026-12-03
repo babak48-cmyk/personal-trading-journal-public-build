@@ -1,3 +1,13 @@
+# PTJ-C7-REVIEW-OWNER-READBACK-2026-12-03
+
+PUBLIC PR #17 only. Prior verified source 13f1ad5c42a896ee97bcc0b47e3e6ef7b7e0c22b / CI 47062500118 SUCCESS. User explicitly authorizes completing approved Category 7. New source HEAD c2c3b228ca192d72550d45ba5d0dafcc7f7f48b5 (initial implementation 7e1d9cbe2d80b38bbedf0a9660a493d4f0c97a98 plus duplicate JSX attribute fix). Independently confirmed PR HEAD, no merge, and App.tsx final blob 2d1104f6bec2526fc27e4918205d4d9ca665f98b; new reviewSaveSafety.ts blob 9f7f9f66952c408ccc07ac7ed53fe8cd091466c9 and reviewSaveSafety.test.ts blob 061db13e7d875f0f60951f0087846a8db9f123c6 read back on initial implementation and unchanged by final one-file edit.
+
+Implemented: Session Review owner/generation verification, paired summary/review reads, reset on Session switch, block switch with unsaved reflections, confirm discard on refresh, preserve previously stored non-rendered grade/note values, acquire save lock before async custom validation, disable standard inputs during save, validate save receipt against requested owner/status/values and independent readback for both Trade and Session Review. Rule receipt checked for owner and selections. Uncertain result blocks retry until verification. Four focused helper regressions authored. Review mistakes deliberately remains optional (fieldDefinitions requirementManaged:false); never invent a mistake. No migrations, PRIVATE changes, merge, actual database actions, new installer delivery, or Windows test.
+
+CI exact new HEAD run 47071694470 PENDING at check; no new PASS claimed. Category 7 remains PARTIAL; source persisted, automated acceptance pending. Remaining audit: rule-check readback exact payload (including note), review recovery and custom editor lock during async save, Session Review draft/summary UX, any approved uncovered requirements. Verify exact CI, fix failures, finish approved concrete gaps and record targeted integrated Windows checks. Do not proceed to Category 8 before Category 7 development gate is verified. Preserve earlier Windows PASS and pending C3–C6 integrated DEMO checks. No unsaved source changes known.
+
+---
+
 # PTJ-C7-INITIAL-SOURCE-REVIEW-ONLY-2026-12-03
 
 Date: 2026-12-03 (Australia/Sydney). Authorized PUBLIC PR #17, development branch `feature/ptj-c-transfer-integrity-2026-11-23`. Live source HEAD `13f1ad5c42a896ee97bcc0b47e3e6ef7b7e0c22b`, exact CI 47062500118 SUCCESS. Category 6 development/automated closure remains valid; installed Windows acceptance OPEN. User explicitly requested durable recording even of review-only activity.
