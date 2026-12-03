@@ -20,6 +20,21 @@ fn safe_text(s:&str)->String{
         csv_cell(&format!("'{}",s))
     }else{csv_cell(s)}
 }
+// Keep monetary values tied to the original Session currency. Missing costs
+// cannot be inferred from gross alone; no cross-currency sum is produced.
+fn known_costs(row:&repository::JournalTradeRowDto)->Option<f64>{
+    if row.status!="CLOSED"{return None;}
+    match(row.gross_realized_pnl,row.net_realized_pnl){
+        (Some(g),Some(n)) if g.is_finite()&&n.is_finite()&&(g-n).is_finite()=>Some(g-n),
+        _=>None
+    }
+}
+fn report_money(value:Option<f64>,currency:Option<&str>)->String{
+    match value.filter(|v|v.is_finite()){
+      Some(v)=>format!("{:.2} {}",v,currency.filter(|c|c.len()==3&&c.bytes().all(|x|x.is_ascii_uppercase())).unwrap_or("(currency unknown)")),
+      None=>"—".into()
+    }
+}
 fn filter_snapshot(filter:&JournalFilterInput)->Result<String,AppError>{
     Ok(serde_json::to_string(&serde_json::json!({
         "date_from":filter.date_from,"date_to":filter.date_to,"instrument_symbol":filter.instrument_symbol,
@@ -135,6 +150,20 @@ pub fn export_html(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)
     html.push_str(&metric("Net R of known-R trades",a.net_r.map(|v|format!("{:.2}R",v)).unwrap_or("—".into())));
     html.push_str(&metric("Expectancy",a.expectancy_r.map(|v|format!("{:.2}R",v)).unwrap_or("—".into())));
     html.push_str(&metric("Bad decision + known net profit",a.bad_decision_win_count.to_string()));
+    let r_value=|v:Option<f64>|v.map(|n|format!("{:.2}R",n)).unwrap_or("—".into());
+    html.push_str(&metric("Wins / losses / breakeven",format!("{} / {} / {}",a.wins,a.losses,a.breakeven)));
+    html.push_str(&metric("Median R",r_value(a.median_r)));
+    html.push_str(&metric("Average winner R",r_value(a.average_winner_r)));
+    html.push_str(&metric("Average loser R",r_value(a.average_loser_r)));
+    html.push_str(&metric("Win/loss payoff (R)",a.win_loss_payoff_r.map(|n|format!("{:.2}",n)).unwrap_or("—".into())));
+    html.push_str(&metric("Profit factor (R)",a.profit_factor_r.map(|n|format!("{:.2}",n)).unwrap_or("—".into())));
+    html.push_str(&metric("Net P&L (known outcomes)",report_money(a.net_pnl,a.pnl_currency.as_deref())));
+    html.push_str(&metric("P&L expectancy",report_money(a.expectancy_pnl,a.pnl_currency.as_deref())));
+    html.push_str(&metric("Currency status",a.pnl_currency_status.clone()));
+    html.push_str(&metric("Largest realized R drawdown",r_value(a.max_realized_r_drawdown)));
+    html.push_str(&metric("Longest winning streak",a.max_winning_streak.map(|n|n.to_string()).unwrap_or("—".into())));
+    html.push_str(&metric("Longest losing streak",a.max_losing_streak.map(|n|n.to_string()).unwrap_or("—".into())));
+    html.push_str(&metric("Trades with recorded rule violation",a.rule_violation_trades.to_string()));
     html.push_str("</div>");
     if a.small_sample {html.push_str("<p class='warn'>Small sample — interpret performance metrics cautiously.</p>");}
     if a.eligible_net_pnl_count<a.closed_trade_count{
@@ -143,12 +172,21 @@ pub fn export_html(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)
     if a.eligible_r_count<a.closed_trade_count{
       html.push_str("<p class='warn'>R and expectancy are restricted to closed trades with known net result and valid initial risk.</p>");
     }
-    html.push_str("<table><thead><tr><th>Date</th><th>Instrument</th><th>Direction</th><th>Status</th><th>Candidate</th><th>Level sources</th><th>Decision quality</th><th>Rules</th><th>Mistakes</th><th>R</th><th>Net P&amp;L</th><th>Observed context at original Decision (verified)</th></tr></thead><tbody>");
+    html.push_str("<h2>Trade outcomes and recorded context</h2><p>Original Session trade number is established before filtering. Costs are gross minus known net for closed Trades only. Amounts retain original Session currency; unknown currency is explicitly labelled.</p>");
+    html.push_str("<table><thead><tr><th>Date</th><th>Instrument</th><th>Direction</th><th>Status</th><th>Candidate</th><th>Level sources</th><th>Decision quality</th><th>Rules</th><th>Mistakes</th><th>R</th><th>Net P&amp;L</th><th>Observed context at original Decision (verified)</th><th>Original Session trade number</th><th>Gross P&amp;L</th><th>Known costs</th><th>Setup version</th><th>Setup attribution</th><th>Trade ID</th></tr></thead><tbody>");
     for r in &rows {
-        html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-            esc_html(&r.session_date),esc_html(&r.instrument_symbol),esc_html(&r.direction),esc_html(&r.status),esc_html(r.candidate_label.as_deref().unwrap_or("—")),
-            esc_html(&r.level_sources.join(" · ")),esc_html(r.decision_quality.as_deref().unwrap_or("—")),esc_html(&r.rule_status),esc_html(&r.mistakes.join(" · ")),
-            r.realized_r.map(|v|format!("{:.2}R",v)).unwrap_or("—".into()),r.net_realized_pnl.map(|v|format!("${:.2}",v)).unwrap_or("—".into()),esc_html(&crate::market_context::display_context(r.observed_market_context.as_ref()))))
+        let setup=match (&r.setup_version_name,r.setup_version_number){
+            (Some(name),Some(version))=>format!("{} v{}",name,version),
+            (Some(name),None)=>name.clone(),
+            _=>"—".into()
+        };
+        let cells=[r.session_date.clone(),r.instrument_symbol.clone(),r.direction.clone(),r.status.clone(),r.candidate_label.clone().unwrap_or("—".into()),
+            r.level_sources.join(" · "),r.decision_quality.clone().unwrap_or("—".into()),r.rule_status.clone(),r.mistakes.join(" · "),
+            r_value(r.realized_r),report_money(r.net_realized_pnl,r.pnl_currency.as_deref()),crate::market_context::display_context(r.observed_market_context.as_ref()),
+            r.session_trade_number.map(|n|n.to_string()).unwrap_or("—".into()),report_money(r.gross_realized_pnl,r.pnl_currency.as_deref()),report_money(known_costs(r),r.pnl_currency.as_deref()),setup,r.setup_attribution.clone(),r.trade_id.clone()];
+        html.push_str("<tr>");
+        for cell in cells{html.push_str(&format!("<td>{}</td>",esc_html(&cell)));}
+        html.push_str("</tr>");
     }
     html.push_str("</tbody></table>");
     html.push_str("<h2>Recorded Trade evidence and timing coverage</h2><p>Same evidence membership as Analytics. Candidate-level observations may be shared; Trade-owned observations belong only to their Trade. Explicit absence is not missing evidence. AFTER_DECISION and UNKNOWN timing do not establish entry confirmation.</p><table><thead><tr><th>Trade ID</th><th>Evidence ID</th><th>Evidence type ID</th><th>Label</th><th>Role</th><th>Original observation clock</th><th>Timing relative to original Decision</th><th>Observation</th><th>Owner Trade ID</th><th>Owner Candidate ID</th></tr></thead><tbody>");
@@ -307,7 +345,7 @@ pub fn export_csv(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)-
     fs::create_dir_all(&paths.exports)?;
     let created=Utc::now();
     let path=paths.exports.join(format!("TradingJournal_Trades_{}_{}.csv",created.format("%Y%m%d_%H%M%S"),Uuid::new_v4()));
-    let mut out=String::from("session_date,instrument,direction,status,candidate,level_sources,decision_quality,rule_status,mistakes,realized_r_effective,net_pnl_effective,trade_id,audited_correction_count,audited_corrections_json,audited_initial_risk_correction_count,audited_initial_risk_corrections_json,audited_source_type_correction_count,audited_source_type_corrections_json,audited_source_price_correction_count,audited_source_price_corrections_json,custom_field_answers_json,observed_market_context_at_original_decision,evidence_refs_json,evidence_post_decision_count,evidence_unknown_timing_count,pnl_currency,applied_filter_json\n");
+    let mut out=String::from("session_date,instrument,direction,status,candidate,level_sources,decision_quality,rule_status,mistakes,realized_r_effective,net_pnl_effective,trade_id,audited_correction_count,audited_corrections_json,audited_initial_risk_correction_count,audited_initial_risk_corrections_json,audited_source_type_correction_count,audited_source_type_corrections_json,audited_source_price_correction_count,audited_source_price_corrections_json,custom_field_answers_json,observed_market_context_at_original_decision,evidence_refs_json,evidence_post_decision_count,evidence_unknown_timing_count,pnl_currency,applied_filter_json,session_trade_number,gross_pnl_effective,known_costs_effective,setup_version_id,setup_version_name,setup_version_number,setup_attribution,setup_defined_market_context,session_id,decision_occurred_at,final_exit_utc,session_timezone_id\n");
     for r in &rows {
         let events=fill_corrections::list_trade_correction_history(conn,&r.trade_id)?;
         let history_json=serde_json::to_string(&events)?;
@@ -317,7 +355,7 @@ pub fn export_csv(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)-
         let source_history_json=serde_json::to_string(&source_events)?;
         let source_price_events=source_price_corrections::list_for_trade(conn,&r.trade_id)?;
         let source_price_history_json=serde_json::to_string(&source_price_events)?;
-        let vals=[safe_text(&r.session_date),safe_text(&r.instrument_symbol),safe_text(&r.direction),safe_text(&r.status),safe_text(r.candidate_label.as_deref().unwrap_or("")),safe_text(&r.level_sources.join(" | ")),safe_text(r.decision_quality.as_deref().unwrap_or("")),safe_text(&r.rule_status),safe_text(&r.mistakes.join(" | ")),r.realized_r.map(|v|v.to_string()).unwrap_or_default(),r.net_realized_pnl.map(|v|v.to_string()).unwrap_or_default(),safe_text(&r.trade_id),events.len().to_string(),csv_cell(&history_json),risk_events.len().to_string(),csv_cell(&risk_history_json),source_events.len().to_string(),csv_cell(&source_history_json),source_price_events.len().to_string(),csv_cell(&source_price_history_json),csv_cell(&serde_json::to_string(&custom_trade_answers(conn,&custom_fields,&r.trade_id,r.decision_occurred_at.as_deref())?)?),csv_cell(&crate::market_context::display_context(r.observed_market_context.as_ref())),csv_cell(&serde_json::to_string(&r.evidence_refs)?),r.evidence_post_decision_count.to_string(),r.evidence_unknown_timing_count.to_string(),safe_text(r.pnl_currency.as_deref().unwrap_or("")),csv_cell(&snapshot)];
+        let vals=[safe_text(&r.session_date),safe_text(&r.instrument_symbol),safe_text(&r.direction),safe_text(&r.status),safe_text(r.candidate_label.as_deref().unwrap_or("")),safe_text(&r.level_sources.join(" | ")),safe_text(r.decision_quality.as_deref().unwrap_or("")),safe_text(&r.rule_status),safe_text(&r.mistakes.join(" | ")),r.realized_r.map(|v|v.to_string()).unwrap_or_default(),r.net_realized_pnl.map(|v|v.to_string()).unwrap_or_default(),safe_text(&r.trade_id),events.len().to_string(),csv_cell(&history_json),risk_events.len().to_string(),csv_cell(&risk_history_json),source_events.len().to_string(),csv_cell(&source_history_json),source_price_events.len().to_string(),csv_cell(&source_price_history_json),csv_cell(&serde_json::to_string(&custom_trade_answers(conn,&custom_fields,&r.trade_id,r.decision_occurred_at.as_deref())?)?),csv_cell(&crate::market_context::display_context(r.observed_market_context.as_ref())),csv_cell(&serde_json::to_string(&r.evidence_refs)?),r.evidence_post_decision_count.to_string(),r.evidence_unknown_timing_count.to_string(),safe_text(r.pnl_currency.as_deref().unwrap_or("")),csv_cell(&snapshot),r.session_trade_number.map(|v|v.to_string()).unwrap_or_default(),r.gross_realized_pnl.map(|v|v.to_string()).unwrap_or_default(),known_costs(r).map(|v|v.to_string()).unwrap_or_default(),safe_text(r.setup_version_id.as_deref().unwrap_or("")),safe_text(r.setup_version_name.as_deref().unwrap_or("")),r.setup_version_number.map(|v|v.to_string()).unwrap_or_default(),safe_text(&r.setup_attribution),safe_text(r.setup_defined_market_context.as_deref().unwrap_or("")),safe_text(&r.session_id),safe_text(r.decision_occurred_at.as_deref().unwrap_or("")),safe_text(r.final_exit_utc.as_deref().unwrap_or("")),safe_text(r.session_timezone_id.as_deref().unwrap_or(""))];
         out.push_str(&vals.join(","));out.push('\n');
     }
     write_new_report(&path,out.as_bytes())?;
@@ -392,6 +430,14 @@ mod decision_only_html_export_tests{
         assert_eq!(safe_text("ATS"),csv_cell("ATS"));
     }
 
+    #[test]
+    fn monetary_report_keeps_currency_and_missing_values_explicit(){
+        assert_eq!(report_money(Some(0.0),Some("USD")),"0.00 USD");
+        assert_eq!(report_money(Some(12.5),Some("AUD")),"12.50 AUD");
+        assert_eq!(report_money(Some(12.5),None),"12.50 (currency unknown)");
+        assert_eq!(report_money(None,Some("USD")),"—");
+        assert_eq!(report_money(Some(f64::NAN),Some("USD")),"—");
+    }
     #[test]
     fn rapid_exports_preserve_prior_report_contents_and_never_replace_existing_files(){
         let conn=Connection::open_in_memory().unwrap();
@@ -493,6 +539,8 @@ mod decision_only_html_export_tests{
         let trade_csv=std::fs::read_to_string(&trade_export.path).unwrap();
         assert!(trade_csv.lines().next().unwrap().contains("observed_market_context_at_original_decision"));
         assert!(trade_csv.lines().next().unwrap().contains("evidence_refs_json,evidence_post_decision_count,evidence_unknown_timing_count,pnl_currency,applied_filter_json"));
+        assert!(trade_csv.lines().next().unwrap().contains("session_trade_number,gross_pnl_effective,known_costs_effective,setup_version_id"));
+        assert!(html.contains("Original Session trade number")&&html.contains("Known costs")&&html.contains("Profit factor (R)"));
         assert_eq!(trade_csv.lines().count(),1,"decision-only records must not generate Trade CSV rows");
         assert!(html.contains("Readiness &lt;test&gt;"));
         assert!(html.contains("answer-zero"));
