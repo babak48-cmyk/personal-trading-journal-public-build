@@ -292,3 +292,15 @@ mod tests {
         assert_eq!(count,1);
     }
 }
+
+#[cfg(test)]
+mod advanced_filter_scope_tests {
+ use super::*;
+ #[test]
+ fn advanced_nulls_preserve_legacy_scope_and_real_filters_do_not_merge(){
+  let base=comparable_filter("{}").unwrap();
+  assert_eq!(base,comparable_filter(r#"{"session_id":null,"setup_version_id":null,"decision_hour":null,"context_structure":null,"evidence_presence":null}"#).unwrap());
+  assert_ne!(base,comparable_filter(r#"{"decision_hour":"20"}"#).unwrap());
+  assert_ne!(comparable_filter(r#"{"context_structure":"TREND"}"#).unwrap(),comparable_filter(r#"{"context_structure":"RANGE"}"#).unwrap());
+ }
+}

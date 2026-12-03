@@ -459,13 +459,18 @@ mod decision_only_html_export_tests{
           INSERT INTO risk_snapshots(risk_snapshot_id,trade_id,occurred_at,snapshot_type,stop_price,quantity,risk_dollars) VALUES
           ('r1','t1','2026-12-03T08:01:00Z','INITIAL',4998,1,100),('r2','t2','2026-12-03T09:01:00Z','INITIAL',5002,1,100);
         ").unwrap();
+        conn.execute("UPDATE sessions SET timezone_id='Australia/Sydney' WHERE session_id='s'",[]).unwrap();
+        conn.execute_batch("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure) VALUES('ctx1','s','2026-12-03T07:00:00Z','2026-12-03T07:00:00Z','TREND');
+          INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,previous_event_id) VALUES('ctx2','s','2026-12-03T08:30:00Z','2026-12-03T08:30:00Z','RANGE','ctx1');").unwrap();
         let all=repository::get_analytics_summary(&conn,JournalFilterInput::default()).unwrap();
         assert_eq!(all.largest_winner_r,Some(0.96));
         assert_eq!(all.largest_loser_r,Some(-0.5));
-        let filter=JournalFilterInput{direction:Some("SHORT".into()),session_id:Some("s".into()),session_trade_number:Some("2".into()),setup_attribution:Some("NOT_RECORDED".into()),..JournalFilterInput::default()};
+        let filter=JournalFilterInput{direction:Some("SHORT".into()),session_id:Some("s".into()),session_trade_number:Some("2".into()),setup_attribution:Some("NOT_RECORDED".into()),decision_hour:Some("20".into()),context_structure:Some("RANGE".into()),..JournalFilterInput::default()};
         let rows=repository::list_journal_trades(&conn,filter.clone()).unwrap();
         assert_eq!(rows.len(),1);
         assert_eq!(rows[0].session_trade_number,Some(2));
+        assert!(repository::list_journal_trades(&conn,JournalFilterInput{decision_hour:Some("19".into()),..filter.clone()}).unwrap().is_empty());
+        assert!(repository::list_journal_trades(&conn,JournalFilterInput{context_structure:Some("TREND".into()),..filter.clone()}).unwrap().is_empty());
         assert!(repository::list_journal_trades(&conn,JournalFilterInput{session_trade_number:Some("1".into()),..filter.clone()}).unwrap().is_empty());
         assert_eq!(serde_json::from_str::<serde_json::Value>(&filter_snapshot(&filter).unwrap()).unwrap()["session_trade_number"],"2");
         assert_eq!(known_costs(&rows[0]),Some(0.0));

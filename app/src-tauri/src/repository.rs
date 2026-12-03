@@ -2491,6 +2491,18 @@ mod evidence_ownership_analytics_tests {
         assert!(!refs.iter().any(|r|r.evidence_type_id=="private"));
         assert!(!trade_has_evidence(&conn,"trade-b",&zone,"private",at,true).unwrap());
         assert!(!trade_has_evidence(&conn,"trade-b",&zone,"absent",at,false).unwrap());
+        assert!(matches_evidence_presence(&refs,"absent",true,"ABSENT"));
+        assert!(!matches_evidence_presence(&refs,"absent",true,"PRESENT"));
+        assert!(!matches_evidence_presence(&refs,"absent",true,"NOT_RECORDED"));
+        assert!(matches_evidence_presence(&refs,"private",true,"NOT_RECORDED"));
+        let mut uncertain=refs.clone();
+        uncertain.iter_mut().filter(|e|e.evidence_type_id=="absent").for_each(|e|e.timing="UNKNOWN".into());
+        assert!(!matches_evidence_presence(&uncertain,"absent",true,"NOT_RECORDED"));
+        assert!(!matches_evidence_presence(&uncertain,"absent",true,"ABSENT"));
+        assert!(matches_evidence_presence(&uncertain,"absent",false,"ABSENT"));
+        uncertain.iter_mut().filter(|e|e.evidence_type_id=="absent").for_each(|e|e.timing="AFTER_DECISION".into());
+        assert!(matches_evidence_presence(&uncertain,"absent",true,"NOT_RECORDED"));
+        assert!(!matches_evidence_presence(&uncertain,"absent",false,"NOT_RECORDED"));
         assert!(trade_has_evidence(&conn,"trade-a",&zone,"private",at,true).unwrap());
         let snapshot=trade_evidence_temporal_snapshot(&conn,"trade-b",&zone,at).unwrap();
         assert_eq!(snapshot.0,vec!["SETUP_SUPPORT: Delta".to_string()]);
@@ -2754,6 +2766,18 @@ mod session_trade_number_tests {
     }
 }
 
+// Unknown event clocks cannot establish absence at the Decision. A later
+// known observation does not count as a contemporaneous observation.
+fn matches_evidence_presence(refs:&[JournalEvidenceRef],kind:&str,at_decision:bool,presence:&str)->bool{
+    let matching=refs.iter().filter(|e|e.evidence_type_id==kind).collect::<Vec<_>>();
+    let scoped=matching.iter().filter(|e|!at_decision||e.timing=="AT_DECISION");
+    match presence{
+        "PRESENT"=>scoped.clone().any(|e|e.present),
+        "ABSENT"=>scoped.clone().any(|e|!e.present),
+        "NOT_RECORDED"=>scoped.count()==0&&(!at_decision||!matching.iter().any(|e|e.timing=="UNKNOWN")),
+        _=>false
+    }
+}
 pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<Vec<JournalTradeRowDto>,AppError>{
     if !matches!(filter.evidence_timing.as_deref(),None|Some("ANY_RECORDED")|Some("AT_DECISION")){
         return Err(AppError::Validation("unknown evidence timing filter".into()));
@@ -2860,9 +2884,7 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
             if local.as_ref()!=Some(hour){continue;}
         }
         if let Some(presence)=&filter.evidence_presence{
-            let refs=evidence_refs.iter().filter(|e|Some(&e.evidence_type_id)==filter.evidence_type_id.as_ref()&&(filter.evidence_timing.as_deref()!=Some("AT_DECISION")||e.timing=="AT_DECISION")).collect::<Vec<_>>();
-            let matches=match presence.as_str(){"PRESENT"=>refs.iter().any(|e|e.present),"ABSENT"=>refs.iter().any(|e|!e.present),"NOT_RECORDED"=>refs.is_empty(),_=>false};
-            if !matches{continue;}
+            if !matches_evidence_presence(&evidence_refs,filter.evidence_type_id.as_deref().unwrap_or(""),filter.evidence_timing.as_deref()==Some("AT_DECISION"),presence){continue;}
         }
         let context=observed_market_context.as_ref();
         if [(filter.context_structure.as_ref(),context.and_then(|c|c.structure.as_ref())),(filter.context_volatility.as_ref(),context.and_then(|c|c.volatility.as_ref())),(filter.context_phase.as_ref(),context.and_then(|c|c.phase.as_ref())),(filter.context_news.as_ref(),context.and_then(|c|c.news.as_ref()))].iter().any(|(wanted,actual)|wanted.is_some()&&wanted!=actual){continue;}
