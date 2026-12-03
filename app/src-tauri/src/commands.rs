@@ -736,11 +736,11 @@ pub fn preview_fill_correction(app:AppHandle,input:crate::fill_corrections::Fill
 }
 
 #[tauri::command]
-pub fn record_fill_correction(app:AppHandle,input:crate::fill_corrections::FillCorrectionRequest)
+pub fn record_fill_correction(app:AppHandle,input:crate::fill_corrections::FillCorrectionRequest,expected_revision:i64)
     ->Result<crate::fill_corrections::FillCorrectionReceipt,AppError>{
     let paths=AppPaths::from_app(&app)?;
     let mut conn=db::open_database(&paths.database())?;
-    crate::fill_corrections::record_fill_correction(&mut conn,input)
+    crate::fill_corrections::record_fill_correction(&mut conn,input,expected_revision)
 }
 
 /// Header-only, user-selected CSV introspection. No journal writes and no

@@ -127,7 +127,7 @@ export function AuditedFillCorrectionPanel({
         setMessage('Correction preview changed. Re-read the audit and preview again before saving.');
         return;
       }
-      const receipt=await localApi.recordFillCorrection(input);
+      const receipt=await localApi.recordFillCorrection(input,preview.expected_revision);
       // A committed response is not enough: verify persisted trade and audit
       // from SQLite before marking success and updating the parent view.
       const [fresh,audit]=await Promise.all([
