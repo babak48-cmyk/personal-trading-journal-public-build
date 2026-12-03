@@ -7,7 +7,7 @@ import {CONTEXT_DIMENSION_ORDER} from './fieldManagerOrdering';
 import {useState,useRef,useEffect} from 'react';
 import {localApi,type MarketContextOption,type MarketContextEvent,type MarketContextInput,type JournalTradeRow,type DecisionReasonAnalyticsRow} from './services/localApi';
 import {assessmentCases,observationTimestamp} from './decisionAssessment';
-import {journalWeekStart} from './weeklyLearning';
+import {journalWeekStart,observedGroupExtremesText} from './weeklyLearning';
 import {journalDraftKey} from './reviewDraftSafety';
 import {parseContextDraft,contextReceiptMatches,contextRecovery,type ContextDraft} from './contextDraftSafety';
 const dimensions=[['structure','Market structure',['TREND','RANGE','ROTATION','TRANSITION','OTHER','UNKNOWN']],['volatility','Volatility',['HIGH','NORMAL','LOW','UNKNOWN']],['phase','Session phase',['OPEN','MID_SESSION','OTHER','UNKNOWN']],['news','News',['PRESENT','ABSENT','UNKNOWN']]] as const;
@@ -45,6 +45,7 @@ export function contextGroups(rows:JournalTradeRow[],week:string){
  const sample=rows.filter(r=>journalWeekStart(r.session_date)===week);
  return dimensions.map(([key,label])=>{const groups=new Map<string,JournalTradeRow[]>();for(const row of sample){const e=row.observed_market_context;const k=e===undefined?'Data unavailable':e?.[key]??'Not recorded';groups.set(k,[...(groups.get(k)??[]),row]);}return {label,groups:[...groups].map(([value,members])=>{const closed=members.filter(r=>r.status==='CLOSED');const eligible=closed.filter(r=>r.realized_r!=null&&Number.isFinite(r.realized_r));return {value,display:contextValue(members[0].observed_market_context,key),members,closed:closed.length,eligible:eligible.length,net:eligible.length?eligible.reduce((sum,r)=>sum+r.realized_r!,0):null};})};});
 }
+export function contextComparisonText(rows:JournalTradeRow[],week:string){return contextGroups(rows,week).map(d=>d.label+': '+observedGroupExtremesText(d.groups.filter(g=>!['UNKNOWN','Not recorded','Data unavailable'].includes(g.value)&&g.display!=='Label unavailable').map(g=>({label:g.display,closedCount:g.closed,eligibleRCount:g.eligible,netR:g.net})))).join('\n');}
 export function contextSummaryText(rows:JournalTradeRow[],week:string){return contextGroups(rows,week).map(d=>d.label+': '+d.groups.map(g=>g.display+' '+g.members.length+' trades; '+g.eligible+'/'+g.closed+' R eligible; '+(g.net===null?'R unknown':g.net.toFixed(2)+'R')).join(' | ')).join('\n');}
 export function MarketContextAnalytics({rows,week,reasons,decisionError,expectedNoTrade,expectedMissed,openTrade}:{rows:JournalTradeRow[];week:string;reasons:DecisionReasonAnalyticsRow[];decisionError:string;expectedNoTrade:number;expectedMissed:number;openTrade:(id:string)=>void}){
  const cases=reasons.flatMap(g=>(g.cases??[]).filter(c=>journalWeekStart(g.session_date)===week).map(c=>({c,g})));

@@ -794,3 +794,24 @@ export function weeklyMoneyText(groups:readonly WeeklyMoneyGroup[]):string{
     ': gross '+label(g.gross)+' ('+g.grossCount+'/'+g.closedCount+'), costs '+label(g.costs)+' ('+g.costCount+'/'+g.closedCount+
     '), net '+label(g.net)+' ('+g.netCount+'/'+g.closedCount+')').join('; '):'No closed trades';
 }
+
+
+/** Descriptive extremes of recorded group means, not rankings of strategy
+ * quality. Require two comparable groups, retain ties and sample coverage.
+ * No arbitrary minimum sample implies an edge. */
+export type ObservedGroupMean=Readonly<{label:string;closedCount:number;eligibleRCount:number;netR:number|null}>;
+export function observedGroupExtremes(groups:readonly ObservedGroupMean[]){
+ const eligible=groups.filter(g=>g.eligibleRCount>0&&g.eligibleRCount<=g.closedCount&&g.netR!==null&&Number.isFinite(g.netR)).map(g=>({...g,meanR:g.netR!/g.eligibleRCount}));
+ if(eligible.length<2)return null;
+ const best=Math.max(...eligible.map(g=>g.meanR)),worst=Math.min(...eligible.map(g=>g.meanR));
+ return {highest:eligible.filter(g=>Math.abs(g.meanR-best)<=1e-9),lowest:eligible.filter(g=>Math.abs(g.meanR-worst)<=1e-9),tied:Math.abs(best-worst)<=1e-9};
+}
+export function observedGroupExtremesText(groups:readonly ObservedGroupMean[]):string{
+ const result=observedGroupExtremes(groups);
+ if(!result)return 'Comparison unavailable: fewer than two groups with known closed net R.';
+ const show=(items:typeof result.highest)=>items.map(g=>g.label+' '+g.meanR.toFixed(2)+'R ('+g.eligibleRCount+'/'+g.closedCount+' closed eligible)').join(' | ');
+ return (result.tied?'Equal observed means: '+show(result.highest):'Highest observed mean: '+show(result.highest)+'; lowest observed mean: '+show(result.lowest))+'. Descriptive only; sample size, incomplete records and selection effects limit interpretation.';
+}
+export function weeklyAtEntrySetupComparison(rows:readonly JournalTradeRow[],week:string):string{
+ return observedGroupExtremesText(weeklySetupVersionBreakdownWithMembership(rows,week).filter(g=>g.identityKey.startsWith('At entry:')));
+}

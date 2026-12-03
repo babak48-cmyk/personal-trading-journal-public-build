@@ -1,5 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {journalWeekStart,journalWeeks,weeklyLearningSnapshot,weeklyLearningText,weeklyTradeBreakdown,weeklyLevelSourceBreakdown,weeklyDecisionAwareAction,weeklySetupVersionBreakdown,weeklyDefinedContextBreakdown,weeklyThreePartReview,weeklyObservedEvidenceBreakdown,weeklyTradeReadiness,weeklySessionBreakdown,weeklyWeekdayBreakdown,weeklyDecisionHourBreakdown,localDecisionHour,weeklyMoneyBreakdown,weeklyMoneyText,weeklyTradeNumberBreakdown,weeklyMistakeOutcomes,weeklyMistakeOutcomeText,weeklyBadDecisionWins,weeklyDecisionOutcomeGroups,weeklyDecisionOutcomeText,weeklyMistakeChartMetrics,weeklyTradeNumberChartMetrics,weeklyContextChartMetrics,weeklyProvenanceChartMetrics,realizedRChartSequence,realizedRPointContributors,realizedRDistribution,mistakeTrendMetrics,mistakeTrendSeries,dayHourHeatmapMetrics} from './weeklyLearning';
+import {observedGroupExtremes,observedGroupExtremesText,weeklyAtEntrySetupComparison} from './weeklyLearning';
 import type {JournalTradeRow} from './services/localApi';
 const row=(id:string,date:string,patch:Partial<JournalTradeRow>={}):JournalTradeRow=>({
   trade_id:id,session_id:'s-'+id,session_date:date,instrument_symbol:'ES',direction:'LONG',
@@ -643,4 +644,26 @@ describe('weekly observed expectancy and native outcome threshold parity',()=>{
     expect(weeklyLearningSnapshot([row('missing',week,{realized_r:null})],week)).toMatchObject({averageR:null,expectancyR:null});
     expect(weeklyLearningSnapshot([row('tiny',week,{realized_r:1e-10}),row('tiny-loss',week,{realized_r:-1e-10})],week)).toMatchObject({averageR:0,largestWinnerR:null,largestLoserR:null});
   });
+});
+
+
+describe('descriptive group comparison',()=>{
+ it('compares mean rather than sum, retains ties and excludes missing results',()=>{
+  const group=(label:string,n:number,netR:number|null)=>({label,closedCount:n,eligibleRCount:netR===null?0:n,netR});
+  const groups=[group('many',10,5),group('few',2,4),group('tie',1,2),group('missing',3,null),group('loss',2,-2)];
+  const result=observedGroupExtremes(groups)!;
+  expect(result.highest.map(g=>g.label)).toEqual(['few','tie']);
+  expect(result.lowest.map(g=>g.label)).toEqual(['loss']);
+  expect(observedGroupExtremesText(groups)).toContain('few 2.00R (2/2 closed eligible)');
+  expect(observedGroupExtremes([group('one',1,1),group('missing',3,null)])).toBeNull();
+  expect(observedGroupExtremes([group('zero',1,0),group('also zero',2,0)])?.tied).toBe(true);
+ });
+ it('does not rank retrospective or unknown setup attribution as at-entry',()=>{
+  const week='2026-11-09';
+  const records=[row('a',week,{setup_version_id:'a',setup_version_name:'A',setup_attribution:'AT_ENTRY',realized_r:1}),row('b',week,{setup_version_id:'b',setup_version_name:'B',setup_attribution:'AT_ENTRY',realized_r:-1}),row('later',week,{setup_version_id:'c',setup_version_name:'Retrospective only',setup_attribution:'RETROSPECTIVE',realized_r:99})];
+  const result=weeklyAtEntrySetupComparison(records,week);
+  expect(result).toContain('Highest observed mean: A');
+  expect(result).toContain('lowest observed mean: B');
+  expect(result).not.toContain('Retrospective only');
+ });
 });
