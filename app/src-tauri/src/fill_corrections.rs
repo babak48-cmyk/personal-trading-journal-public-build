@@ -564,6 +564,10 @@ mod tests{
         assert!(html_text.contains("605.00"));
         assert!(html_text.contains("5004.25"));
         assert!(html_text.contains(&second.correction_id));
+        assert!(html_text.contains("Prior correction ID"));
+        assert!(html_text.contains("First revision"));
+        assert!(html_text.contains(&format!("<td>{}</td><td>{}</td>",second.correction_id,first.correction_id)));
+        assert!(csv_text.contains("expected_prior_correction_id"));
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(db::integrity_check(&db).unwrap(),"ok");
         assert_eq!(db::foreign_key_violation_count(&db).unwrap(),0);

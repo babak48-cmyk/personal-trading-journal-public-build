@@ -233,67 +233,67 @@ pub fn export_html(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)
     }
     html.push_str("</tbody></table>");
     html.push_str("<h2>Audited corrections</h2><p>Trade results above use effective recorded values. Every correction retains the original immutable execution event, the previous and replacement values, reason and timestamp. Original values are never rewritten.</p>");
-    html.push_str("<table><thead><tr><th>Trade ID</th><th>Execution ID</th><th>Field</th><th>Revision</th><th>Previous</th><th>Replacement</th><th>Reason</th><th>Timestamp (UTC)</th><th>Operator</th><th>Correction ID</th></tr></thead><tbody>");
+    html.push_str("<table><thead><tr><th>Trade ID</th><th>Execution ID</th><th>Field</th><th>Revision</th><th>Previous</th><th>Replacement</th><th>Reason</th><th>Timestamp (UTC)</th><th>Operator</th><th>Correction ID</th><th>Prior correction ID</th></tr></thead><tbody>");
     let mut any=false;
     for (trade_id,events) in &audits {
         for event in events {
             any=true;
             let old=event.previous.map(|v|v.to_string()).unwrap_or("UNKNOWN".into());
             let new=event.replacement.map(|v|v.to_string()).unwrap_or("UNKNOWN".into());
-            html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
                 esc_html(trade_id),esc_html(&event.execution_id),esc_html(&event.field),
                 event.revision,esc_html(&old),esc_html(&new),esc_html(&event.reason),
-                esc_html(&event.recorded_at_utc),esc_html(&event.actor),esc_html(&event.correction_id)));
+                esc_html(&event.recorded_at_utc),esc_html(&event.actor),esc_html(&event.correction_id),esc_html(event.expected_prior_correction_id.as_deref().unwrap_or("First revision"))));
         }
     }
-    if !any {html.push_str("<tr><td colspan='10'>No audited corrections in this report.</td></tr>");}
+    if !any {html.push_str("<tr><td colspan='11'>No audited corrections in this report.</td></tr>");}
     html.push_str("</tbody></table>");
     html.push_str("<h2>Audited INITIAL risk-dollar corrections</h2><p>These are corrections of original recorded risk, not actual Stop Moves. Trade R is calculated from the effective initial-risk denominator; original SQLite risk snapshot remains preserved. Null means unknown, not zero.</p>");
-    html.push_str("<table><thead><tr><th>Trade ID</th><th>Risk snapshot</th><th>Revision</th><th>Original</th><th>Previous</th><th>Replacement</th><th>Reason</th><th>UTC timestamp</th><th>Actor</th><th>Correction ID</th></tr></thead><tbody>");
+    html.push_str("<table><thead><tr><th>Trade ID</th><th>Risk snapshot</th><th>Revision</th><th>Original</th><th>Previous</th><th>Replacement</th><th>Reason</th><th>UTC timestamp</th><th>Actor</th><th>Correction ID</th><th>Prior correction ID</th></tr></thead><tbody>");
     let mut any_risk=false;
     for (trade_id,events) in &risk_audits {
       for event in events {
         any_risk=true;
-        html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+        html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
           esc_html(trade_id),esc_html(&event.risk_snapshot_id),event.revision,
           event.original_risk_dollars.map(|v|v.to_string()).unwrap_or("UNKNOWN".into()),
           event.previous_risk_dollars.map(|v|v.to_string()).unwrap_or("UNKNOWN".into()),
           event.replacement_risk_dollars,esc_html(&event.reason),
-          esc_html(&event.recorded_at_utc),esc_html(&event.actor),esc_html(&event.correction_id)));
+          esc_html(&event.recorded_at_utc),esc_html(&event.actor),esc_html(&event.correction_id),esc_html(event.expected_prior_correction_id.as_deref().unwrap_or("First revision"))));
       }
     }
-    if !any_risk {html.push_str("<tr><td colspan='10'>No initial-risk corrections for selected Trades.</td></tr>");}
+    if !any_risk {html.push_str("<tr><td colspan='11'>No initial-risk corrections for selected Trades.</td></tr>");}
     html.push_str("</tbody></table>");
     html.push_str("<h2>Audited historical Level Source type corrections</h2><p>The original Zone revision and candidate source ID are preserved. Effective historical classification is shown with a correction flag in the level-source summary; this is not an observed confirmation or actual later market revision.</p>");
-    html.push_str("<table><thead><tr><th>Trade ID</th><th>Candidate source ID</th><th>Revision</th><th>Original source type ID</th><th>Previous source type ID</th><th>Replacement source type ID</th><th>Reason</th><th>UTC timestamp</th><th>Actor</th><th>Audit ID</th></tr></thead><tbody>");
+    html.push_str("<table><thead><tr><th>Trade ID</th><th>Candidate source ID</th><th>Revision</th><th>Original source type ID</th><th>Previous source type ID</th><th>Replacement source type ID</th><th>Reason</th><th>UTC timestamp</th><th>Actor</th><th>Audit ID</th><th>Prior correction ID</th></tr></thead><tbody>");
     let mut any_source=false;
     for (trade_id,events) in &source_audits {
       for event in events {
         any_source=true;
-        html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+        html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
           esc_html(trade_id),esc_html(&event.candidate_source_id),event.revision,
           esc_html(&event.original_source_type_id),esc_html(&event.previous_source_type_id),
           esc_html(&event.replacement_source_type_id),esc_html(&event.reason),
-          esc_html(&event.recorded_at_utc),esc_html(&event.actor),esc_html(&event.correction_id)));
+          esc_html(&event.recorded_at_utc),esc_html(&event.actor),esc_html(&event.correction_id),esc_html(event.expected_prior_correction_id.as_deref().unwrap_or("First revision"))));
       }
     }
-    if !any_source{html.push_str("<tr><td colspan='10'>No source type correction events for these Trades.</td></tr>");}
+    if !any_source{html.push_str("<tr><td colspan='11'>No source type correction events for these Trades.</td></tr>");}
     html.push_str("</tbody></table>");
     html.push_str("<h2>Audited historical Level Source price corrections</h2><p>Original candidate_sources.source_price and Zone geometry are preserved. This correction changes only the effective historical source price, not fills or financial results.</p>");
-    html.push_str("<table><thead><tr><th>Trade ID</th><th>Source ID</th><th>Revision</th><th>Original price</th><th>Previous price</th><th>Effective price</th><th>Reason</th><th>UTC timestamp</th><th>Actor</th><th>Audit ID</th></tr></thead><tbody>");
+    html.push_str("<table><thead><tr><th>Trade ID</th><th>Source ID</th><th>Revision</th><th>Original price</th><th>Previous price</th><th>Effective price</th><th>Reason</th><th>UTC timestamp</th><th>Actor</th><th>Audit ID</th><th>Prior correction ID</th></tr></thead><tbody>");
     let mut any_source_price=false;
     for (trade_id,events) in &price_audits {
       for event in events {
         any_source_price=true;
-        html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+        html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
           esc_html(trade_id),esc_html(&event.candidate_source_id),event.revision,
           event.original_source_price.map(|p|p.to_string()).unwrap_or("Unknown".into()),
           event.previous_source_price.map(|p|p.to_string()).unwrap_or("Unknown".into()),
           event.replacement_source_price,esc_html(&event.reason),
-          esc_html(&event.recorded_at_utc),esc_html(&event.actor),esc_html(&event.correction_id)));
+          esc_html(&event.recorded_at_utc),esc_html(&event.actor),esc_html(&event.correction_id),esc_html(event.expected_prior_correction_id.as_deref().unwrap_or("First revision"))));
       }
     }
-    if !any_source_price{html.push_str("<tr><td colspan='10'>No historical source price correction events for these Trades.</td></tr>");}
+    if !any_source_price{html.push_str("<tr><td colspan='11'>No historical source price correction events for these Trades.</td></tr>");}
     html.push_str("</tbody></table></body></html>");
     write_new_report(&path,html.as_bytes())?;
     Ok(ExportResult{path:path.to_string_lossy().to_string(),row_count:rows.len(),created_at:created.to_rfc3339()})
