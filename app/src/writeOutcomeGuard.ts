@@ -13,3 +13,8 @@ export function canAcknowledgeVerifiedHistory(
 ):boolean {
   return hasUncertainWrite(uncertainOwnerId,activeOwnerId) && checkedOwnerId===activeOwnerId;
 }
+
+/** Preserve the exact attempted payload until its owner-specific write outcome is resolved. */
+export function captureInputsLocked(saving:boolean,uncertainOwnerId:string|null,activeOwnerId:string|null|undefined):boolean {
+  return saving || hasUncertainWrite(uncertainOwnerId,activeOwnerId);
+}
