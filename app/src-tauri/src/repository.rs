@@ -1242,6 +1242,7 @@ pub struct SetupAtDecisionDto {
 
 #[derive(Debug, Serialize)]
 pub struct TradeDetailDto {
+    pub maximum_stop_exposure: Option<f64>,
     pub metrics: TradeMetricsDto,
     /// Read-only snapshot from the TRADE's stored decision-time version ID,
     /// never from the latest mutable Zone revision.
@@ -1544,6 +1545,62 @@ fn trade_risk_history(conn:&Connection,trade_id:&str)->Result<Vec<RiskSnapshotDt
     Ok(items)
 }
 
+/// Highest downside from open average entry to the active stop, on the
+/// verified effective fill/stop chronology. Locked-in gains carry zero
+/// downside. Historical snapshots and the audited initial R basis stay intact.
+fn maximum_stop_exposure(
+    fills: &[ExecutionFillDto], snapshots: &[RiskSnapshotDto], direction: &str, point_value: f64,
+) -> Option<f64> {
+    if fills.is_empty() || snapshots.iter().filter(|event| event.snapshot_type == "INITIAL").count()!=1
+        || !point_value.is_finite() || point_value<=0.0 {
+        return None;
+    }
+    let sign=match direction { "LONG"=>1.0, "SHORT"=>-1.0, _=>return None };
+    let mut timeline=std::collections::BTreeMap::new();
+    for fill in fills {
+        let clock=chrono::DateTime::parse_from_rfc3339(fill.occurred_at.as_deref()?).ok()?;
+        let item=timeline.entry(clock).or_insert((None,None));
+        if item.0.replace(fill).is_some() { return None; }
+    }
+    for snapshot in snapshots.iter().filter(|item| matches!(item.snapshot_type.as_str(),"INITIAL"|"MODIFIED")) {
+        let clock=chrono::DateTime::parse_from_rfc3339(&snapshot.occurred_at).ok()?;
+        let item=timeline.entry(clock).or_insert((None,None));
+        if item.1.replace(snapshot).is_some() { return None; }
+    }
+    let mut open=0.0_f64;
+    let mut average=0.0_f64;
+    let mut stop=None;
+    let mut maximum=0.0_f64;
+    for (_, (fill,snapshot)) in timeline {
+        if let Some(fill)=fill {
+            if !fill.quantity.is_finite() || fill.quantity<=0.0 || !fill.price.is_finite() { return None; }
+            match fill.action.as_str() {
+                "ENTRY"=>{
+                    let next=open+fill.quantity;
+                    average=(average*open+fill.price*fill.quantity)/next;
+                    open=next;
+                }
+                "EXIT" if fill.quantity<=open+1e-9=>{
+                    open=(open-fill.quantity).max(0.0);
+                    if open<=1e-9 { open=0.0; average=0.0; }
+                }
+                _=>return None,
+            }
+        }
+        if let Some(snapshot)=snapshot {
+            let price=snapshot.stop_price.filter(|price|price.is_finite())?;
+            if open<=0.0 { return None; }
+            stop=Some(price);
+        }
+        if open>0.0 {
+            let exposure=((average-stop?)*sign).max(0.0)*point_value*open;
+            if !exposure.is_finite() { return None; }
+            maximum=maximum.max(exposure);
+        }
+    }
+    Some(maximum)
+}
+
 pub fn get_trade_detail(conn:&Connection,trade_id:&str)->Result<TradeDetailDto,AppError>{
     let metrics=trade_metrics(conn,trade_id)?;
     let mut stmt=conn.prepare("SELECT execution_id,occurred_at,action,side,price,quantity,order_type,commission,fees,note FROM execution_fills WHERE trade_id=?1 ORDER BY COALESCE(occurred_at,''),rowid")?;
@@ -1570,7 +1627,9 @@ pub fn get_trade_detail(conn:&Connection,trade_id:&str)->Result<TradeDetailDto,A
             version_id:r.get(0)?,name:r.get(1)?,version_number:r.get(2)?
         })
     ).optional()?;
-    Ok(TradeDetailDto{metrics,fills,risk_snapshots,setup_at_decision})
+    let (_,point_value)=instrument_spec_for_session(conn,&metrics.session_id)?;
+    let maximum_stop_exposure=maximum_stop_exposure(&fills,&risk_snapshots,&metrics.direction,point_value);
+    Ok(TradeDetailDto{metrics,fills,risk_snapshots,setup_at_decision,maximum_stop_exposure})
 }
 
 /// Exact, read-only recovery for a possibly committed entry whose response
@@ -4667,5 +4726,30 @@ mod active_rule_catalog_guard_tests {
         assert!(stored.violated_rule_version_ids.is_empty());
         db.execute("UPDATE rules SET active=1 WHERE rule_id=?1",[&rule.rule_id]).unwrap();
         assert!(save_trade_rule_check(&mut db,input()).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod maximum_stop_exposure_tests {
+    use super::*;
+
+    #[test]
+    fn peak_downside_excludes_profit_stops_and_rejects_unverified_history() {
+        let make_fill=|occurs:&str,price|ExecutionFillDto {
+            execution_id:occurs.into(),occurred_at:Some(occurs.into()),action:"ENTRY".into(),side:"BUY".into(),
+            price,quantity:1.0,order_type:None,commission:None,fees:None,note:None,
+        };
+        let stop=|occurs:&str,kind:&str,price|RiskSnapshotDto {
+            risk_snapshot_id:occurs.into(),occurred_at:occurs.into(),snapshot_type:kind.into(),
+            stop_price:Some(price),quantity:None,risk_dollars:None,change_reason:None,was_rule_compliant:None,provenance:None,
+        };
+        let first=make_fill("2026-01-01T09:00:00Z",100.0);
+        let second=make_fill("2026-01-01T09:01:00Z",101.0);
+        let planned=stop("2026-01-01T08:59:00Z","PLANNED",1.0);
+        let initial=stop("2026-01-01T20:00:00+11:00","INITIAL",99.0);
+        let profit=stop("2026-01-01T09:02:00Z","MODIFIED",110.0);
+        assert_eq!(maximum_stop_exposure(&[first,second],&[planned,initial,profit],"LONG",50.0),Some(150.0));
+        let bad=make_fill("unverified",100.0);
+        assert_eq!(maximum_stop_exposure(&[bad],&[stop("2026-01-01T09:00:00Z","INITIAL",99.0)],"LONG",50.0),None);
     }
 }

@@ -89,7 +89,7 @@ export type RiskSnapshot = {
   change_reason:string|null; was_rule_compliant:boolean|null; provenance:string|null;
 };
 export type SetupAtDecision = {version_id:string;name:string|null;version_number:number|null};
-export type TradeDetail = { metrics:TradeMetrics; fills:ExecutionFill[]; risk_snapshots:RiskSnapshot[]; setup_at_decision:SetupAtDecision|null };
+export type TradeDetail = { maximum_stop_exposure?:number|null; metrics:TradeMetrics; fills:ExecutionFill[]; risk_snapshots:RiskSnapshot[]; setup_at_decision:SetupAtDecision|null };
 export type HistoricalSourceReadout = {
   candidate_source_id:string; candidate_revision_id:string;
   original_source_type_id:string; original_label:string;

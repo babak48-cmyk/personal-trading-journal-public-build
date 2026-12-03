@@ -74,6 +74,7 @@ fn one_zone_two_trades_partial_exit_cost_risk_and_deferred_reviews_remain_indepe
       planned_target_price:None,commission:Some(2.0),fees:Some(0.5),
     }).unwrap();
     assert_eq!(first.metrics.initial_risk_dollars,Some(400.0));
+    assert_eq!(first.maximum_stop_exposure,Some(400.0));
     assert_eq!(first.metrics.status,"OPEN");
     assert_eq!(first.risk_snapshots.len(),1);
     assert!(create_trade_with_entry(&mut conn,CreateTradeExecutionInput{
@@ -99,6 +100,7 @@ fn one_zone_two_trades_partial_exit_cost_risk_and_deferred_reviews_remain_indepe
        "Changing stop must never rewrite original R denominator");
     let closed_a=add_trade_fill(&mut conn,fill(&first.metrics.trade_id,"EXIT",5008.0,1.0,2.5)).unwrap();
     assert_eq!(closed_a.metrics.status,"CLOSED");
+    assert_eq!(closed_a.maximum_stop_exposure,Some(400.0));
     assert_eq!(closed_a.metrics.gross_realized_pnl,Some(600.0));
     assert_eq!(closed_a.metrics.net_realized_pnl,Some(592.5));
     assert_eq!(closed_a.metrics.realized_r,Some(592.5/400.0));
