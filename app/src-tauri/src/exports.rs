@@ -40,7 +40,18 @@ fn filter_snapshot(filter:&JournalFilterInput)->Result<String,AppError>{
         "date_from":filter.date_from,"date_to":filter.date_to,"instrument_symbol":filter.instrument_symbol,
         "direction":filter.direction,"decision_quality":filter.decision_quality,"rule_status":filter.rule_status,
         "level_source_type_id":filter.level_source_type_id,"evidence_type_id":filter.evidence_type_id,
-        "evidence_timing":filter.evidence_timing
+        "evidence_timing":filter.evidence_timing,
+        "session_id":filter.session_id,
+        "setup_version_id":filter.setup_version_id,
+        "setup_attribution":filter.setup_attribution,
+        "mistake_type_id":filter.mistake_type_id,
+        "context_structure":filter.context_structure,
+        "context_volatility":filter.context_volatility,
+        "context_phase":filter.context_phase,
+        "context_news":filter.context_news,
+        "decision_hour":filter.decision_hour,
+        "session_trade_number":filter.session_trade_number,
+        "evidence_presence":filter.evidence_presence
     }))?)
 }
 
@@ -451,10 +462,12 @@ mod decision_only_html_export_tests{
         let all=repository::get_analytics_summary(&conn,JournalFilterInput::default()).unwrap();
         assert_eq!(all.largest_winner_r,Some(0.96));
         assert_eq!(all.largest_loser_r,Some(-0.5));
-        let filter=JournalFilterInput{direction:Some("SHORT".into()),..JournalFilterInput::default()};
+        let filter=JournalFilterInput{direction:Some("SHORT".into()),session_id:Some("s".into()),session_trade_number:Some("2".into()),setup_attribution:Some("NOT_RECORDED".into()),..JournalFilterInput::default()};
         let rows=repository::list_journal_trades(&conn,filter.clone()).unwrap();
         assert_eq!(rows.len(),1);
         assert_eq!(rows[0].session_trade_number,Some(2));
+        assert!(repository::list_journal_trades(&conn,JournalFilterInput{session_trade_number:Some("1".into()),..filter.clone()}).unwrap().is_empty());
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&filter_snapshot(&filter).unwrap()).unwrap()["session_trade_number"],"2");
         assert_eq!(known_costs(&rows[0]),Some(0.0));
         let only=repository::get_analytics_summary(&conn,filter.clone()).unwrap();
         assert_eq!(only.largest_winner_r,None);

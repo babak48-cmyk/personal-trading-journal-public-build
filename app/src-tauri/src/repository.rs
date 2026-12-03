@@ -2215,6 +2215,17 @@ pub struct JournalFilterInput {
     /// Default ANY_RECORDED preserves existing analytics. AT_DECISION excludes
     /// evidence created after the decision; no hindsight-based confirmation.
     pub evidence_timing: Option<String>,
+    pub session_id: Option<String>,
+    pub setup_version_id: Option<String>,
+    pub setup_attribution: Option<String>,
+    pub mistake_type_id: Option<String>,
+    pub context_structure: Option<String>,
+    pub context_volatility: Option<String>,
+    pub context_phase: Option<String>,
+    pub context_news: Option<String>,
+    pub decision_hour: Option<String>,
+    pub session_trade_number: Option<String>,
+    pub evidence_presence: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -2747,6 +2758,18 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
     if !matches!(filter.evidence_timing.as_deref(),None|Some("ANY_RECORDED")|Some("AT_DECISION")){
         return Err(AppError::Validation("unknown evidence timing filter".into()));
     }
+    if !matches!(filter.evidence_presence.as_deref(),None|Some("PRESENT")|Some("ABSENT")|Some("NOT_RECORDED")){
+        return Err(AppError::Validation("unknown evidence presence filter".into()));
+    }
+    if filter.evidence_presence.is_some() && filter.evidence_type_id.is_none(){
+        return Err(AppError::Validation("evidence presence requires a selected evidence type".into()));
+    }
+    if let Some(hour)=&filter.decision_hour{
+        if hour.len()!=2||!hour.bytes().all(|b|b.is_ascii_digit())||hour.parse::<u32>().unwrap_or(24)>23{return Err(AppError::Validation("invalid decision hour".into()));}
+    }
+    if let Some(number)=&filter.session_trade_number{
+        if number!="UNKNOWN"&&number.parse::<i64>().ok().filter(|n|*n>0).is_none(){return Err(AppError::Validation("invalid Session trade number".into()));}
+    }
     let mut stmt=conn.prepare(
         "SELECT t.trade_id,t.session_id,s.session_date,COALESCE(s.instrument_symbol_snapshot,i.symbol),t.direction,t.status,t.candidate_id,c.label,COALESCE(tr.decision_quality,t.decision_quality,cd.decision_quality),COALESCE(trc.any_violation,-1),cd.based_on_candidate_revision_id,cd.occurred_at
          FROM trades t
@@ -2769,12 +2792,14 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
         if let Some(v)=&filter.date_to {if session_date.as_str() > v.as_str() {continue;}}
         if let Some(v)=&filter.instrument_symbol {if instrument.as_str() != v.as_str() {continue;}}
         if let Some(v)=&filter.direction {if direction.as_str() != v.as_str() {continue;}}
+        if filter.session_id.as_ref().is_some_and(|v|v!=&session_id){continue;}
+        if let Some(v)=&filter.session_trade_number{if v=="UNKNOWN"{if numbers.contains_key(&trade_id){continue;}}else if numbers.get(&trade_id).copied()!=v.parse::<i64>().ok(){continue;}}
         if let Some(v)=&filter.decision_quality {if decision_quality.as_deref()!=Some(v.as_str()) {continue;}}
         let rule_status=match rule_flag {1=>"VIOLATED",0=>"FOLLOWED",_=>"UNCHECKED"}.to_string();
         if let Some(v)=&filter.rule_status {if rule_status.as_str() != v.as_str() {continue;}}
         let sources=trade_level_sources(conn,&decision_candidate_revision_id)?;
         if let Some(v)=&filter.level_source_type_id {if !sources.iter().any(|(id,_)|id==v){continue;}}
-        if let Some(v)=&filter.evidence_type_id {
+        if let Some(v)=filter.evidence_type_id.as_ref().filter(|_|filter.evidence_presence.is_none()) {
             let at_decision=matches!(filter.evidence_timing.as_deref(),Some("AT_DECISION"));
             if !trade_has_evidence(conn,&trade_id,&candidate_id,v,decision_at.as_deref(),at_decision)?{continue;}
         }
@@ -2827,6 +2852,20 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
         let evidence_refs=trade_evidence_refs(conn,&trade_id,&candidate_id,decision_at.as_deref())?;
         let final_exit_utc=if status=="CLOSED"{complete_exit_instant(conn,&trade_id)?.map(|at|at.to_rfc3339_opts(chrono::SecondsFormat::Nanos,true))}else{None};
         let observed_market_context=crate::market_context::at_decision(conn,&session_id,decision_at.as_deref())?;
+        if filter.setup_version_id.as_ref().is_some_and(|v|setup.0.as_ref()!=Some(v)){continue;}
+        if filter.setup_attribution.as_ref().is_some_and(|v|v!=&setup.3){continue;}
+        if filter.mistake_type_id.as_ref().is_some_and(|v|!mistake_refs.iter().any(|m|&m.mistake_type_id==v)){continue;}
+        if let Some(hour)=&filter.decision_hour{
+            let local=decision_at.as_deref().and_then(|at|chrono::DateTime::parse_from_rfc3339(at).ok()).zip(session_timezone_id.as_deref().and_then(|tz|tz.parse::<chrono_tz::Tz>().ok())).map(|(at,tz)|at.with_timezone(&tz).format("%H").to_string());
+            if local.as_ref()!=Some(hour){continue;}
+        }
+        if let Some(presence)=&filter.evidence_presence{
+            let refs=evidence_refs.iter().filter(|e|Some(&e.evidence_type_id)==filter.evidence_type_id.as_ref()&&(filter.evidence_timing.as_deref()!=Some("AT_DECISION")||e.timing=="AT_DECISION")).collect::<Vec<_>>();
+            let matches=match presence.as_str(){"PRESENT"=>refs.iter().any(|e|e.present),"ABSENT"=>refs.iter().any(|e|!e.present),"NOT_RECORDED"=>refs.is_empty(),_=>false};
+            if !matches{continue;}
+        }
+        let context=observed_market_context.as_ref();
+        if [(filter.context_structure.as_ref(),context.and_then(|c|c.structure.as_ref())),(filter.context_volatility.as_ref(),context.and_then(|c|c.volatility.as_ref())),(filter.context_phase.as_ref(),context.and_then(|c|c.phase.as_ref())),(filter.context_news.as_ref(),context.and_then(|c|c.news.as_ref()))].iter().any(|(wanted,actual)|wanted.is_some()&&wanted!=actual){continue;}
         out.push(JournalTradeRowDto{observed_market_context,
             session_trade_number:numbers.get(&trade_id).copied(),
             trade_id,session_id,session_date,

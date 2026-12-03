@@ -54,7 +54,7 @@ fn comparable_filter(json:&str)->Result<serde_json::Value,AppError>{
     let mut parsed:serde_json::Value=serde_json::from_str(json)?;
     let obj=parsed.as_object_mut().unwrap();
     for key in ["date_from","date_to","instrument_symbol","direction","decision_quality",
-                "rule_status","level_source_type_id","evidence_type_id","evidence_timing"]{
+                "rule_status","level_source_type_id","evidence_type_id","evidence_timing","session_id","setup_version_id","setup_attribution","mistake_type_id","context_structure","context_volatility","context_phase","context_news","decision_hour","session_trade_number","evidence_presence"]{
         if obj.get(key).is_some_and(|v|v.is_null()){obj.remove(key);}
     }
     // An explicit default ANY_RECORDED has the same effect as no timing value.
