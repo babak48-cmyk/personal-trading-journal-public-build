@@ -667,3 +667,14 @@ describe('descriptive group comparison',()=>{
   expect(result).not.toContain('Retrospective only');
  });
 });
+
+import {weeklyProcessQualityGroups,weeklyProcessQualityText} from './weeklyLearning';
+it('keeps execution and management ratings, draft status and R independent',()=>{
+ const week='2026-11-09';
+ const records=[row('a',week,{execution_quality:'NEEDS_IMPROVEMENT',management_quality:'GOOD',trade_review_status:'COMPLETED',realized_r:2}),row('b',week,{execution_quality:'GOOD',management_quality:'UNCLEAR',trade_review_status:'DRAFT',realized_r:-1}),row('c',week,{realized_r:null})];
+ const result=weeklyProcessQualityGroups(records,week);
+ expect(result[0].groups.find(g=>g.rating==='NEEDS_IMPROVEMENT')?.netR).toBe(2);
+ expect(result[1].groups.find(g=>g.rating==='UNCLEAR')?.reviewStatus).toBe('DRAFT');
+ expect(result[0].groups.find(g=>g.rating==='Not recorded')?.netR).toBeNull();
+ expect(weeklyProcessQualityText(records,week)).toContain('NEEDS_IMPROVEMENT / COMPLETED');
+});

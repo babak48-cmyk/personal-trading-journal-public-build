@@ -815,3 +815,26 @@ export function observedGroupExtremesText(groups:readonly ObservedGroupMean[]):s
 export function weeklyAtEntrySetupComparison(rows:readonly JournalTradeRow[],week:string):string{
  return observedGroupExtremesText(weeklySetupVersionBreakdownWithMembership(rows,week).filter(g=>g.identityKey.startsWith('At entry:')));
 }
+
+/** Saved process ratings remain separate from outcome and from Review completion.
+ * Missing rating and an explicit UNCLEAR rating are not interchangeable. */
+export function weeklyProcessQualityGroups(rows:readonly JournalTradeRow[],week:string){
+ const sample=rows.filter(r=>journalWeekStart(r.session_date)===week);
+ return (['execution_quality','management_quality'] as const).map(dimension=>{
+  const groups=new Map<string,{rating:string;reviewStatus:string;items:JournalTradeRow[]}>();
+  for(const row of sample){
+   const rating=row[dimension]?.trim()||'Not recorded';
+   const reviewStatus=row.trade_review_status?.trim()||'No recorded Review';
+   const key=JSON.stringify([rating,reviewStatus]);
+   const group=groups.get(key)??{rating,reviewStatus,items:[]};group.items.push(row);groups.set(key,group);
+  }
+  return {dimension,groups:[...groups.values()].map(g=>{
+   const closed=g.items.filter(r=>r.status==='CLOSED');
+   const eligible=closed.filter(r=>r.realized_r!=null&&Number.isFinite(r.realized_r));
+   return {rating:g.rating,reviewStatus:g.reviewStatus,tradeIds:g.items.map(r=>r.trade_id),count:g.items.length,closed:closed.length,eligible:eligible.length,netR:eligible.length?eligible.reduce((sum,r)=>sum+r.realized_r!,0):null};
+  })};
+ });
+}
+export function weeklyProcessQualityText(rows:readonly JournalTradeRow[],week:string){
+ return weeklyProcessQualityGroups(rows,week).map(d=>d.dimension+': '+(d.groups.map(g=>g.rating+' / '+g.reviewStatus+' · '+g.count+' trades · '+g.eligible+'/'+g.closed+' closed R eligible · '+(g.netR===null?'R unknown':g.netR.toFixed(2)+'R')).join(' | ')||'No trades')).join('\n');
+}

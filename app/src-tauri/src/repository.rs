@@ -2246,6 +2246,9 @@ pub struct JournalTradeRowDto {
     pub status: String,
     pub candidate_label: Option<String>,
     pub decision_quality: Option<String>,
+    pub execution_quality: Option<String>,
+    pub management_quality: Option<String>,
+    pub trade_review_status: Option<String>,
     pub rule_status: String,
     pub level_sources: Vec<String>,
     pub level_source_refs: Vec<JournalLevelSourceRef>,
@@ -2795,7 +2798,7 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
         if number!="UNKNOWN"&&number.parse::<i64>().ok().filter(|n|*n>0).is_none(){return Err(AppError::Validation("invalid Session trade number".into()));}
     }
     let mut stmt=conn.prepare(
-        "SELECT t.trade_id,t.session_id,s.session_date,COALESCE(s.instrument_symbol_snapshot,i.symbol),t.direction,t.status,t.candidate_id,c.label,COALESCE(tr.decision_quality,t.decision_quality,cd.decision_quality),COALESCE(trc.any_violation,-1),cd.based_on_candidate_revision_id,cd.occurred_at
+        "SELECT t.trade_id,t.session_id,s.session_date,COALESCE(s.instrument_symbol_snapshot,i.symbol),t.direction,t.status,t.candidate_id,c.label,COALESCE(tr.decision_quality,t.decision_quality,cd.decision_quality),COALESCE(trc.any_violation,-1),cd.based_on_candidate_revision_id,cd.occurred_at,tr.execution_quality,tr.management_quality,tr.status
          FROM trades t
          JOIN sessions s ON s.session_id=t.session_id
          JOIN instruments i ON i.instrument_id=s.instrument_id
@@ -2807,11 +2810,11 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
     )?;
     let base=stmt.query_map([],|r|Ok((
         r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,
-        r.get::<_,Option<String>>(6)?,r.get::<_,Option<String>>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,i64>(9)?,r.get::<_,Option<String>>(10)?,r.get::<_,Option<String>>(11)?
+        r.get::<_,Option<String>>(6)?,r.get::<_,Option<String>>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,i64>(9)?,r.get::<_,Option<String>>(10)?,r.get::<_,Option<String>>(11)?,r.get::<_,Option<String>>(12)?,r.get::<_,Option<String>>(13)?,r.get::<_,Option<String>>(14)?
     )))?.collect::<Result<Vec<_>,_>>()?;
     let numbers=session_trade_numbers(conn)?;
     let mut out=Vec::new();
-    for (trade_id,session_id,session_date,instrument,direction,status,candidate_id,candidate_label,decision_quality,rule_flag,decision_candidate_revision_id,decision_at) in base {
+    for (trade_id,session_id,session_date,instrument,direction,status,candidate_id,candidate_label,decision_quality,rule_flag,decision_candidate_revision_id,decision_at,execution_quality,management_quality,trade_review_status) in base {
         if let Some(v)=&filter.date_from {if session_date.as_str() < v.as_str() {continue;}}
         if let Some(v)=&filter.date_to {if session_date.as_str() > v.as_str() {continue;}}
         if let Some(v)=&filter.instrument_symbol {if instrument.as_str() != v.as_str() {continue;}}
@@ -2892,7 +2895,7 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
             session_trade_number:numbers.get(&trade_id).copied(),
             trade_id,session_id,session_date,
             decision_occurred_at:decision_at,final_exit_utc,session_timezone_id,
-            instrument_symbol:instrument,direction,status,candidate_label,decision_quality,rule_status,
+            instrument_symbol:instrument,direction,status,candidate_label,decision_quality,execution_quality,management_quality,trade_review_status,rule_status,
             level_sources:sources.iter().map(|(_,label)|label.clone()).collect(),
             level_source_refs:sources.into_iter().map(|(source_type_id,label)|JournalLevelSourceRef{source_type_id,label}).collect(),
             evidence_refs,
