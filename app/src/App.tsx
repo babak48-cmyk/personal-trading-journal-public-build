@@ -93,6 +93,7 @@ import {
   type SessionReview,
   type JournalFilter,
   type JournalTradeRow,
+  type JournalFilterCatalogRow,
   type DecisionOnlyAnalyticsRow,
   type DecisionReasonAnalyticsRow,
   type AnalyticsSummary,
@@ -552,7 +553,7 @@ export function App(){
   const [analyticsError,setAnalyticsError]=useState('');
   const analyticsRequestRef=useRef(0);
   const [journalRows,setJournalRows]=useState<JournalTradeRow[]>([]);
-  const [filterCatalogRows,setFilterCatalogRows]=useState<JournalTradeRow[]>([]);
+  const [filterCatalogRows,setFilterCatalogRows]=useState<JournalFilterCatalogRow[]>([]);
   const [filterCatalogError,setFilterCatalogError]=useState('');
   const [decisionOnlyRows,setDecisionOnlyRows]=useState<DecisionOnlyAnalyticsRow[]>([]);
   const [decisionReasonRows,setDecisionReasonRows]=useState<DecisionReasonAnalyticsRow[]>([]);
@@ -697,7 +698,7 @@ export function App(){
     const [tradeResult,decisionResult,catalogResult]=await Promise.allSettled([
       Promise.all([localApi.listJournalTrades(applied),localApi.getAnalyticsSummary(applied),localApi.listMistakeSummary(applied)]),
       Promise.all([localApi.listDecisionOnlyAnalytics(applied),localApi.listDecisionReasonAnalytics(applied)]),
-      Object.values(applied).every(v=>v==null)?Promise.resolve(null):localApi.listJournalTrades({}),
+      localApi.listJournalFilterCatalog(),
     ]);
     // Ignore responses from superseded filters, even when an older request fails.
     if(request!==analyticsRequestRef.current)return;
@@ -708,7 +709,7 @@ export function App(){
       setJournalRows([]);setAnalytics(null);setMistakeSummary([]);
       setAnalyticsError('Trade analytics unavailable: '+String(tradeResult.reason));
     }
-    if(catalogResult.status==='fulfilled'){setFilterCatalogRows(catalogResult.value??(tradeResult.status==='fulfilled'?tradeResult.value[0]:[]));if(catalogResult.value===null&&tradeResult.status!=='fulfilled')setFilterCatalogError('Filter choices unavailable.');}else{setFilterCatalogError('Historical filter choices unavailable: '+String(catalogResult.reason));}
+    if(catalogResult.status==='fulfilled'){setFilterCatalogRows(catalogResult.value);}else{setFilterCatalogError('Historical filter choices unavailable: '+String(catalogResult.reason));}
     if(decisionResult.status==='fulfilled'){
       const [decisions,reasons]=decisionResult.value;
       setDecisionOnlyRows(decisions);setDecisionReasonRows(reasons);
@@ -2774,7 +2775,7 @@ function DecisionAssessmentSummary({reasons,expected}:{reasons:DecisionReasonAna
     {['NO_TRADE','MISSED'].map(kind=>{const members=cases.filter(c=>c.group.decision_type===kind);return <div key={kind} className="weeklyBreakdownRow"><strong>{kind} · {members.length} original decisions</strong>{states.map(state=>{const selected=members.filter(c=>(c.item.latest_validity??'UNASSESSED')===state);return <details key={state}><summary>{state} · {selected.length}/{members.length}</summary>{selected.map(({item,group},index)=><DecisionOnlyCaseCard key={item.decision_id} item={item} index={index} date={group.session_date} symbol={group.instrument_symbol} kind={kind}/>)}</details>})}<span>Observed context recorded: {members.filter(c=>!!c.item.latest_observed_context).length}/{members.length}</span><details><summary><JournalIcon name="evidence"/>Observed context cases (verbatim, not inferred categories)</summary>{members.filter(c=>!!c.item.latest_observed_context).map(({item,group},index)=><DecisionOnlyCaseCard key={item.decision_id} item={item} index={index} date={group.session_date} symbol={group.instrument_symbol} kind={kind}/>)}</details></div>})}
   </details>;
 }
-function AnalyticsPanel({databasePath,selectedWeek,setSelectedWeek,reviewDraftBlocked,onReviewVerified,onReviewDraft,filter,appliedFilter,analyticsLoading,analyticsError,patchFilter,apply,rows,filterCatalogRows,filterCatalogError,instruments,decisionOnlyRows,decisionReasonRows,decisionOnlyError,summary,mistakes,sources,evidenceTypes,openTrade,quickMode,fieldVisibility,fieldPlacements,fieldText,fieldOrder,requirementOverrides}:{databasePath:string;selectedWeek:string;setSelectedWeek:(week:string)=>void;reviewDraftBlocked:boolean;onReviewVerified:(id:string,history:import('./services/localApi').DecisionReviewEvent[])=>void;onReviewDraft:(id:string,dirty:boolean)=>void;filter:JournalFilter;appliedFilter:JournalFilter;analyticsLoading:boolean;analyticsError:string;patchFilter:(p:Partial<JournalFilter>)=>void;apply:()=>void;rows:JournalTradeRow[];filterCatalogRows:JournalTradeRow[];filterCatalogError:string;instruments:Instrument[];decisionOnlyRows:DecisionOnlyAnalyticsRow[];decisionReasonRows:DecisionReasonAnalyticsRow[];decisionOnlyError:string;summary:AnalyticsSummary|null;mistakes:MistakeSummary[];sources:LevelSourceType[];evidenceTypes:EvidenceType[];openTrade:(id:string)=>void;quickMode:boolean;fieldVisibility:Record<string,boolean>;fieldPlacements:Record<string,FieldPlacement>;fieldText:Record<string,{label?:string;help?:string}>;fieldOrder:Record<string,number>;requirementOverrides:RequirementOverrides}){
+function AnalyticsPanel({databasePath,selectedWeek,setSelectedWeek,reviewDraftBlocked,onReviewVerified,onReviewDraft,filter,appliedFilter,analyticsLoading,analyticsError,patchFilter,apply,rows,filterCatalogRows,filterCatalogError,instruments,decisionOnlyRows,decisionReasonRows,decisionOnlyError,summary,mistakes,sources,evidenceTypes,openTrade,quickMode,fieldVisibility,fieldPlacements,fieldText,fieldOrder,requirementOverrides}:{databasePath:string;selectedWeek:string;setSelectedWeek:(week:string)=>void;reviewDraftBlocked:boolean;onReviewVerified:(id:string,history:import('./services/localApi').DecisionReviewEvent[])=>void;onReviewDraft:(id:string,dirty:boolean)=>void;filter:JournalFilter;appliedFilter:JournalFilter;analyticsLoading:boolean;analyticsError:string;patchFilter:(p:Partial<JournalFilter>)=>void;apply:()=>void;rows:JournalTradeRow[];filterCatalogRows:JournalFilterCatalogRow[];filterCatalogError:string;instruments:Instrument[];decisionOnlyRows:DecisionOnlyAnalyticsRow[];decisionReasonRows:DecisionReasonAnalyticsRow[];decisionOnlyError:string;summary:AnalyticsSummary|null;mistakes:MistakeSummary[];sources:LevelSourceType[];evidenceTypes:EvidenceType[];openTrade:(id:string)=>void;quickMode:boolean;fieldVisibility:Record<string,boolean>;fieldPlacements:Record<string,FieldPlacement>;fieldText:Record<string,{label?:string;help?:string}>;fieldOrder:Record<string,number>;requirementOverrides:RequirementOverrides}){
   const [exportMessage,setExportMessage]=useState('');
   const [directDecisionId,setDirectDecisionId]=useState<string|null>(null);
   const decisionReturn=useRef<{top:number;id:string}|null>(null);

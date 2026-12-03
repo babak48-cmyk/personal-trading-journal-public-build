@@ -253,6 +253,7 @@ pub fn run() {
             commands::get_session_review_summary,
             commands::save_session_review,
             commands::get_session_review,
+            commands::list_journal_filter_catalog,
             commands::list_journal_trades,
             commands::list_decision_only_analytics,
             commands::list_decision_reviews,

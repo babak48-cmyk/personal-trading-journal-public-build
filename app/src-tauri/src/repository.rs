@@ -2781,6 +2781,49 @@ fn matches_evidence_presence(refs:&[JournalEvidenceRef],kind:&str,at_decision:bo
         _=>false
     }
 }
+
+#[derive(Debug, Serialize)]
+pub struct JournalFilterCatalogRow {
+    pub session_id: String,
+    pub session_date: String,
+    pub instrument_symbol: String,
+    pub setup_version_id: Option<String>,
+    pub setup_version_name: Option<String>,
+    pub mistake_refs: Vec<JournalMistakeRef>,
+    pub observed_market_context: Option<crate::market_context::ContextEvent>,
+}
+
+/// Unfiltered historical choices only. Preserve the Journal's original membership,
+/// label precedence and ordering, without reading monetary metrics or correction ledgers.
+pub fn list_journal_filter_catalog(conn: &Connection) -> Result<Vec<JournalFilterCatalogRow>, AppError> {
+    let mut stmt = conn.prepare(
+        "SELECT t.trade_id,t.session_id,s.session_date,COALESCE(s.instrument_symbol_snapshot,i.symbol),
+                COALESCE(t.setup_version_id,stl.version_id),d.name_snapshot,cd.occurred_at
+         FROM trades t
+         JOIN sessions s ON s.session_id=t.session_id
+         JOIN instruments i ON i.instrument_id=s.instrument_id
+         JOIN candidate_decisions cd ON cd.decision_id=t.decision_id
+         LEFT JOIN setup_trade_links stl ON stl.trade_id=t.trade_id
+         LEFT JOIN setup_playbook_details d ON d.version_id=COALESCE(t.setup_version_id,stl.version_id)
+         ORDER BY s.session_date DESC, COALESCE((SELECT MIN(occurred_at) FROM execution_fills ef WHERE ef.trade_id=t.trade_id),'') DESC"
+    )?;
+    let base = stmt.query_map([], |r| Ok((
+        r.get::<_,String>(0)?, r.get::<_,String>(1)?, r.get::<_,String>(2)?,
+        r.get::<_,String>(3)?, r.get::<_,Option<String>>(4)?,
+        r.get::<_,Option<String>>(5)?, r.get::<_,Option<String>>(6)?
+    )))?.collect::<Result<Vec<_>,_>>()?;
+    let mut out = Vec::with_capacity(base.len());
+    for (trade_id,session_id,session_date,instrument_symbol,setup_version_id,setup_version_name,decision_at) in base {
+        let mistake_refs = trade_mistake_refs(conn,&trade_id)?;
+        let observed_market_context = crate::market_context::at_decision(conn,&session_id,decision_at.as_deref())?;
+        out.push(JournalFilterCatalogRow {
+            session_id,session_date,instrument_symbol,setup_version_id,setup_version_name,
+            mistake_refs,observed_market_context,
+        });
+    }
+    Ok(out)
+}
+
 pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<Vec<JournalTradeRowDto>,AppError>{
     if !matches!(filter.evidence_timing.as_deref(),None|Some("ANY_RECORDED")|Some("AT_DECISION")){
         return Err(AppError::Validation("unknown evidence timing filter".into()));
@@ -3778,6 +3821,27 @@ mod gc_persisted_contract_acceptance_tests {
            VALUES('gc-risk','gc-closed','2026-11-23T08:00:01Z','INITIAL',4099.5,2,100.0);"
         )).unwrap();
         (conn,session.session_id)
+    }
+
+
+    #[test]
+    fn lightweight_filter_catalog_matches_historical_journal_choices() {
+        let (conn,_) = gc_closed_fixture(false);
+        let full = list_journal_trades(&conn,JournalFilterInput::default()).unwrap();
+        let catalog = list_journal_filter_catalog(&conn).unwrap();
+        assert_eq!(full.len(),catalog.len());
+        for (old,new) in full.iter().zip(catalog.iter()) {
+            assert_eq!(old.session_id,new.session_id);
+            assert_eq!(old.session_date,new.session_date);
+            assert_eq!(old.instrument_symbol,new.instrument_symbol);
+            assert_eq!(old.setup_version_id,new.setup_version_id);
+            assert_eq!(old.setup_version_name,new.setup_version_name);
+            assert_eq!(serde_json::to_value(&old.mistake_refs).unwrap(),serde_json::to_value(&new.mistake_refs).unwrap());
+            assert_eq!(serde_json::to_value(&old.observed_market_context).unwrap(),serde_json::to_value(&new.observed_market_context).unwrap());
+        }
+        // The lightweight route does not depend on financial correction tables.
+        conn.execute_batch("DROP TABLE fill_correction_events").unwrap();
+        assert_eq!(list_journal_filter_catalog(&conn).unwrap().len(),1);
     }
 
     #[test]

@@ -874,6 +874,13 @@ pub fn get_session_review(app: AppHandle, session_id: String) -> Result<Option<S
 
 
 #[tauri::command]
+pub fn list_journal_filter_catalog(app: AppHandle) -> Result<Vec<repository::JournalFilterCatalogRow>, AppError> {
+    let paths = AppPaths::from_app(&app)?;
+    let conn = db::open_database(&paths.database())?;
+    repository::list_journal_filter_catalog(&conn)
+}
+
+#[tauri::command]
 pub fn list_journal_trades(app: AppHandle, filter: JournalFilterInput) -> Result<Vec<JournalTradeRowDto>, AppError> {
     let paths = AppPaths::from_app(&app)?;
     let conn = db::open_database(&paths.database())?;
