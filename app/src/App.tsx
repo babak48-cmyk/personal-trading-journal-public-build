@@ -740,6 +740,7 @@ export function App(){
   }
   function confirmDiscardUnsavedTradeCapture(context:string,includeEntry=true):boolean{
     if(!allowCustomEditorTransition('switching '+context))return false;
+    if(includeEntry&&(tradeOpeningRef.current||entryHistoryVerifying)){setMessage('Finish entry save or verification before switching '+context+'.');return false;}
     if(hasUncertainWrite(fillSaveUncertainTradeId,activeTrade?.metrics.trade_id)||hasUncertainWrite(stopSaveUncertainTradeId,activeTrade?.metrics.trade_id)||(includeEntry&&hasUncertainWrite(entryOutcomeUncertainDecisionId,pendingTradeDecision?.decision_id))){
       setMessage('Resolve the UNKNOWN execution write in its original history before switching '+context+'.');return false;
     }
@@ -1637,7 +1638,8 @@ export function App(){
     setTradeOpeningFeedback('Entry editor closed. The saved Decision remains available to resume.');
   }
   async function createExecutedTrade(){
-    if(!pendingTradeDecision||tradeOpeningRef.current||hasUncertainWrite(entryOutcomeUncertainDecisionId,pendingTradeDecision.decision_id))return;
+    if(!active||!pendingTradeDecision||entryHistoryVerifying||tradeOpeningRef.current||hasUncertainWrite(entryOutcomeUncertainDecisionId,pendingTradeDecision.decision_id))return;
+    const entrySessionId=active.session_id;
     const entryCommission=parseOptionalFillCost(entryCommissionInput);
     const entryFees=parseOptionalFillCost(entryFeesInput);
     const preflight=previewEntryRisk({entry:entryPrice,stop:stopPrice,quantity:tradeQty,
@@ -1657,6 +1659,7 @@ export function App(){
     tradeOpeningRef.current=true;setTradeOpening(true);setTradeOpeningFeedback('Recording entry and initial risk…');
     try{
       const detail=await localApi.createTradeWithEntry({decision_id:pendingTradeDecision.decision_id,entry_price:entryPrice,stop_price:stopPrice,quantity:tradeQty,order_type:'MARKET',planned_target_price:plannedTarget,commission:entryCommission.value,fees:entryFees.value});
+      if(activeSessionIdRef.current!==entrySessionId||detail.metrics.session_id!==entrySessionId||detail.metrics.identity?.decision_id!==pendingTradeDecision.decision_id||!detail.metrics.trade_id)throw new Error('Entry receipt does not match the original Decision and Session.');
       reviewSelectionRequestRef.current++;
       resetManagementCapture();
       setActiveTrade(detail);applyReview(null,detail.metrics.trade_id);applyRuleCheck(null);
@@ -1690,6 +1693,7 @@ export function App(){
       const linkedTrade=await localApi.getTradeForDecision(sessionId,decisionId);
       if(activeSessionIdRef.current!==sessionId)return;
       if(linkedTrade){
+        if(linkedTrade.metrics.session_id!==sessionId||linkedTrade.metrics.identity?.decision_id!==decisionId||!linkedTrade.metrics.trade_id)throw new Error('Recovered Trade does not match the original Decision and Session.');
         delete entryDraftsRef.current[entryDraftKey(decisionId)];
         setEntryOutcomeUncertainDecisionId(null);
         setEntryHistoryCheckedDecisionId(null);
@@ -1795,6 +1799,7 @@ export function App(){
     stopSavingRef.current=true;setStopSaving(true);setStopFeedback('Saving stop change…');
     try{
       const detail=await localApi.moveTradeStop({trade_id:activeTrade.metrics.trade_id,stop_price:newStop!,reason:stopReason||null});
+      if(detail.metrics.trade_id!==activeTrade.metrics.trade_id||detail.metrics.session_id!==activeTrade.metrics.session_id||activeSessionIdRef.current!==activeTrade.metrics.session_id)throw new Error('Stop receipt does not match the original Trade and Session.');
       setActiveTrade(detail);setStopSaveUncertainTradeId(null);setStopHistoryCheckedTradeId(null);
       setNewStop(null);setStopReason('');
       setMessage('Stop change saved as a new immutable risk snapshot.');
