@@ -1,3 +1,4 @@
+import type { Guidance, GuidanceEdit } from '../FieldGuidance';
 import { invoke } from '@tauri-apps/api/core';
 
 export type CustomTypedValue = {event_id:string;value_type:string;text_value:string|null;number_value:number|null;boolean_value:boolean|null;date_value:string|null};
@@ -317,6 +318,8 @@ export const localApi = {
   createLevelSource: (input:CreateLevelSourceInput) => invoke<LevelSourceType>('create_level_source',{input}),
   updateLevelSource: (input:UpdateLevelSourceInput) => invoke<LevelSourceType>('update_level_source',{input}),
   reorderLevelSources: (source_type_ids:string[]) => invoke<LevelSourceType[]>('reorder_level_sources',{input:{source_type_ids}}),
+  getFieldGuidance: () => invoke<Guidance>('get_field_guidance'),
+  saveFieldGuidance: (edit: GuidanceEdit) => invoke<Guidance>('save_field_guidance', { edit }),
   listStandardOptions: (catalog: StandardCatalog) => invoke<StandardOption[]>('list_standard_options', { catalog }),
   editStandardOption: (catalog: StandardCatalog, edit: StandardOptionEdit) => invoke<StandardOption[]>('edit_standard_option', { catalog, edit }),
   listEvidenceTypes: (includeInactive = false) => invoke<EvidenceType[]>('list_evidence_types', { includeInactive }),

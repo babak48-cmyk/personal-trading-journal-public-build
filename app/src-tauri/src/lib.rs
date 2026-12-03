@@ -18,6 +18,7 @@ mod paths;
 mod decision_reviews;
 mod market_context;
 mod standard_options;
+mod field_guidance;
 mod repository;
 mod restore;
 mod weekly_actions;
@@ -242,6 +243,8 @@ pub fn run() {
             commands::get_trade_review,
             commands::list_rules,
             commands::list_standard_options,
+            commands::get_field_guidance,
+            commands::save_field_guidance,
             commands::edit_standard_option,
             commands::save_trade_rule_check,
             commands::get_trade_rule_check,

@@ -1240,3 +1240,13 @@ pub fn edit_standard_option(app: AppHandle, catalog: crate::standard_options::Ca
     let mut conn = open_custom_fields_write(&app)?;
     crate::standard_options::edit(&mut conn, catalog, edit)
 }
+
+#[tauri::command]
+pub fn get_field_guidance(app: AppHandle) -> Result<crate::field_guidance::Guidance, AppError> {
+    crate::field_guidance::get(&open_custom_fields_readonly(&app)?)
+}
+
+#[tauri::command]
+pub fn save_field_guidance(app: AppHandle, edit: crate::field_guidance::Edit) -> Result<crate::field_guidance::Guidance, AppError> {
+    crate::field_guidance::save(&mut open_custom_fields_write(&app)?, edit)
+}

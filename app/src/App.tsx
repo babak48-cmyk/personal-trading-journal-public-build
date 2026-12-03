@@ -1,3 +1,4 @@
+import { FieldGuidanceProvider, FieldGuidanceSettings, StagePrompt, useFieldGuidance } from './FieldGuidance';
 import { StandardOptionManager, groupOrderedOptions } from './StandardOptionManager';
 import {MarketContextCapture,MarketContextAnalytics,contextSummaryText} from './MarketContextPanel';
 import {journalDraftKey,parseReviewDraft,reviewDraftPresentation,reviewDraftConflict,reviewObservation,type ReviewDraft} from './reviewDraftSafety';
@@ -2080,7 +2081,7 @@ export function App(){
   const conditionalZones=activeCandidates.filter(c=>!['LONG','SHORT'].includes(c.directional_intent));
   const activeTheme=resolvedTheme(appearance.theme,prefersDark);
 
-  return <main className="appShell" data-theme={activeTheme.toLowerCase()} data-font-size={appearance.fontSize.toLowerCase()} data-font-family={appearance.fontFamily.toLowerCase()} data-background-tone={appearance.backgroundTone.toLowerCase()} data-accent={appearance.accent.toLowerCase()} data-visual-mode={appearance.visualMode.toLowerCase()}>
+  return <FieldGuidanceProvider><main className="appShell" data-theme={activeTheme.toLowerCase()} data-font-size={appearance.fontSize.toLowerCase()} data-font-family={appearance.fontFamily.toLowerCase()} data-background-tone={appearance.backgroundTone.toLowerCase()} data-accent={appearance.accent.toLowerCase()} data-visual-mode={appearance.visualMode.toLowerCase()}>
     <header className="topbar"><div><p className="eyebrow">Personal Trading Journal</p><h1>Planning + Decisions + Execution</h1></div><div className="topActions"><button onClick={()=>setShowGuide(true)}><JournalIcon name="help"/>Guide</button><button className={quickMode?'modeButton activeMode':'modeButton'} onClick={()=>setQuickMode(true)}>Quick</button><button className={!quickMode?'modeButton activeMode':'modeButton'} onClick={()=>setQuickMode(false)}>Detailed</button><span className="statusText">{message}</span>{quickShortcutReport&&<small role="status" title={quickShortcutReport.error??'Registered with Windows'}>{quickShortcutReport.registered?'Ctrl+Alt+J registered':'Ctrl+Alt+J unavailable — use the Taskbar (check for key conflicts)'}</small>}</div></header>
     {draftNavigationWarning&&reviewDraftBlocked&&<section id="journal-draft-navigation-guard" className="draftNavigationGuard" role="alert"><strong><JournalIcon name="stop"/>Navigation paused — unfinished local draft</strong><p>Nothing has been discarded. Resolve the draft, then retry your navigation. If a write is uncertain, verify saved history first.</p><div className="rowActions">{Array.from(decisionReviewDrafts.current).some(key=>key.startsWith('context:'))&&<button type="button" onClick={()=>{const node=document.getElementById('journal-market-context-capture');if(node instanceof HTMLDetailsElement)node.open=true;revealDestination(node);}}>Go to context draft: keep, edit or discard</button>}{Array.from(decisionReviewDrafts.current).some(key=>key.startsWith('weekly:'))&&<button type="button" onClick={()=>{const node=document.getElementById('journal-weekly-action');if(node instanceof HTMLDetailsElement)node.open=true;revealDestination(node);}}>Go to weekly draft</button>}<button type="button" onClick={()=>setDraftNavigationWarning(false)}>Stay and continue editing</button></div></section>}
     {validationErrors.length>0&&!showAnalysis&&!showSettings&&<section className="panel requiredNavigator" role="alert" aria-label="Required fields to complete">
@@ -2326,7 +2327,7 @@ export function App(){
             {!historyOnlyLoading&&historyOnlyZoneId&&!historyOnlyError&&candidateDecisions[historyOnlyZoneId]&&<DecisionHistoryList rows={candidateDecisions[historyOnlyZoneId]}/>}
           </div>}
           {lastDecisionNotice&&!decisionCandidate&&<p role="status" className="okBox">{lastDecisionNotice}</p>}
-          {decisionCandidate&&<div className="panel decisionPanel" id="journal-quick-decision" data-zone-id={decisionCandidate.candidate_id} tabIndex={-1}><div className="panelTitle"><div><h2><JournalIcon name="checklist"/>{reentryFromTradeId?'New attempt':'Decision'} · {decisionCandidate.label||'Zone'}</h2><p className="subtle">Quick mode records only what matters now. Detailed review can be completed later.</p></div><button type="button" onClick={requestCloseDecisionEditor}>Close</button></div>
+          {decisionCandidate&&<div className="panel decisionPanel" id="journal-quick-decision" data-zone-id={decisionCandidate.candidate_id} tabIndex={-1}><StagePrompt stage="decision"/><div className="panelTitle"><div><h2><JournalIcon name="checklist"/>{reentryFromTradeId?'New attempt':'Decision'} · {decisionCandidate.label||'Zone'}</h2><p className="subtle">Quick mode records only what matters now. Detailed review can be completed later.</p></div><button type="button" onClick={requestCloseDecisionEditor}>Close</button></div>
             <div className="fieldHelpLine"><b>{fieldText['decision.type']?.label?.trim()||'Decision'}</b><FieldHelp id="decision.type" text={fieldText['decision.type']} value={decisionType}/></div><div className="decisionChoice"><button className={decisionType==='TRADE'?'decisionBig selectedDecision':'decisionBig'} onClick={()=>{if(decisionType!=='TRADE'){setDecisionType('TRADE');setDecisionReason('');setMismatchReason('');clearValidation('decision.reason');clearValidation('decision.mismatchReason');}}}><JournalIcon name="open"/>TRADE</button><button className={decisionType==='NO_TRADE'?'decisionBig selectedDecision':'decisionBig'} onClick={()=>{if(decisionType!=='NO_TRADE'){setDecisionType('NO_TRADE');setDecisionReason('');setMismatchReason('');clearValidation('decision.reason');clearValidation('decision.mismatchReason');}}}><JournalIcon name="noTrade"/>NO-TRADE</button><button className={decisionType==='MISSED'?'decisionBig selectedDecision':'decisionBig'} onClick={()=>{if(decisionType!=='MISSED'){setDecisionType('MISSED');setDecisionReason('');setMismatchReason('');clearValidation('decision.reason');clearValidation('decision.mismatchReason');}}}><JournalIcon name="missed"/>MISSED</button></div>
             {decisionType==='TRADE'&&<div className="formGrid">{orderFieldIdsWithinSection(TRADE_DECISION_ORDER,fieldOrder).map(id=>
               id==='decision.direction' ? <label key={id} data-validation-id="decision.direction" className={invalidClass('decision.direction')}>{fieldText['decision.direction']?.label?.trim()||"Direction"} {fieldText['decision.direction']?.help&&<small title={fieldText['decision.direction'].help}>ⓘ</small>} <small>{decisionCandidate.directional_intent==='LONG'||decisionCandidate.directional_intent==='SHORT'?'From the saved Zone intent; change only if you intend the opposite side.':'Choose explicitly — the Zone has no committed LONG/SHORT direction.'}</small><select value={decisionDirection} onChange={e=>{setDecisionDirection(e.target.value as ExplicitTradeDirection);setMismatchReason('');clearValidation('decision.mismatchReason');clearValidation('decision.direction');}}><option value="">Choose direction</option><option value="LONG">LONG</option><option value="SHORT">SHORT</option></select></label>
@@ -2345,7 +2346,7 @@ export function App(){
           </div>
           <div style={{display:!quickMode||notebookPage==='EVIDENCE'?'block':'none'}}>
           {quickMode&&!evidenceCandidate&&<div className="panel"><h2><JournalIcon name="evidence"/>Evidence for this Zone</h2><p className="subtle">Only record observations that actually happened. Skip if none.</p>{plan.candidates.length>0&&<button type="button" onClick={()=>{const c=plan.candidates.find(x=>x.candidate_id===quickZoneId)??plan.candidates[0];void openEvidence(c);}}><JournalIcon name="evidence"/>Record evidence</button>}</div>}
-          {evidenceCandidate&&<div className="panel" id="journal-quick-evidence" data-zone-id={evidenceCandidate.candidate_id} tabIndex={-1}><div className="panelTitle"><div><h2><JournalIcon name="evidence"/>Quick evidence · {evidenceCandidate.label||'Zone'}</h2><p className="subtle">Capture what appeared now. Level provenance remains separate.</p></div><button type="button" disabled={evidenceSaving} onClick={closeEvidenceEditor}>Close</button></div>
+          {evidenceCandidate&&<div className="panel" id="journal-quick-evidence" data-zone-id={evidenceCandidate.candidate_id} tabIndex={-1}><StagePrompt stage="evidence"/><div className="panelTitle"><div><h2><JournalIcon name="evidence"/>Quick evidence · {evidenceCandidate.label||'Zone'}</h2><p className="subtle">Capture what appeared now. Level provenance remains separate.</p></div><button type="button" disabled={evidenceSaving} onClick={closeEvidenceEditor}>Close</button></div>
           <div className={evidenceSaved?'okBox':hasUncertainWrite(evidenceSaveUncertainZoneId,evidenceCandidate.candidate_id)?'warningBox':'subtle'} role="status" aria-live="polite" data-testid="evidence-persistence-state">
             <strong>{evidenceSaving?'SAVING — please do not navigate':evidenceSaved?'SAVED — confirmed by journal database':hasUncertainWrite(evidenceSaveUncertainZoneId,evidenceCandidate.candidate_id)?'SAVE OUTCOME UNKNOWN — verify history':hasUnsavedEvidenceDraft({selectedIds:selectedEvidenceIds,stances:evidenceStances,direction:evidenceDirection,price:evidencePrice,note:evidenceNote,acknowledgedSaved:false})?'NOT SAVED — Capture is required':'NOT SAVED — choose an observation'}</strong>
             {evidenceSaved&&<p>Recorded {savedEvidenceIds.length} observation(s). Saved details are shown in Recent evidence below. Capture another observation only when actually observed.</p>}
@@ -2448,7 +2449,7 @@ export function App(){
 
       {!showAnalysis&&!showRoadmap&&<aside className="currentPanel"><strong>CURRENT PLAN</strong>{plan?<><span>{marketOutlookLabel(plan.initial_bias)} · Rev {plan.revision_number}</span>{longZones.length>0&&<div className="miniGroup"><b>BUY</b>{longZones.map(c=><MiniZone key={c.candidate_id} c={c}/>)}</div>}{shortZones.length>0&&<div className="miniGroup"><b>SHORT</b>{shortZones.map(c=><MiniZone key={c.candidate_id} c={c}/>)}</div>}{conditionalZones.length>0&&<div className="miniGroup"><b>CONDITIONAL / WATCH</b>{conditionalZones.map(c=><MiniZone key={c.candidate_id} c={c}/>)}</div>}<small>Updated {timeLabel(plan.created_at)}</small></>:<span>No confirmed plan</span>}</aside>}
     </div>
-  </main>;
+  </main></FieldGuidanceProvider>;
 }
 
 
@@ -3067,6 +3068,7 @@ function focusRequiredCustomField(fieldId:string,ownerStage:CustomFieldOwnerStag
 type OwnerCustomFieldProps = {ownerId:string;ownerStage:CustomFieldOwnerStage;quickMode:boolean;presentation:CustomFieldPresentationMap;presentationReady:boolean;validationErrors:readonly string[];onSaved:(id:string)=>void;onDraftDirtyChange?:(key:string,dirty:boolean)=>void};
 
 function useOwnerCustomSelections({ownerId,ownerStage,quickMode,presentation,presentationReady,validationErrors,onSaved,onDraftDirtyChange}:OwnerCustomFieldProps){
+  const defaults=useFieldGuidance()?.defaults;
   const [fields,setFields]=useState<import('./services/localApi').CustomFieldDefinition[]>([]);
   const [options,setOptions]=useState<Record<string,import('./services/localApi').CustomFieldOption[]>>({});
   const [selected,setSelected]=useState<Record<string,string[]>>({});
@@ -3175,6 +3177,7 @@ function useOwnerCustomSelections({ownerId,ownerStage,quickMode,presentation,pre
       const values=selected[field.field_id]||[];
       const available=options[field.field_id]||[];
       const same=!hasUnsubmittedCustomSelectionDraft(selected,original,[field.field_id]);
+      const suggested=defaults?.[field.field_id];
       const valid=(!same||!persistedValid[field.field_id])&&validCustomSelectionDraft(field.field_type,values,available);
       return {field, content:<div id={customFieldFocusId(ownerStage,ownerId,field.field_id)} key={field.field_id} className={'requirementGroup '+(validationErrors.includes(customFieldFocusId(ownerStage,ownerId,field.field_id))||localErrors.includes(field.field_id)?'validationFieldError':'')}>
         <b>{field.label}{field.required?' · Required':''}</b>{field.help_text&&<p className="subtle">{field.help_text}</p>}
@@ -3197,6 +3200,8 @@ function useOwnerCustomSelections({ownerId,ownerStage,quickMode,presentation,pre
               onChange={e=>{setSelected(v=>({...v,[field.field_id]:e.target.checked?[...values,o.option_id]:values.filter(id=>id!==o.option_id)}));setLocalErrors(v=>v.filter(x=>x!==field.field_id));setFieldFeedback(v=>({...v,[field.field_id]:''}));}}/>
             {o.label}{o.active?'':' (inactive)'}
           </label>)}</div>}
+        {same&&!values.length&&!persistedValid[field.field_id]&&Array.isArray(suggested)&&validCustomSelectionDraft(field.field_type,suggested,available)&&
+          <button type="button" disabled={busy||uncertainWrites.includes(field.field_id)} onClick={()=>setSelected(current=>({...current,[field.field_id]:[...suggested]}))}>Use default</button>}
         <button type="button" disabled={busy||uncertainWrites.includes(field.field_id)||(same&&values.length>0&&persistedValid[field.field_id])||!valid} aria-busy={busy} onClick={()=>save(field.field_id)}>{busy?'Saving…':'Save selection'}</button>
         {(uncertainWrites.includes(field.field_id)||!same)&&<button type="button" disabled={busy} onClick={()=>void reloadSavedSelection(field.field_id)}>Reload saved answer (discard local draft)</button>}
         {fieldFeedback[field.field_id]&&<small role="status" aria-live="polite">{fieldFeedback[field.field_id]}</small>}
@@ -3207,6 +3212,7 @@ function useOwnerCustomSelections({ownerId,ownerStage,quickMode,presentation,pre
 
 
 function useOwnerTypedCustomFields({ownerId,ownerStage,quickMode,presentation,presentationReady,validationErrors,onSaved,onDraftDirtyChange}:OwnerCustomFieldProps){
+  const defaults=useFieldGuidance()?.defaults;
   const [fields,setFields]=useState<import('./services/localApi').CustomFieldDefinition[]>([]);
   const [values,setValues]=useState<Record<string,string>>({});
   const [message,setMessage]=useState('');
@@ -3293,17 +3299,19 @@ function useOwnerTypedCustomFields({ownerId,ownerStage,quickMode,presentation,pr
   }
   const visibleFields=safeVisibleCustomFields(fields,quickMode,presentation,presentationReady,id=>uncertainWrites.includes(id)||hasUnsubmittedCustomTypedDraft(values,original,[id]));
   const missing=visibleFields.filter(f=>f.required&&!persistedValid[f.field_id]);
-  const entries=visibleFields.map(f=>({field:f, content:<div id={customFieldFocusId(ownerStage,ownerId,f.field_id)} className={'requirementGroup '+(validationErrors.includes(customFieldFocusId(ownerStage,ownerId,f.field_id))||localErrors.includes(f.field_id)?'validationFieldError':'')} key={f.field_id}>
+  const entries=visibleFields.map(f=>{const suggested=defaults?.[f.field_id];return {field:f, content:<div id={customFieldFocusId(ownerStage,ownerId,f.field_id)} className={'requirementGroup '+(validationErrors.includes(customFieldFocusId(ownerStage,ownerId,f.field_id))||localErrors.includes(f.field_id)?'validationFieldError':'')} key={f.field_id}>
       <label>{f.label}{f.required?' · Required':''}
         {f.field_type==='BOOLEAN'
           ?<select disabled={busy||uncertainWrites.includes(f.field_id)} value={values[f.field_id]??''} onChange={e=>{setValues(v=>({...v,[f.field_id]:e.target.value}));setLocalErrors(v=>v.filter(x=>x!==f.field_id));setFieldFeedback(v=>({...v,[f.field_id]:''}));}}><option value="">Choose</option><option value="true">Yes</option><option value="false">No</option></select>
           :<input disabled={busy||uncertainWrites.includes(f.field_id)} type={f.field_type==='DATE'?'date':f.field_type==='NUMBER'?'number':'text'} maxLength={f.field_type==='TEXT'?4000:undefined} value={values[f.field_id]??''} onChange={e=>{setValues(v=>({...v,[f.field_id]:e.target.value}));setLocalErrors(v=>v.filter(x=>x!==f.field_id));setFieldFeedback(v=>({...v,[f.field_id]:''}));}}/>}
       </label>
       {f.help_text&&<p className="subtle">{f.help_text}</p>}
+      {!values[f.field_id]&&!original[f.field_id]&&!persistedValid[f.field_id]&&typeof suggested==='string'&&isValidCustomTypedDraft(f.field_type,suggested)&&
+        <button type="button" disabled={busy||uncertainWrites.includes(f.field_id)} onClick={()=>setValues(current=>({...current,[f.field_id]:suggested}))}>Use default</button>}
       <button type="button" disabled={busy||uncertainWrites.includes(f.field_id)||((values[f.field_id]??'').trim()!==''&&(values[f.field_id]??'')===(original[f.field_id]??'')&&persistedValid[f.field_id])} aria-busy={busy} onClick={()=>save(f)}>{busy?'Saving…':'Save value'}</button>
       {(uncertainWrites.includes(f.field_id)||(values[f.field_id]??'')!==(original[f.field_id]??''))&&<button type="button" disabled={busy} onClick={()=>void reloadSavedValue(f)}>Reload saved answer (discard local draft)</button>}
       {fieldFeedback[f.field_id]&&<small role="status" aria-live="polite">{fieldFeedback[f.field_id]}</small>}
-    </div>}));
+    </div>};});
   return {entries,missing,message};
 }
 
@@ -3325,10 +3333,10 @@ function OwnerCustomFields(props:OwnerCustomFieldProps){
   const missingIds=new Set([...choices.missing,...typed.missing].map(field=>field.field_id));
   const missing=entries.filter(({field})=>missingIds.has(field.field_id));
   const {ownerStage,ownerId,presentationReady,quickMode,validationErrors}=props;
-  if(!entries.length&&!choices.message&&!typed.message)return null;
+  if(!entries.length&&!choices.message&&!typed.message)return <StagePrompt stage={ownerStage}/>;
   const needsAttention=entries.some(({field})=>validationErrors.includes(customFieldFocusId(ownerStage,ownerId,field.field_id)));
   const showRequired=(!presentationReady&&entries.some(({field})=>field.required))||(quickMode&&missing.length>0);
-  return <details className="guidedMore" data-field-group={ownerStage} open={showRequired||needsAttention}>
+  return <><StagePrompt stage={ownerStage}/><details className="guidedMore" data-field-group={ownerStage} open={showRequired||needsAttention}>
     <summary>{CUSTOM_STAGE_LABELS[ownerStage]} custom fields {missing.length>0?`· ${missing.length} required missing`:''}</summary>
     {!presentationReady&&<p role="status" className="warningBox">Custom Field display preferences are unavailable. Required fields and unfinished answers are still available.</p>}
     <p className="subtle">Save required answers before completing this stage.</p>
@@ -3338,7 +3346,7 @@ function OwnerCustomFields(props:OwnerCustomFieldProps){
     {entries.map(({content})=>content)}
     {choices.message&&<p role="status" className="subtle">{choices.message}</p>}
     {typed.message&&<p role="status" className="subtle">{typed.message}</p>}
-  </details>;
+  </details></>;
 }
 
 /** Completed reviews must remain readable without permitting a new custom value event.
@@ -3877,6 +3885,7 @@ function FieldRequirementManager({onStandardOptionsChanged,onClose,onInstruments
       ?<CustomFieldDiscovery presentation={customPresentation} onPresentationChanged={onCustomPresentationChanged} onAdminLockChanged={onCustomAdminLockChanged}/>
       :<div className="warningBox" role="alert">Custom Field presentation settings are not loaded. Editing is blocked until read-back succeeds. {customPresentationError}<button type="button" onClick={()=>void onCustomPresentationChanged()}>Reload saved settings</button></div>}
     <StandardOptionManager onChanged={onStandardOptionsChanged}/>
+    <FieldGuidanceSettings/>
     {requiredPresentationGaps.length>0&&<p role="alert" className="warningBox">Required fields are not visible in both input modes: {requiredPresentationGaps.join(', ')}. Review your settings; these fields must remain accessible in Quick and Detailed.</p>}
     <details className="guidedMore" open><summary><JournalIcon name="checklist"/>All-input Field Manager · search and configure ({FIELD_CONTROL_INVENTORY.length} inputs)</summary>
       <p className="subtle">Manage connected inputs in one place. Protected fields and unresolved connections remain visible for audit, but cannot be silently changed. Only confirmed settings persist; saved historical field values stay intact.</p>
@@ -4144,6 +4153,8 @@ function AttachmentPanel({fieldOrder,ownerType,ownerId,defaultStage,title,compac
   const [items,setItems]=useState<Attachment[]>([]);
   const [stage,setStage]=useState<typeof ATTACHMENT_STAGES[number]>(defaultStage);
   const [caption,setCaption]=useState('');
+  const editCaptionInputRef=useRef<HTMLInputElement>(null);
+  const [editCaptionMissing,setEditCaptionMissing]=useState(false);
   const captionInputRef=useRef<HTMLInputElement>(null);
   const [preview,setPreview]=useState<Record<string,string>>({});
   const [busy,setBusy]=useState(false);
@@ -4191,11 +4202,17 @@ function AttachmentPanel({fieldOrder,ownerType,ownerId,defaultStage,title,compac
     if(next)void show(next);
   }
   function beginEdit(a:Attachment){
-    setEditingId(a.attachment_id);setEditStage(a.stage as typeof ATTACHMENT_STAGES[number]);setEditCaption(a.caption||'');setMsg('');
+    setEditingId(a.attachment_id);setEditStage(a.stage as typeof ATTACHMENT_STAGES[number]);setEditCaption(a.caption||'');setEditCaptionMissing(false);setMsg('');
   }
   async function saveEdit(a:Attachment){
     const captionIssue=attachmentCaptionIssue(requirementOverrides,editCaption);
-    if(captionIssue){setMsg('Missing required field: '+captionIssue.label+'.');return;}
+    if(captionIssue){
+      setEditCaptionMissing(true);
+      setMsg('Missing required field: '+(fieldText['attachment.caption']?.label?.trim()||captionIssue.label)+'.');
+      const input=editCaptionInputRef.current;
+      revealDestination(input?.closest('label'));input?.focus({preventScroll:true});
+      return;
+    }
     try{
       setBusy(true);await localApi.updateAttachment({attachment_id:a.attachment_id,stage:editStage,caption:editCaption||null});
       setEditingId(null);await refresh();setMsg('Screenshot details updated.');
@@ -4227,7 +4244,7 @@ function AttachmentPanel({fieldOrder,ownerType,ownerId,defaultStage,title,compac
     {items.length>0&&<div className="attachmentGrid">{items.map(a=><div className="attachmentCard" key={a.attachment_id}>
       {preview[a.attachment_id]?<button className="thumbButton" onClick={()=>show(a)}><img src={preview[a.attachment_id]} alt={a.caption||a.original_filename||'Trading screenshot'}/></button>:<button className="previewButton" onClick={()=>show(a)}>Preview</button>}
       <small>{a.stage.replaceAll('_',' ')} · {a.original_filename||'image'}</small>{a.caption&&<span>{a.caption}</span>}
-      {editingId===a.attachment_id?<div className="attachmentEdit"><label>{fieldText['attachment.stage']?.label?.trim()||'Stage'} {fieldText['attachment.stage']?.help&&<small title={fieldText['attachment.stage'].help}>ⓘ</small>}<select value={editStage} onChange={e=>setEditStage(e.target.value as typeof ATTACHMENT_STAGES[number])}>{ATTACHMENT_STAGES.map(x=><option key={x} value={x}>{x.replaceAll('_',' ')}</option>)}</select></label><label>{fieldText['attachment.caption']?.label?.trim()||'Caption'} <small>{requirementLabel('attachment.caption',requirementOverrides)}</small>{fieldText['attachment.caption']?.help&&<small title={fieldText['attachment.caption'].help}>ⓘ</small>}<input value={editCaption} onChange={e=>{setEditCaption(e.target.value);setMsg('')}}/></label><div className="attachmentActions"><button onClick={()=>setEditingId(null)}>Cancel</button><button className="primary" disabled={busy} onClick={()=>saveEdit(a)}>Save</button></div></div>:<div className="attachmentActions"><button onClick={()=>show(a)}>Open</button><button onClick={()=>beginEdit(a)}>Edit</button><button disabled={busy} onClick={()=>replaceFile(a)}>Replace</button><button className="dangerButton" disabled={busy} onClick={()=>remove(a)}>Delete</button></div>}
+      {editingId===a.attachment_id?<div className="attachmentEdit">{orderFieldIdsWithinSection(ATTACHMENT_METADATA_ORDER,fieldOrder).map(id=>id==='attachment.stage'?<label key={id}>{fieldText['attachment.stage']?.label?.trim()||'Stage'} {fieldText['attachment.stage']?.help&&<small title={fieldText['attachment.stage'].help}>ⓘ</small>}<select value={editStage} onChange={e=>setEditStage(e.target.value as typeof ATTACHMENT_STAGES[number])}>{ATTACHMENT_STAGES.map(x=><option key={x} value={x}>{x.replaceAll('_',' ')}</option>)}</select></label>:<label key={id} className={editCaptionMissing?'validationFieldError':''}>{fieldText['attachment.caption']?.label?.trim()||'Caption'} <small>{requirementLabel('attachment.caption',requirementOverrides)}</small>{fieldText['attachment.caption']?.help&&<small title={fieldText['attachment.caption'].help}>ⓘ</small>}<input ref={editCaptionInputRef} aria-invalid={editCaptionMissing} value={editCaption} onChange={e=>{setEditCaption(e.target.value);setEditCaptionMissing(false);setMsg('')}}/></label> )}<div className="attachmentActions"><button onClick={()=>setEditingId(null)}>Cancel</button><button className="primary" disabled={busy} onClick={()=>saveEdit(a)}>Save</button></div></div>:<div className="attachmentActions"><button onClick={()=>show(a)}>Open</button><button onClick={()=>beginEdit(a)}>Edit</button><button disabled={busy} onClick={()=>replaceFile(a)}>Replace</button><button className="dangerButton" disabled={busy} onClick={()=>remove(a)}>Delete</button></div>}
     </div>)}</div>}
     {lightboxItem&&preview[lightboxItem.attachment_id]&&<div className="imageLightbox" onClick={()=>setLightboxId(null)}><div className="imageLightboxCard" onClick={e=>e.stopPropagation()}><div className="imageLightboxHead"><div><b>{lightboxItem.stage.replaceAll('_',' ')}</b><span>{lightboxItem.caption||lightboxItem.original_filename||'Screenshot'}</span></div><button onClick={()=>setLightboxId(null)}>Close</button></div><img src={preview[lightboxItem.attachment_id]} alt={lightboxItem.caption||lightboxItem.original_filename||'Trading screenshot'}/>{items.length>1&&<div className="lightboxNav"><button onClick={()=>stepLightbox(-1)}>← Previous</button><button onClick={()=>stepLightbox(1)}>Next →</button></div>}</div></div>}
   </div>

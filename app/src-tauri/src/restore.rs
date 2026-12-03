@@ -407,6 +407,9 @@ mod backup_integrity_tests {
         // custom presentation writer also validates canonical field identity.
         crate::custom_presentation::save(&c,r#"{"choice":{"visible":true,"placement":"QUICK_AND_DETAILED"},"number":{"visible":false,"placement":"DETAILED_ONLY"},"bool":{"visible":true,"placement":"DETAILED_ONLY"}}"#).unwrap();
         edit_custom_field(&mut c,"bool","bool","Historical only",false,false,2).unwrap();
+        use crate::field_guidance::{save as save_guidance, Edit, SuggestedValue};
+        save_guidance(&mut c, Edit::Prompt {stage:"session".into(),text:"Check the plan".into()}).unwrap();
+        save_guidance(&mut c, Edit::Default {field_id:"number".into(),value:Some(SuggestedValue::Typed("12".into()))}).unwrap();
         let settings=[
             ("field_requirement_overrides_v1",r#"{"plan.mainScenario":true}"#),
             ("field_visibility_preferences_v1",r#"{"plan.alternativeScenario":false}"#),
@@ -421,6 +424,7 @@ mod backup_integrity_tests {
             serde_json::json!({
                 "standard_preferences":settings.iter().map(|(key,_)|(*key,db::setting(conn,key).unwrap())).collect::<std::collections::BTreeMap<_,_>>(),
                 "custom_presentation":crate::custom_presentation::get(conn).unwrap(),
+                "field_guidance":crate::field_guidance::get(conn).unwrap(),
                 "fields":list_custom_fields(conn).unwrap(),
                 "options":list_options(conn,"choice").unwrap(),
                 "selections":read_selection_history(conn,"session","custom-s","choice").unwrap(),

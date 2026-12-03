@@ -282,7 +282,7 @@ pub struct ManagedField {
     pub active: bool,
     pub display_order: i64,
 }
-fn supported_stage(stage:&str)->bool {
+pub(crate) fn supported_stage(stage:&str)->bool {
     matches!(stage,"session"|"premarket-plan"|"candidate"|"zone"|"trade"|"post-trade-review"|"execution"|"session-review")
 }
 fn supported_type(kind:&str)->bool {
@@ -461,7 +461,7 @@ fn canonical_owner_query(stage:&str)->Option<&'static str> {
         _ => None,
     }
 }
-fn valid_calendar_date(value:&str)->bool {
+pub(crate) fn valid_calendar_date(value:&str)->bool {
     let b=value.as_bytes();
     if b.len()!=10 || b[4]!=b'-' || b[7]!=b'-'
         || !b.iter().enumerate().all(|(i,c)|i==4||i==7||c.is_ascii_digit()) {return false;}
