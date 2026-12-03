@@ -3845,6 +3845,53 @@ mod gc_persisted_contract_acceptance_tests {
     }
 
     #[test]
+    fn filter_catalog_preserves_inactive_context_and_excludes_late_observations() {
+        let (conn,session_id)=gc_closed_fixture(false);
+        let option=crate::market_context::add_option(&conn,"structure","Historical compression").unwrap();
+        conn.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure)
+            VALUES('catalog-old',?1,'2026-11-23T07:00:00Z','2026-11-23T07:01:00Z',?2)",
+            params![session_id,option.option_key]).unwrap();
+        crate::market_context::set_option_active(&conn,"structure",&option.option_key,false).unwrap();
+        conn.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,previous_event_id)
+            VALUES('catalog-late',?1,'2026-11-23T07:30:00Z','2026-11-23T09:00:00Z','RANGE','catalog-old')",
+            [&session_id]).unwrap();
+        let catalog=list_journal_filter_catalog(&conn).unwrap();
+        assert_eq!(catalog.len(),1);
+        let context=catalog[0].observed_market_context.as_ref().unwrap();
+        assert_eq!(context.structure.as_deref(),Some(option.option_key.as_str()));
+        assert_eq!(context.labels.get("structure").map(String::as_str),Some("Historical compression"));
+        let matched=list_journal_trades(&conn,JournalFilterInput{
+            context_structure:Some(option.option_key),..JournalFilterInput::default()
+        }).unwrap();
+        assert_eq!(matched.len(),1);
+        assert_eq!(matched[0].trade_id,"gc-closed");
+        assert!(list_journal_trades(&conn,JournalFilterInput{
+            context_structure:Some("RANGE".into()),..JournalFilterInput::default()
+        }).unwrap().is_empty());
+    }
+
+    #[test]
+    fn filter_catalog_large_history_fixture_preserves_membership_without_financial_reads() {
+        let (conn,session_id)=gc_closed_fixture(false);
+        conn.execute_batch("BEGIN").unwrap();
+        for n in 0..1000 {
+            let d=format!("catalog-d-{n}");
+            let t=format!("catalog-t-{n}");
+            conn.execute("INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction)
+                VALUES(?1,?2,'2026-11-23T08:00:00Z','TRADE','LONG')",params![d,session_id]).unwrap();
+            conn.execute("INSERT INTO trades(trade_id,decision_id,session_id,direction,status)
+                VALUES(?1,?2,?3,'LONG','OPEN')",params![t,d,session_id]).unwrap();
+        }
+        conn.execute_batch("COMMIT").unwrap();
+        let before=std::time::Instant::now();
+        let catalog=list_journal_filter_catalog(&conn).unwrap();
+        let elapsed=before.elapsed();
+        assert_eq!(catalog.len(),1001);
+        assert!(catalog.iter().all(|r|r.session_id==session_id && r.instrument_symbol=="GC"));
+        eprintln!("C12 synthetic catalog: {} rows in {:?}",catalog.len(),elapsed);
+    }
+
+    #[test]
     fn gc_persisted_partial_exits_have_correct_contract_ticks_net_cost_and_r(){
         let (conn,session_id)=gc_closed_fixture(false);
         let spec=instrument_spec_for_session(&conn,&session_id).unwrap();
