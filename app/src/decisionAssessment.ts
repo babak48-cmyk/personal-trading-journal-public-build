@@ -1,4 +1,4 @@
-import type {DecisionReasonAnalyticsRow,DecisionReviewEvent} from './services/localApi';
+import type {DecisionReasonAnalyticsRow,DecisionReviewEvent,DecisionOnlyAnalyticsRow} from './services/localApi';
 export const assessmentStates=['VALID','INVALID','UNKNOWN','UNASSESSED'] as const;
 export function assessmentCases(reasons:DecisionReasonAnalyticsRow[],expected:number){
  const cases=reasons.flatMap(group=>(group.cases??[]).map(item=>({item,group})));
@@ -32,4 +32,28 @@ export function reviewRecoveryStatus(history:DecisionReviewEvent[],base:string|n
  if(receipt&&reviewReceiptMatches(history.find(e=>e.review_event_id===receipt.review_event_id),receipt))return 'VERIFIED';
  if(!receipt&&(history.at(-1)?.review_event_id??null)===base)return 'UNCHANGED';
  return 'AMBIGUOUS';
+}
+
+/** Independent original Decision counts must reconcile by date, instrument
+ * and outcome, not merely by combined total. Never turn mismatched data
+ * into a valid opportunity or a verified zero. */
+export function decisionOutcomeCoverageIssue(counts:readonly DecisionOnlyAnalyticsRow[],reasons:DecisionReasonAnalyticsRow[]):string|null{
+ const expected=new Map<string,number>();
+ for(const row of counts){
+   for(const [kind,count] of [['NO_TRADE',row.no_trade_count],['MISSED',row.missed_count]] as const){
+     const key=JSON.stringify([row.session_date,row.instrument_symbol,kind]);
+     if(!Number.isSafeInteger(count)||count<0||expected.has(key))return 'Duplicate or invalid original Decision count group.';
+     expected.set(key,count);
+   }
+ }
+ const cases=assessmentCases(reasons,[...expected.values()].reduce((a,b)=>a+b,0));
+ if(!cases)return 'Original Decision case membership does not reconcile.';
+ const actual=new Map<string,number>();
+ for(const {group,item} of cases){
+   if(!item.decision_id.trim()||!item.session_id.trim())return 'Original Decision identity missing.';
+   const key=JSON.stringify([group.session_date,group.instrument_symbol,group.decision_type]);
+   actual.set(key,(actual.get(key)??0)+1);
+ }
+ if([...expected].some(([key,count])=>(actual.get(key)??0)!==count)||[...actual].some(([key])=>!expected.has(key)))return 'Original Decision counts disagree by date, instrument or outcome.';
+ return null;
 }
