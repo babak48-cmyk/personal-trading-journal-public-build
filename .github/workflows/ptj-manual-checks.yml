@@ -38,9 +38,9 @@ jobs:
       - name: Dependency audit diagnostics (full and production-only; no automatic upgrades)
         run: |
           echo 'Full dependency audit:'
-          npm audit --json || echo 'Full audit reported findings or could not complete; inspect JSON above.'
+          npm audit --json
           echo 'Production dependency audit:'
-          npm audit --omit=dev --json || echo 'Production audit reported findings or could not complete; inspect JSON above.'
+          npm audit --omit=dev --json
       - name: Full frontend regression suite — cohesive Package A closure gate
         run: npm test
       - run: npm run build
@@ -68,9 +68,9 @@ jobs:
         run: |
           npm ci
           npm run build
-      - name: Resolve QW-1A Rust dependency lockfile (isolated runner only)
+      - name: Verify committed native dependency lockfile
         working-directory: app/src-tauri
-        run: cargo check
+        run: cargo fetch --locked --target x86_64-pc-windows-msvc
       - name: Verify Rust source with locked dependencies
         working-directory: app/src-tauri
         run: cargo check --locked
@@ -94,157 +94,7 @@ jobs:
         working-directory: app/src-tauri
         run: cargo test --locked --lib
 
-  # C12: evaluate upgrades on a disposable checkout, never publish this candidate.
-  security-dev-candidate:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: app
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Resolve explicitly selected patched tools without force or lifecycle scripts
-        run: npm install --package-lock-only --ignore-scripts --save-dev --save-exact vite@6.4.5 vitest@5.1.2
-      - name: Audit candidate before installing it
-        run: |
-          set +e
-          npm audit --json > candidate-audit.json
-          rc=$?
-          cat candidate-audit.json
-          exit "$rc"
-      - name: Install exact candidate and verify compatibility
-        run: |
-          npm ci
-          npm test
-          npm run build
-          node scripts/verify-package-c-isolation.mjs
-      - name: Preserve candidate lockfile and audit evidence for review
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: PTJ-C12-SECURITY-CANDIDATE-NOT-RELEASE
-          path: |
-            app/package.json
-            app/package-lock.json
-            app/candidate-audit.json
-          if-no-files-found: error
-          retention-days: 7
-
-  # One-time read-only recovery of the exact already-tested dependency files.
-  # This emits only public dependency manifests/lockfiles, never credentials.
-  security-candidate-recovery:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: PTJ-C12-SECURITY-CANDIDATE-NOT-RELEASE
-          path: verified-js
-          run-id: 47143943775
-          github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: PTJ-C12-NATIVE-SECURITY-CANDIDATE-NOT-RELEASE
-          path: verified-native
-          run-id: 47143943775
-          github-token: ${{ github.token }}
-      - name: Verify and emit exact public dependency files for atomic integration
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import hashlib, base64
-          from pathlib import Path
-          files = {
-              'verified-js/package.json': 'eea813b3a20f5f9e74ebf4c072ee0252287c1e3a3e22770ab9d6aaf3acc5589d',
-              'verified-js/package-lock.json': '28688d122945d2511f85561eaac0e197d3288e110386b8b9e85bc7694ccb6e58',
-              'verified-native/Cargo.toml': '0ef0c0fcf0565c30a9e349ad29ebba6ac0b9ebe1ba1ddf75751056c79317d2a5',
-              'verified-native/Cargo.lock': 'e1e6f95bc43b485bfa11278a5c0a513dfc7ab640affcfe81f01fc2a884d26ea1',
-          }
-          for name, expected in files.items():
-              data = Path(name).read_bytes()
-              assert hashlib.sha256(data).hexdigest() == expected, name
-              encoded = base64.b64encode(data).decode('ascii')
-              chunks = [encoded[i:i+2048] for i in range(0,len(encoded),2048)]
-              for i, chunk in enumerate(chunks):
-                  print(f'PTJ_LOCK_RECOVERY {name} {i+1}/{len(chunks)} {chunk}')
-              print(f'PTJ_LOCK_VERIFIED {name} {expected}')
-          PY
-
-  # Security remediation candidate: never publish an installer or modify repository files.
-  security-native-candidate:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Prepare frontend assets
-        working-directory: app
-        run: |
-          npm ci
-          npm run build
-      - name: Resolve patched SQLite and ZIP candidate and compatible transitive fixes
-        working-directory: app/src-tauri
-        shell: pwsh
-        run: |
-          $manifest = Get-Content Cargo.toml -Raw
-          if (!$manifest.Contains('rusqlite = { version = "0.32"') -or !$manifest.Contains('zip = { version = "2"')) { throw 'Unexpected baseline dependency manifest' }
-          $manifest = $manifest.Replace('rusqlite = { version = "0.32"', 'rusqlite = { version = "=0.41.0"').Replace('zip = { version = "2"', 'zip = { version = "=9.0.5"')
-          [IO.File]::WriteAllText((Join-Path $PWD 'Cargo.toml'), $manifest)
-          cargo update
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo tree --locked --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-FileHash Cargo.lock -Algorithm SHA256
-      - name: Verify candidate native compilation and full regression suite
-        working-directory: app/src-tauri
-        shell: pwsh
-        run: |
-          cargo check --locked
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked --lib
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Audit candidate graph even if compilation fails
-        if: always()
-        working-directory: app/src-tauri
-        shell: pwsh
-        run: |
-          cargo install cargo-audit --version 0.23.0 --locked
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo audit --json | Tee-Object -FilePath native-candidate-audit.json
-          exit $LASTEXITCODE
-      - name: Preserve exact candidate manifests and findings
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: PTJ-C12-NATIVE-SECURITY-CANDIDATE-NOT-RELEASE
-          path: |
-            app/src-tauri/Cargo.toml
-            app/src-tauri/Cargo.lock
-            app/src-tauri/native-candidate-audit.json
-          if-no-files-found: error
-          retention-days: 7
-
-  # Audit the resolved native graph separately; findings fail this diagnostic job.
   security-rust-audit:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -252,15 +102,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - name: Resolve native lockfile on isolated runner
+      - name: Verify exact locked Windows dependency graph
         working-directory: app/src-tauri
-        run: cargo metadata --format-version 1 --no-deps > /dev/null
-      - name: Resolve full dependency graph without compiling platform code
-        working-directory: app/src-tauri
-        run: cargo fetch --target x86_64-pc-windows-msvc
+        run: cargo fetch --locked --target x86_64-pc-windows-msvc
       - name: Install pinned RustSec audit tool
         run: cargo install cargo-audit --version 0.23.0 --locked
-      - name: Audit resolved graph (all targets, no suppressed advisories)
+      - name: Audit exact committed lockfile (all targets)
         working-directory: app/src-tauri
         run: |
           sha256sum Cargo.lock
@@ -269,16 +116,14 @@ jobs:
           rc=$?
           cat rust-audit.json
           exit "$rc"
-      - name: Preserve resolved lock and audit findings
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: PTJ-C12-RUST-AUDIT-EVIDENCE
+          name: PTJ-C12-INTEGRATED-RUST-AUDIT
           path: |
             app/src-tauri/Cargo.lock
             app/src-tauri/rust-audit.json
           if-no-files-found: error
-          retention-days: 7
 
   # One cohesive isolated Package C release candidate on the authorized PR.
   package-c-demo:
@@ -320,8 +165,14 @@ jobs:
           if ($package.identifier -ne 'com.personaltradingjournal.desktop.demo.packagec') { throw 'Unexpected Package C data path identity' }
           if ($base.bundle.icon -notcontains 'icons/icon.ico') { throw 'Approved executable icon not configured' }
           if ($base.bundle.windows.nsis.installerIcon -ne 'icons/icon.ico') { throw 'Approved installer icon not configured' }
+      - name: Verify locked native graph before packaging
+        working-directory: app/src-tauri
+        run: cargo fetch --locked --target x86_64-pc-windows-msvc
       - name: Build entirely separate Package C DEMO (not a production install)
         run: npm run tauri build -- --config src-tauri/tauri.packagec.conf.json --bundles nsis
+      - name: Verify packaging did not change the audited lockfile
+        working-directory: app/src-tauri
+        run: git diff --exit-code -- Cargo.lock
       - name: Verify the exact separate NSIS installer name and hash
         shell: pwsh
         run: |
