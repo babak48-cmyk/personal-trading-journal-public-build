@@ -1,3 +1,9 @@
+# PTJ-C8-AUDIT-EXPORT-FINAL-CANDIDATE-2026-12-03
+
+PUBLIC PR #17 unmerged. Prior exact HEAD 8e59c3b5ea96104732cca093e99f2a24063fe801 CI 47100729624 completed SUCCESS, including archive validation gate. Current HEAD 111adfb6861c3dfff87b90c633db4e9413bac7a7 verified via PR. Added explicit prior correction ID column to all four HTML audit tables, first revision identified, empty row spans corrected; CSV already preserves expected_prior_correction_id in JSON. Regression verifies actual predecessor ID in second Fill revision and CSV key. Independently read back exports.rs 52f870e5e4da099d8a61650e99ebc7f299aed2a8 and fill_corrections.rs 0d2238c83502be6b694abc11d4792856e9975fc4. Exact CI observation [{"id":47101804261,"status":"in_progress","conclusion":null}]; final C8 safe scope not closed until exact run succeeds. No schema changes, production data action, merge or PRIVATE modifications. Windows integrated acceptance OPEN; preserve separately gated high-risk corrections. Next: verify exact CI, record safe C8 closure, then resume C9 remaining requirements from previous C9 checkpoints (do not rebuild existing analytics). No known unsaved source edits.
+
+---
+
 # PTJ-C8-ATOMIC-REVISION-ARCHIVE-GATE-2026-12-03
 
 PUBLIC PR #17 unmerged. C7 closed scoped development/CI, Windows open. C8 source 281a7dc88df9512a643c2a7eb013528a4b35ccad, exact CI 47099820781 SUCCESS, independently read back five files. Fill write now requires confirmed expected revision inside IMMEDIATE SQLite transaction; stale same-value ABA rejected. Preview resolves corrected INITIAL risk denominator; regression covers 0.48R before and 0.47R after fee correction without mutating preview. Earlier intermediate CI cancelled; superseded by successful exact run. No schema change.
