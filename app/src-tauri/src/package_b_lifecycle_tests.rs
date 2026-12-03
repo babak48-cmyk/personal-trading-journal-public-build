@@ -77,6 +77,7 @@ fn one_zone_two_trades_partial_exit_cost_risk_and_deferred_reviews_remain_indepe
     assert_eq!(first.maximum_stop_exposure,Some(400.0));
     assert_eq!(first.metrics.status,"OPEN");
     assert_eq!(first.risk_snapshots.len(),1);
+    assert_eq!(first.fills[0].order_type.as_deref(),Some("MARKET"));
     assert!(create_trade_with_entry(&mut conn,CreateTradeExecutionInput{
       decision_id:decision_a.decision_id.clone(),entry_price:5000.0,
       stop_price:4996.0,quantity:2.0,order_type:None,
@@ -140,6 +141,7 @@ fn one_zone_two_trades_partial_exit_cost_risk_and_deferred_reviews_remain_indepe
       planned_target_price:None,commission:Some(2.0),fees:Some(0.5),
     }).unwrap();
     assert_ne!(first.metrics.trade_id,second.metrics.trade_id);
+    assert!(second.fills[0].order_type.is_none());
     assert_eq!(second.metrics.identity.reentry_from_trade_id.as_deref(),Some(first.metrics.trade_id.as_str()));
     let closed_b=add_trade_fill(&mut conn,fill(&second.metrics.trade_id,"EXIT",5001.0,1.0,2.5)).unwrap();
     assert_eq!(closed_b.metrics.gross_realized_pnl,Some(-200.0));
