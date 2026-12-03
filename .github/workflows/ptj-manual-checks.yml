@@ -136,6 +136,50 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # One-time read-only recovery of the exact already-tested dependency files.
+  # This emits only public dependency manifests/lockfiles, never credentials.
+  security-candidate-recovery:
+    if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PTJ-C12-SECURITY-CANDIDATE-NOT-RELEASE
+          path: verified-js
+          run-id: 47143943775
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: PTJ-C12-NATIVE-SECURITY-CANDIDATE-NOT-RELEASE
+          path: verified-native
+          run-id: 47143943775
+          github-token: ${{ github.token }}
+      - name: Verify and emit exact public dependency files for atomic integration
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, base64
+          from pathlib import Path
+          files = {
+              'verified-js/package.json': 'eea813b3a20f5f9e74ebf4c072ee0252287c1e3a3e22770ab9d6aaf3acc5589d',
+              'verified-js/package-lock.json': '28688d122945d2511f85561eaac0e197d3288e110386b8b9e85bc7694ccb6e58',
+              'verified-native/Cargo.toml': '0ef0c0fcf0565c30a9e349ad29ebba6ac0b9ebe1ba1ddf75751056c79317d2a5',
+              'verified-native/Cargo.lock': 'e1e6f95bc43b485bfa11278a5c0a513dfc7ab640affcfe81f01fc2a884d26ea1',
+          }
+          for name, expected in files.items():
+              data = Path(name).read_bytes()
+              assert hashlib.sha256(data).hexdigest() == expected, name
+              encoded = base64.b64encode(data).decode('ascii')
+              chunks = [encoded[i:i+2048] for i in range(0,len(encoded),2048)]
+              for i, chunk in enumerate(chunks):
+                  print(f'PTJ_LOCK_RECOVERY {name} {i+1}/{len(chunks)} {chunk}')
+              print(f'PTJ_LOCK_VERIFIED {name} {expected}')
+          PY
+
   # Security remediation candidate: never publish an installer or modify repository files.
   security-native-candidate:
     if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
