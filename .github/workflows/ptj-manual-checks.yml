@@ -136,6 +136,68 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Security remediation candidate: never publish an installer or modify repository files.
+  security-native-candidate:
+    if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare frontend assets
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+      - name: Resolve patched SQLite and ZIP candidate and compatible transitive fixes
+        working-directory: app/src-tauri
+        shell: pwsh
+        run: |
+          $manifest = Get-Content Cargo.toml -Raw
+          if (!$manifest.Contains('rusqlite = { version = "0.32"') -or !$manifest.Contains('zip = { version = "2"')) { throw 'Unexpected baseline dependency manifest' }
+          $manifest = $manifest.Replace('rusqlite = { version = "0.32"', 'rusqlite = { version = "=0.41.0"').Replace('zip = { version = "2"', 'zip = { version = "=9.0.5"')
+          [IO.File]::WriteAllText((Join-Path $PWD 'Cargo.toml'), $manifest)
+          cargo update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo tree --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash Cargo.lock -Algorithm SHA256
+      - name: Verify candidate native compilation and full regression suite
+        working-directory: app/src-tauri
+        shell: pwsh
+        run: |
+          cargo check --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Audit candidate graph even if compilation fails
+        if: always()
+        working-directory: app/src-tauri
+        shell: pwsh
+        run: |
+          cargo install cargo-audit --version 0.23.0 --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo audit --json | Tee-Object -FilePath native-candidate-audit.json
+          exit $LASTEXITCODE
+      - name: Preserve exact candidate manifests and findings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PTJ-C12-NATIVE-SECURITY-CANDIDATE-NOT-RELEASE
+          path: |
+            app/src-tauri/Cargo.toml
+            app/src-tauri/Cargo.lock
+            app/src-tauri/native-candidate-audit.json
+          if-no-files-found: error
+          retention-days: 7
+
   # Audit the resolved native graph separately; findings fail this diagnostic job.
   security-rust-audit:
     if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
