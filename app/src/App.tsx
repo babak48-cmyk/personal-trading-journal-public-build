@@ -147,7 +147,7 @@ function FeatureRoadmapPanel({onClose}:{onClose:()=>void}){
  </section>;
 }
 
-export type ExecutionOrderType = NonNullable<import('./services/localApi').CreateTradeExecutionInput['order_type']>;
+type ExecutionOrderType = NonNullable<import('./services/localApi').CreateTradeExecutionInput['order_type']>;
 function OrderTypeSelect({ value, disabled, onChange }: {
   value: ExecutionOrderType | ''; disabled: boolean; onChange: (value: ExecutionOrderType | '') => void;
 }) {
@@ -157,7 +157,7 @@ function OrderTypeSelect({ value, disabled, onChange }: {
   </select></label>;
 }
 
-function App(){
+export function App(){
   const [sessions,setSessions]=useState<SessionSummary[]>([]);
   const [lastOpenedSessionId,setLastOpenedSessionId]=useState(()=>{try{return window.localStorage.getItem('ptj.lastOpenedSessionId')??'';}catch{return '';}});
   function rememberOpenedSession(id:string){setLastOpenedSessionId(id);try{window.localStorage.setItem('ptj.lastOpenedSessionId',id);}catch{}}

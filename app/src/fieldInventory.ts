@@ -92,6 +92,8 @@ export const FIELD_CONTROL_INVENTORY: readonly InventoryEntry[] = [
   entry('trade.plannedTarget','Planned target','execution','journal-field',true,'trade.plannedTarget'),
   entry('trade.entryCommission','Entry commission (total)','execution','journal-field',false,'trade.entryCommission','Execution cost integrity: blank is unknown; zero is explicit'),
   entry('trade.entryFees','Entry other fees (total)','execution','journal-field',false,'trade.entryFees','Execution cost integrity: blank is unknown; zero is explicit'),
+  entry('trade.entryOrderType','Entry order type','execution','journal-field',false,undefined,'Optional actual order type with protected codes; blank is unknown'),
+  entry('fill.orderType','Fill order type','execution','journal-field',false,undefined,'Optional actual order type with protected codes; blank is unknown'),
   entry('fill.action','Fill action','execution','journal-field',false,'fill.action','Immutable execution event type'),
   entry('fill.price','Fill price','execution','journal-field',false,'fill.price','Real execution price'),
   entry('fill.quantity','Fill quantity','execution','journal-field',false,'fill.quantity','Position accounting'),
