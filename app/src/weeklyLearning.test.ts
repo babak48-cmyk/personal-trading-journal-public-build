@@ -632,3 +632,15 @@ describe('stable historical source and evidence analytics',()=>{
    expect(weeklyProvenanceChartMetrics(rows,'2026-11-09','setup').find(g=>g.key==='Attribution unknown:v1')?.tradeIds).toEqual(['legacy']);
   });
  });
+
+
+describe('weekly observed expectancy and native outcome threshold parity',()=>{
+  it('uses only eligible closed Trades and preserves zero versus missing',()=>{
+    const week='2026-11-09';
+    const s=weeklyLearningSnapshot([row('win',week,{realized_r:2}),row('loss',week,{realized_r:-1}),row('zero',week,{realized_r:0}),row('unknown',week,{realized_r:null}),row('open',week,{status:'OPEN',realized_r:90})],week);
+    expect(s).toMatchObject({eligibleRCount:3,closedCount:4,netR:1,averageR:1/3,expectancyR:1/3});
+    expect(weeklyLearningText(s)).toContain('Average R / observed expectancy: 0.33R per eligible closed Trade (3/4)');
+    expect(weeklyLearningSnapshot([row('missing',week,{realized_r:null})],week)).toMatchObject({averageR:null,expectancyR:null});
+    expect(weeklyLearningSnapshot([row('tiny',week,{realized_r:1e-10}),row('tiny-loss',week,{realized_r:-1e-10})],week)).toMatchObject({averageR:0,largestWinnerR:null,largestLoserR:null});
+  });
+});

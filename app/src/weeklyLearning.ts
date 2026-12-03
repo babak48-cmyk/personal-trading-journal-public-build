@@ -590,6 +590,8 @@ export type WeeklyLearningSnapshot=Readonly<{
   sourceTypeCorrectionEventCount:number;
   sourcePriceCorrectionEventCount:number;
   netR:number|null;
+  averageR:number|null;
+  expectancyR:number|null;
   /** Best/worst known net R among eligible CLOSED trade outcomes only. */
   largestWinnerR:number|null;
   largestLoserR:number|null;
@@ -653,6 +655,8 @@ export function weeklyLearningSnapshot(
   const observation=weekly.length===0
     ? 'No trades in this selected week under the current filters.'
     : 'Descriptive sample only: '+weekly.length+' trades, '+closed.length+' closed, '+eligible.length+' eligible for net R; no causal trading edge is inferred.';
+  const netR=eligible.length?eligible.reduce((total,row)=>total+(row.realized_r as number),0):null;
+  const averageR=netR===null?null:netR/eligible.length;
   return {
     weekStart,tradeCount:weekly.length,closedCount:closed.length,openCount:weekly.length-closed.length,
     eligibleRCount:eligible.length,missingRCount,correctedTradeCount,
@@ -662,11 +666,11 @@ export function weeklyLearningSnapshot(
     initialRiskCorrectionEventCount:eventTotal(riskCounts),
     sourceTypeCorrectionEventCount:eventTotal(sourceTypeCounts),
     sourcePriceCorrectionEventCount:eventTotal(sourcePriceCounts),
-    netR:eligible.length?eligible.reduce((total,row)=>total+(row.realized_r as number),0):null,
-    largestWinnerR:eligible.some(row=>(row.realized_r as number)>0)
-      ?Math.max(...eligible.map(row=>row.realized_r as number).filter(r=>r>0)):null,
-    largestLoserR:eligible.some(row=>(row.realized_r as number)<0)
-      ?Math.min(...eligible.map(row=>row.realized_r as number).filter(r=>r<0)):null,
+    netR,averageR,expectancyR:averageR,
+    largestWinnerR:eligible.some(row=>(row.realized_r as number)>1e-9)
+      ?Math.max(...eligible.map(row=>row.realized_r as number).filter(r=>r>1e-9)):null,
+    largestLoserR:eligible.some(row=>(row.realized_r as number)< -1e-9)
+      ?Math.min(...eligible.map(row=>row.realized_r as number).filter(r=>r< -1e-9)):null,
     ruleViolationCount:violated,uncheckedRuleCount:unchecked,mistakes,
     observation,action,scope:'FILTERED_TRADES_ONLY',
   };
@@ -738,6 +742,7 @@ export function weeklyLearningText(snapshot:WeeklyLearningSnapshot,levelSources:
     'Trades: '+snapshot.tradeCount+'; closed: '+snapshot.closedCount+'; open/other: '+snapshot.openCount+'.',
     'Net R eligible: '+snapshot.eligibleRCount+'/'+snapshot.closedCount+' closed; missing eligible R: '+snapshot.missingRCount+'.',
     'Sum of eligible net R: '+(snapshot.netR==null?'unknown':snapshot.netR.toFixed(2)+'R')+'.',
+    'Average R / observed expectancy: '+(snapshot.averageR===null?'unknown':snapshot.averageR.toFixed(2)+'R')+' per eligible closed Trade ('+snapshot.eligibleRCount+'/'+snapshot.closedCount+'); descriptive, not a forecast.',
     'Largest known closed winner: '+(snapshot.largestWinnerR===null?'not recorded':snapshot.largestWinnerR.toFixed(2)+'R')+
       '; largest known closed loser: '+(snapshot.largestLoserR===null?'not recorded':snapshot.largestLoserR.toFixed(2)+'R')+
       '. Only R-eligible closed Trades; missing-R outcomes are excluded, not zero.',
