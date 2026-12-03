@@ -155,6 +155,8 @@ pub fn export_html(conn:&Connection, paths:&AppPaths, filter:JournalFilterInput)
     html.push_str(&metric("Median R",r_value(a.median_r)));
     html.push_str(&metric("Average winner R",r_value(a.average_winner_r)));
     html.push_str(&metric("Average loser R",r_value(a.average_loser_r)));
+    html.push_str(&metric("Largest winner R",r_value(a.largest_winner_r)));
+    html.push_str(&metric("Largest loser R",r_value(a.largest_loser_r)));
     html.push_str(&metric("Win/loss payoff (R)",a.win_loss_payoff_r.map(|n|format!("{:.2}",n)).unwrap_or("—".into())));
     html.push_str(&metric("Profit factor (R)",a.profit_factor_r.map(|n|format!("{:.2}",n)).unwrap_or("—".into())));
     html.push_str(&metric("Net P&L (known outcomes)",report_money(a.net_pnl,a.pnl_currency.as_deref())));
@@ -428,6 +430,47 @@ mod decision_only_html_export_tests{
             assert_eq!(safe_text(raw),csv_cell(&format!("'{}",raw)));
         }
         assert_eq!(safe_text("ATS"),csv_cell("ATS"));
+    }
+
+    #[test]
+    fn positive_trade_export_preserves_original_ordinal_currency_costs_and_extremes(){
+        let conn=Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        conn.execute_batch("
+          INSERT INTO workspaces(workspace_id,name,created_at) VALUES('w','Synthetic','now');
+          INSERT INTO instruments(instrument_id,workspace_id,symbol,tick_size,point_value) VALUES('i','w','ES',0.25,50);
+          INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at,instrument_currency_snapshot) VALUES('s','w','i','2026-12-03','DEMO','now','CLOSED','now','now','USD');
+          INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction) VALUES('d1','s','2026-12-03T08:00:00Z','TRADE','LONG'),('d2','s','2026-12-03T09:00:00Z','TRADE','SHORT');
+          INSERT INTO trades(trade_id,decision_id,session_id,direction,status) VALUES('t1','d1','s','LONG','CLOSED'),('t2','d2','s','SHORT','CLOSED');
+          INSERT INTO execution_fills(execution_id,trade_id,occurred_at,action,side,price,quantity,commission,fees) VALUES
+          ('a','t1','2026-12-03T08:01:00Z','ENTRY','BUY',5000,1,2,0),('b','t1','2026-12-03T08:02:00Z','EXIT','SELL',5002,1,2,0),
+          ('c','t2','2026-12-03T09:01:00Z','ENTRY','SELL',5000,1,0,0),('d','t2','2026-12-03T09:02:00Z','EXIT','BUY',5001,1,0,0);
+          INSERT INTO risk_snapshots(risk_snapshot_id,trade_id,occurred_at,snapshot_type,stop_price,quantity,risk_dollars) VALUES
+          ('r1','t1','2026-12-03T08:01:00Z','INITIAL',4998,1,100),('r2','t2','2026-12-03T09:01:00Z','INITIAL',5002,1,100);
+        ").unwrap();
+        let all=repository::get_analytics_summary(&conn,JournalFilterInput::default()).unwrap();
+        assert_eq!(all.largest_winner_r,Some(0.96));
+        assert_eq!(all.largest_loser_r,Some(-0.5));
+        let filter=JournalFilterInput{direction:Some("SHORT".into()),..JournalFilterInput::default()};
+        let rows=repository::list_journal_trades(&conn,filter.clone()).unwrap();
+        assert_eq!(rows.len(),1);
+        assert_eq!(rows[0].session_trade_number,Some(2));
+        assert_eq!(known_costs(&rows[0]),Some(0.0));
+        let only=repository::get_analytics_summary(&conn,filter.clone()).unwrap();
+        assert_eq!(only.largest_winner_r,None);
+        assert_eq!(only.largest_loser_r,Some(-0.5));
+        let root=std::env::temp_dir().join(format!("ptj-positive-export-{}",Uuid::new_v4()));
+        let paths=AppPaths{data:root.join("data"),attachments:root.join("attachments"),backups:root.join("backups"),exports:root.join("exports"),logs:root.join("logs"),root:root.clone()};
+        let csv=export_csv(&conn,&paths,filter.clone()).unwrap();
+        let html=export_html(&conn,&paths,filter).unwrap();
+        assert_eq!(csv.row_count,1);
+        assert_eq!(html.row_count,1);
+        let report=fs::read_to_string(html.path).unwrap();
+        assert!(report.contains("-50.00 USD"));
+        assert!(report.contains("0.00 USD"));
+        assert!(report.contains("<span>Largest loser R</span><b>-0.50R</b>"));
+        assert!(report.contains("<span>Largest winner R</span><b>—</b>"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

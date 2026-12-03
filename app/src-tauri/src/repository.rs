@@ -2292,6 +2292,8 @@ pub struct AnalyticsSummaryDto {
     pub net_r: Option<f64>,
     pub average_winner_r: Option<f64>,
     pub average_loser_r: Option<f64>,
+    pub largest_winner_r: Option<f64>,
+    pub largest_loser_r: Option<f64>,
     pub profit_factor_r: Option<f64>,
     pub expectancy_r: Option<f64>,
     /// Mean winning R divided by absolute mean losing R (payoff, not win/loss count).
@@ -3037,7 +3039,7 @@ pub fn get_analytics_summary(conn:&Connection,filter:JournalFilterInput)->Result
         trade_count:rows.len() as i64,closed_trade_count:closed.len() as i64,
         eligible_net_pnl_count:pnls.len() as i64,eligible_r_count:eligible,
         wins,losses,breakeven,win_rate,average_r,median_r,net_r,
-        average_winner_r,average_loser_r,profit_factor_r,expectancy_r:average_r,
+        average_winner_r,average_loser_r,largest_winner_r:winners.last().copied(),largest_loser_r:losers.first().copied(),profit_factor_r,expectancy_r:average_r,
         win_loss_payoff_r,expectancy_pnl,pnl_currency,pnl_currency_status,
         max_winning_streak:chronological.map(|v|v.0),
         max_losing_streak:chronological.map(|v|v.1),
