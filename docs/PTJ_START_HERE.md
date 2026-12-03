@@ -1,3 +1,25 @@
+# PTJ-FINAL-AUDIT-TRACEABILITY-INTERIM-2026-12-04
+
+Authority: user confirmed current approved product first; future C10 expansion preferred over C11, both deferred pending separate authorization. User postponed final product naming until delivery; do not change identity now. Reviewed mounted MR-1.12 register and canonical checkpoint evidence; this is an interim requirement-family reconciliation, NOT final requirement-level closure.
+
+| Requirement family | Evidence and remaining gate |
+| --- | --- |
+| MR §§1–3,24–25 architecture/UX | preserve canonical entities, local-first, Quick/Detailed, prior scoped W01–W24 and sticky sidebar acceptance; no blanket acceptance |
+| §§4–7,19–20 C1/2 plan, Zone, provenance, revision, context/time | substantial prior implementation/Windows evidence; precise individual requirement and legacy defect closure still to reconcile |
+| MR-1.11, C3/4 standard/custom controls | native required guards, typed defaults, stage prompts, catalog/history and attachment controls; 42 connected/4 visibility-only/1 requirement-only/103 protected registry evidence is not exhaustive real UI proof; FM34-W01–07 and outstanding SO subchecks retain original scope |
+| §§8–9 C5 | exact CI 47017676128 PASS; explicit immutable decision/evidence links, nullable historical unknown, C5-W01–03 open |
+| §§10–13 C6 | exact CI 47062500118 PASS; independent re-entry, actual fill/order type, maximum recorded stop exposure, initial risk and net R; C6-W01–03 open; MFE/MAE expansion separately gated, verify foundation separately |
+| §§14–17,22 C7 | exact CI 47072428614 PASS scoped; C7-W01–03 open |
+| C8 Gate 6 | exact CI 47101804261 PASS safe Fill/INITIAL risk/source type/source price correction, archive and export; installed acceptance open, timestamp/ownership/link and completed Fill review correction separately gated |
+| §§21,23 C9 | exact CI 47133341029 PASS scoped 16 families, independent process/evidence/decision analysis; installed acceptance and individual metric traceability remain |
+| §18 attachments/MR-1.12 defects | earlier scoped Windows evidence retained; explicitly map TEXT-SPACE-01, NAV-EDIT-01, PERSIST-VERIFY-01, ATT-STAGE-01, ATT-EDIT-01, ATT-VIEW-01 before closure |
+| §26 and MR-1.5–1.9 C12 | final CI 47153620783 all four PASS, 174 Rust PASS, zero known vulnerability findings; chrono/chrono-tz maintenance disposition open; previous scoped Safety/Self-Test/backup and upgrade reports retained, actual isolated installed restore/rollback and local artifact hash not independently verified |
+| C10/C11 | existing Playbook retained; expansion/import deferred per user; no deletion |
+
+Next: reconcile exact approved addenda and outstanding individual MR rows, including C1/2 and six legacy defect IDs; consolidate only outstanding Windows acceptance cases from canonical entries, combine archive checks into a single safe isolated flow where possible. Keep real DB untouched. Verify DEMO artifact bytes and obtain explicit maintenance warning disposition. No source change, no merge, no PRIVATE writes. Final audit OPEN.
+
+---
+
 # PTJ-USER-DELIVERY-AND-FUTURE-PRIORITIES-2026-12-04
 
 User explicitly confirmed: finish, stabilize and obtain the complete current approved product first. After acceptance, Setup Playbook (Category 10) expansion is the preferred first future development priority; NinjaTrader Import (Category 11) is a possible second priority. Neither future expansion is authorized for implementation now. Preserve existing Setup Playbook functionality and every approved requirement; do not interpret deferral as deletion or acceptance. Continue current Final Audit, maintenance warning disposition, integrated isolated DEMO and Windows acceptance under prior authorization. Last verified development HEAD 1996daed6d792242105116c14976c2dd5c1d1ca8, integrated CI 47153620783 SUCCESS; see following checkpoint for evidence and remaining gates. No source change, merge or PRIVATE modification in this decision record.
