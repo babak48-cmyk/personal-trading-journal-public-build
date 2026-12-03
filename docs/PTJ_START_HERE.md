@@ -1,3 +1,9 @@
+# PTJ-C7-CI-CLOSURE-C8-RESUME-2026-12-03
+
+PUBLIC PR #17 unmerged, live source 2581497b775fa2142af95dc922141a93e80094b8. CI 47072428614 COMPLETED SUCCESS independently rechecked (frontend, Rust, isolated Windows Package C). C7 integrated scoped development and automated gate complete; Windows acceptance OPEN for C7-W01–03 defined below; no new installed acceptance claimed. Preserve all earlier accepted tests and remaining requirements. Next approved category 8 safe audited correction: existing Fill/INITIAL risk/Source Type/Source Price correction scope and CI evidence retained. Audit atomic Fill expected revision, audit export and backup/restore fidelity against Gate 6, original/effective values and reason/revision chain. Implement actual safe missing scope; high-risk timestamps, ownership/links, destructive production restore remain separately gated. No merge, PRIVATE modification or production data action. No known unsaved code. Continue C9 and C12 only after C8 safe scope gate, one integrated Windows DEMO.
+
+---
+
 # PTJ-C7-INTEGRATED-REVIEW-FINAL-CANDIDATE-2026-12-03
 
 Authorized PUBLIC development branch feature/ptj-c-transfer-integrity-2026-11-23, PR #17, unmerged. Previous exact HEAD c2c3b228ca192d72550d45ba5d0dafcc7f7f48b5 CI 47071694470 completed SUCCESS (frontend, Rust, isolated Windows package). New HEAD 2581497b775fa2142af95dc922141a93e80094b8 independently confirmed from PR; CI 47072428614 QUEUED at observation. Three modified files independently read back: app/src/App.tsx (e4288ee3acf4f42001918a5f969cb9fac83f4af2), app/src/reviewSaveSafety.ts (543cc75bdadec9a3d481792139b727b882d296d8), app/src/reviewSaveSafety.test.ts (bd27b35d9017f2e974655d0e66433a692476a0a9).
