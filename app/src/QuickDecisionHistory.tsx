@@ -1,8 +1,9 @@
 import {shortRecordId,zoneIdentity,decisionIdentity} from './workflowDestination';
 import { JournalIcon } from './JournalIcon';
-import type {CandidateDecision} from './services/localApi';
+import type {CandidateDecision,EvidenceObservation} from './services/localApi';
 
 import {decisionTimestampDisplay} from './decisionTimestamp';
+import {attemptEvidenceTiming} from './quickDecisionSafety';
 
 function SavedDecisionTime({timestamp}:{timestamp:string}){
   const t=decisionTimestampDisplay(timestamp);
@@ -14,7 +15,7 @@ function SavedDecisionTime({timestamp}:{timestamp:string}){
 
 
 /** Read-only saved decision history. Does not create or modify a Decision. */
-export function DecisionHistoryList({rows,limit=12}:{rows:readonly CandidateDecision[];limit?:number}){
+export function DecisionHistoryList({rows,limit=12,evidence}:{rows:readonly CandidateDecision[];limit?:number;evidence?:readonly EvidenceObservation[]}){
   if(!rows.length)return <p className="subtle">No saved Decisions for this Zone.</p>;
   return <div className="decisionHistoryList" aria-label="Saved Decision history">
     {rows.slice(0,limit).map(d=>
@@ -30,6 +31,7 @@ export function DecisionHistoryList({rows,limit=12}:{rows:readonly CandidateDeci
           <p><b>Decision note:</b> <span>{d.reason_note||'No note recorded'}</span></p>
           <p><b>Decision quality:</b> <span>{d.decision_quality||'Not recorded'}</span></p>
           {d.plan_mismatch_reason&&<p><b>Opposite-plan reason:</b> <span>{d.plan_mismatch_reason}</span></p>}
+          <AttemptEvidenceContext decision={d} decisions={rows} evidence={evidence}/>
           <small>Read-only saved history. Opening details does not edit or duplicate a Decision.</small>
         </div>
       </details>)}
@@ -49,4 +51,18 @@ export function PendingTradeDecisionRow({decision,current,onResume,disabled=fals
     </div>
     <button type="button" disabled={disabled||current} onClick={onResume} ><JournalIcon name={current?'closed':'reentry'}/>{current?'Current entry':'Resume original Decision'}</button>
   </div>;
+}
+
+/** Temporal proximity is deliberately not represented as a decision-evidence link. */
+function AttemptEvidenceContext({decision,decisions,evidence}:{decision:CandidateDecision;decisions:readonly CandidateDecision[];evidence?:readonly EvidenceObservation[]}){
+  if(evidence===undefined)return <p className="subtle">Zone evidence not loaded; timing unavailable.</p>;
+  if(!decision.candidate_id)return <p className="subtle">Zone identity unavailable.</p>;
+  const peers=decisions.filter(d=>d.candidate_id===decision.candidate_id&&d.decision_id!==decision.decision_id);
+  const current=decisionTimestampDisplay(decision.occurred_at);
+  const uncertain=!current.valid||peers.some(d=>!decisionTimestampDisplay(d.occurred_at).valid||Date.parse(d.occurred_at)===Date.parse(decision.occurred_at));
+  const previous=peers.filter(d=>Date.parse(d.occurred_at)<Date.parse(decision.occurred_at)).sort((a,b)=>Date.parse(b.occurred_at)-Date.parse(a.occurred_at))[0];
+  const observed=evidence.filter(e=>e.candidate_id===decision.candidate_id);
+  const classified=observed.map(e=>({e,timing:uncertain?'AMBIGUOUS':attemptEvidenceTiming(e.occurred_at,decision.occurred_at,previous?.occurred_at)}));
+  const groups=[['BETWEEN_DECISIONS',previous?'Since previous decision, before this decision':'Before first recorded decision'],['AFTER_DECISION','After this decision'],['BEFORE_PREVIOUS','Before previous decision'],['AMBIGUOUS','Timing uncertain']] as const;
+  return <div className="evidenceHistory"><h4>Observed Zone evidence — timing only</h4><p className="subtle">Time windows are not proof that an observation informed this decision. Explicit review links remain separate.</p>{observed.length===0?<p>No recorded evidence for this Zone.</p>:groups.map(([key,label])=>{const matches=classified.filter(x=>x.timing===key);return <details key={key} open={key==='BETWEEN_DECISIONS'}><summary>{label} ({matches.length})</summary>{matches.map(({e})=><div className="evidenceRow" key={e.evidence_id}><SavedDecisionTime timestamp={e.occurred_at}/><div><b>{e.evidence_label}</b><small>{e.present===true?'Present':e.present===false?'Explicitly absent':'Presence unknown'} · {e.role} · {e.direction??'Direction unknown'}{e.price!=null?' · '+e.price:''}</small>{e.note&&<span>{e.note}</span>}</div></div>)}</details>})}</div>;
 }
