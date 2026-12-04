@@ -140,8 +140,8 @@ export function FieldGuidanceSettings() {
         <label>Prompt <textarea value={prompt} maxLength={1000} disabled={busy} onChange={e => setPromptDraft(e.target.value)} /></label>
         <button type="button" disabled={busy} onClick={() => void write({ action: 'prompt', stage, text: prompt })}>{prompt.trim() ? 'Save prompt' : 'Clear prompt'}</button>
         <h3>Reminder appearance</h3>
-        <label>Text color <input type="color" value={appearance.foreground} onChange={e=>setAppearanceDraft({...appearance,foreground:e.target.value})}/></label>
-        <label>Background color <input type="color" value={appearance.background} onChange={e=>setAppearanceDraft({...appearance,background:e.target.value})}/></label>
+        <div><span>Text color </span><input aria-label="Text color" style={{display:'inline-block',width:48,cursor:'pointer'}} type="color" value={appearance.foreground} onChange={e=>setAppearanceDraft({...appearance,foreground:e.target.value})}/></div>
+        <div><span>Background color </span><input aria-label="Background color" style={{display:'inline-block',width:48,cursor:'pointer'}} type="color" value={appearance.background} onChange={e=>setAppearanceDraft({...appearance,background:e.target.value})}/></div>
         <label>Text size <select value={appearance.size} onChange={e=>setAppearanceDraft({...appearance,size:e.target.value as PromptAppearance['size']})}><option value="normal">Normal</option><option value="large">Large</option><option value="extra-large">Extra large</option></select></label>
         {validPromptAppearance(appearance)?<PromptNote prompt={prompt.trim()||'Reminder preview'} appearance={appearance}/>:<p role="alert">Choose colors with at least 4.5:1 contrast to keep the reminder readable.</p>}
         <button type="button" disabled={busy||!validPromptAppearance(appearance)} onClick={storeAppearance}>Save reminder appearance</button>
