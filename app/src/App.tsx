@@ -2211,12 +2211,12 @@ export function App(){
         
         <button className={showSettings?'activeMode':''} onClick={()=>{if(!allowCustomAdminLeave())return;setShowAnalysis(false);setShowSafety(false);setSettingsSection('APPEARANCE');setShowSettings(true);window.scrollTo(0,0)}}><JournalIcon name="settings"/>Settings</button>
         <button onClick={async()=>{if(!allowCustomEditorTransition('opening Backup'))return;setShowRoadmap(false);setShowAnalysis(false);setShowSettings(false);setShowSafety(true);window.scrollTo(0,0);await refreshSafety();}} disabled={backupBusy}><JournalIcon name="backup"/>Backup &amp; Safety</button>
-        <div className="panel" aria-label="Windows quick shortcut diagnosis" style={{padding:9,overflowWrap:'anywhere'}}>
-          <strong>Quick shortcut</strong>
+        <details className="panel" aria-label="Windows quick shortcut diagnosis" style={{padding:9,overflowWrap:'anywhere'}}>
+          <summary>Quick shortcut · Ctrl+Alt+J</summary>
           <p className="subtle">{quickShortcutReport===null?'Checking Windows registration…':quickShortcutReport.registered?'Ctrl+Alt+J: registered with Windows':'Ctrl+Alt+J: unavailable'}</p>
           {quickShortcutReport&&<p className="subtle">Detected key presses: {quickShortcutReport.trigger_count}{quickShortcutReport.error?' · '+quickShortcutReport.error:''}</p>}
           <button type="button" onClick={()=>void refreshQuickShortcutReport()}><JournalIcon name="help"/>Check shortcut status</button>
-        </div>
+        </details>
 
         {isPackageCDemo&&<button className={showRoadmap?'activeMode':''} onClick={()=>{if(!allowCustomEditorTransition('opening Feature Roadmap'))return;setShowRoadmap(true);setShowSettings(false);setShowAnalysis(false);setShowSafety(false);window.scrollTo(0,0);}}><JournalIcon name="plan"/>Feature Roadmap</button>}
         <div className="recent"><strong id="ptj-recent-heading">Recent</strong><div className="recentList" role="region" aria-labelledby="ptj-recent-heading" tabIndex={0}>{lastOpenedSessionId&&sessions.some(s=>s.session_id===lastOpenedSessionId)&&<button type="button" className="sessionLink" onClick={()=>{const previous=sessions.find(s=>s.session_id===lastOpenedSessionId);if(previous)void loadActive(previous);}}>{active?.session_id===lastOpenedSessionId?"Current session":"Resume last opened session"}<small>{sessions.find(s=>s.session_id===lastOpenedSessionId)?.session_date} · {sessions.find(s=>s.session_id===lastOpenedSessionId)?.instrument_symbol} · {lastOpenedSessionId.slice(-6)}</small></button>}{sessions.map(s=><button className={active?.session_id===s.session_id?'sessionLink activeMode':'sessionLink'} key={s.session_id} aria-current={active?.session_id===s.session_id?'true':undefined} onClick={()=>loadActive(s)}>{s.session_date} · {s.instrument_symbol}<small>{s.status} · {s.session_id.slice(-6)}{active?.session_id===s.session_id?' · OPEN NOW':lastOpenedSessionId===s.session_id?' · LAST OPENED':''}</small></button>)}</div></div>
@@ -3074,6 +3074,12 @@ function AnalyticsPanel({databasePath,selectedWeek,setSelectedWeek,reviewDraftBl
 function SafetyPanel({readiness,selfTest,selfTestBusy,onSelfTest,onRefresh}:{readiness:RuntimeReadiness;selfTest:BetaSelfTestResult|null;selfTestBusy:boolean;onSelfTest:()=>Promise<void>;onRefresh:()=>Promise<void>}){
   const [validation,setValidation]=useState('');
   const [validating,setValidating]=useState(false);
+  const [staging,setStaging]=useState(false);
+  async function prepareRecovery(){
+    if(validating||staging)return;
+    setStaging(true);setValidation('');
+    try{const selected=await open({title:'Select backup to prepare a separate recovery copy',multiple:false,filters:[{name:'Journal backup',extensions:['zip']}]});if(typeof selected!=='string')return;const path=await localApi.restoreBackupToStaging(selected);setValidation('Verified recovery copy prepared at: '+path+'. Current journal has not been replaced.');}catch(e){setValidation('Recovery preparation failed: '+String(e));}finally{setStaging(false);}
+  }
   async function validateSelectedBackup(){
     const selected=await open({title:'Select Trading Journal backup to validate (read-only)',multiple:false,filters:[{name:'Journal backup',extensions:['zip']}]});
     if(!selected||typeof selected!=='string')return;
@@ -3089,7 +3095,7 @@ function SafetyPanel({readiness,selfTest,selfTestBusy,onSelfTest,onRefresh}:{rea
     {readiness.warnings.length>0&&<ul className="safetyWarnings">{readiness.warnings.map(w=><li key={w}>{w}</li>)}</ul>}
     {selfTest&&<div className={selfTest.passed?'okBox':'warningBox'}><strong>{selfTest.passed?'Isolated beta self-test passed.':'Beta self-test failed.'}</strong><div className="selfTestSteps">{selfTest.steps.map((x,i)=><div key={`${i}-${x}`}>{x}</div>)}</div><small>Runs only in a temporary folder; it does not modify the live journal.</small></div>}
     <DemoDataTransferPanel/>
-    <div className="panel"><h3>Validate existing backup</h3><p className="subtle">Read-only integrity check. This does not replace or modify your journal. Restore is not available from this screen.</p><button disabled={validating} onClick={validateSelectedBackup}>{validating?"Validating…":"Select ZIP and validate backup"}</button>{validation&&<p role="status" aria-live="polite">{validation}</p>}</div>
+    <div className="panel"><h3>Validate existing backup</h3><p className="subtle">Read-only integrity check. This does not replace or modify your journal. You can also prepare a separate verified recovery copy without replacing the current journal.</p><button disabled={validating||staging} onClick={validateSelectedBackup}>{validating?"Validating…":"Select ZIP and validate backup"}</button> <button disabled={validating||staging} onClick={()=>void prepareRecovery()}>{staging?"Preparing…":"Prepare separate recovery copy"}</button>{validation&&<p role="status" aria-live="polite">{validation}</p>}</div>
     <details><summary><JournalIcon name="backup"/>Storage paths</summary><div className="pathList"><code>{readiness.database_path}</code><code>{readiness.attachments_path}</code><code>{readiness.backups_path}</code><code>{readiness.exports_path}</code></div></details>
   </div>;
 }
