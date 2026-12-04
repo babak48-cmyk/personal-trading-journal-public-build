@@ -1,3 +1,9 @@
+# PTJ-FINAL-WINDOWS-CONSOLIDATED-D-2026-12-04
+
+Expected installed HEAD 1996daed6d792242105116c14976c2dd5c1d1ca8. User explicitly confirms all five Analytics sections opened and displayed information: Performance, Setup & Evidence, Market & Timing, Discipline, Weekly Learning. Scoped Windows presentation PASS only; individual numerical reconciliation, changed export and safe audited correction assertions remain open. NEXT E focused export/restart/readiness; preserve all remaining NOT RUN/BLOCKED assertions, final audit, maintenance warning disposition and approved reminder UX correction. No blanket release acceptance, source change, merge, PRIVATE write or destructive operation.
+
+---
+
 # PTJ-FINAL-WINDOWS-CONSOLIDATED-B-C-2026-12-04
 
 Expected installed HEAD 1996daed6d792242105116c14976c2dd5c1d1ca8. Trade ecbad112 / Decision 5b8c6444 screenshot confirms persisted predecessor ba6b7837, independent CLOSED trade with ENTRY BUY LIMIT 1 @7305 and EXIT SELL unknown order type 1 @7305, both commission/fees 0, cost coverage 2/2, maximum actual stop exposure USD150, net/gross P&L 0 and net R 0.00. User accidentally closed only contract instead of adding; scale-in/partial exit/profitable-side stop progression NOT RUN, not a confirmed defect. Consolidated C screenshot shows independent Decision B, Execution Acceptable, Management Needs improvement, EARLY EXIT, emotion Yes/HESITATION/MANAGEMENT/intensity 5, rule broken No; user confirms draft save and completion/locked review PASS. Session switching/restart/Session Review and required custom review assertions remain open; no blanket C7 closure. NEXT D use a separate eligible existing synthetic closed trade with incomplete review for audited corrections; do not unlock or modify completed Review. Verify Analytics/export and E release readiness, preserve outstanding archive/typed-default/other subchecks. No source changes, merge, PRIVATE write or destructive action.
