@@ -10,15 +10,47 @@ export type GuidanceEdit =
   | { action: 'default'; field_id: string; value: SuggestedValue | null };
 export type { Guidance };
 
+type PromptAppearance = { foreground:string; background:string; size:'normal'|'large'|'extra-large' };
+const defaultPromptAppearance:PromptAppearance={foreground:'#8b1e16',background:'#fff3a3',size:'large'};
+const promptAppearanceKey='ptj.stagePromptAppearance.v1';
+function luminance(hex:string){
+  const channels=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(x=>x<=0.04045?x/12.92:Math.pow((x+0.055)/1.055,2.4));
+  return 0.2126*channels[0]+0.7152*channels[1]+0.0722*channels[2];
+}
+function validPromptAppearance(value:unknown):value is PromptAppearance{
+  if(!value||typeof value!=='object')return false;
+  const v=value as Partial<PromptAppearance>;
+  if(typeof v.foreground!=='string'||typeof v.background!=='string'||!/^#[0-9a-f]{6}$/i.test(v.foreground)||!/^#[0-9a-f]{6}$/i.test(v.background)||!['normal','large','extra-large'].includes(v.size??''))return false;
+  const a=luminance(v.foreground),b=luminance(v.background);
+  return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05)>=4.5;
+}
+function loadPromptAppearance():PromptAppearance{
+  try{const value:unknown=JSON.parse(window.localStorage.getItem(promptAppearanceKey)??'null');return validPromptAppearance(value)?value:defaultPromptAppearance;}catch{return defaultPromptAppearance;}
+}
+function PromptNote({prompt,appearance}:{prompt:string;appearance:PromptAppearance}){
+  if(!prompt.trim())return null;
+  return <aside aria-label="Stage reminder" style={{color:appearance.foreground,background:appearance.background,fontSize:appearance.size==='extra-large'?'1.65rem':appearance.size==='large'?'1.35rem':'1.1rem',fontWeight:700,padding:'0.8rem 1rem',borderRadius:'0.5rem',border:'2px solid currentColor',margin:'0.5rem 0',whiteSpace:'pre-wrap',overflowWrap:'anywhere',lineHeight:1.5}}>{prompt}</aside>;
+}
+
 const stages = [...CAPTURABLE_CUSTOM_FIELD_STAGES, 'evidence', 'decision'];
 const Context = createContext<{
+  promptAppearance:PromptAppearance;
+  savePromptAppearance:(value:PromptAppearance)=>void;
   guidance: Guidance | null;
   error: string;
   refresh: () => Promise<void>;
   save: (edit: GuidanceEdit) => Promise<void>;
-}>({ guidance: null, error: '', refresh: async () => {}, save: async () => {} });
+}>({ promptAppearance:defaultPromptAppearance,savePromptAppearance:()=>{},guidance: null, error: '', refresh: async () => {}, save: async () => {} });
 
 export function FieldGuidanceProvider({ children }: { children: ReactNode }) {
+  const [promptAppearance,setPromptAppearance]=useState(loadPromptAppearance);
+  function savePromptAppearance(value:PromptAppearance){
+    if(!validPromptAppearance(value))throw Error('Choose colors with at least 4.5:1 text contrast.');
+    const serialized=JSON.stringify(value);
+    window.localStorage.setItem(promptAppearanceKey,serialized);
+    if(window.localStorage.getItem(promptAppearanceKey)!==serialized)throw Error('Reminder appearance could not be verified.');
+    setPromptAppearance(value);
+  }
   const [guidance, setGuidance] = useState<Guidance | null>(null);
   const [error, setError] = useState('');
   async function refresh() {
@@ -38,18 +70,21 @@ export function FieldGuidanceProvider({ children }: { children: ReactNode }) {
     const expected = edit.action === 'prompt' ? edit.text.trim() : edit.value;
     if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('Saved guidance differs from the requested value.');
   }
-  return <Context.Provider value={{ guidance, error, refresh, save }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ promptAppearance,savePromptAppearance,guidance, error, refresh, save }}>{children}</Context.Provider>;
 }
 
 export function useFieldGuidance() { return useContext(Context).guidance; }
 
 export function StagePrompt({ stage }: { stage: string }) {
-  const prompt = useFieldGuidance()?.prompts[stage];
-  return prompt ? <p className="requirementGroup" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{prompt}</p> : null;
+  const {guidance,promptAppearance}=useContext(Context);
+  return <PromptNote prompt={guidance?.prompts[stage]??''} appearance={promptAppearance}/>;
 }
 
 export function FieldGuidanceSettings() {
-  const { guidance, error, refresh, save } = useContext(Context);
+  const { guidance, error, refresh, save,promptAppearance,savePromptAppearance } = useContext(Context);
+  const [appearanceDraft,setAppearanceDraft]=useState<PromptAppearance|null>(null);
+  const appearance=appearanceDraft??promptAppearance;
+  function storeAppearance(){try{savePromptAppearance(appearance);setAppearanceDraft(null);setFailed(false);setNotice('Reminder appearance saved and verified.');}catch(e){setFailed(true);setNotice(String(e));}}
   const [open, setOpen] = useState(false);
   const [stage, setStage] = useState('session');
   const [fields, setFields] = useState<CustomFieldDefinition[]>([]);
@@ -104,6 +139,13 @@ export function FieldGuidanceSettings() {
         </select></label>
         <label>Prompt <textarea value={prompt} maxLength={1000} disabled={busy} onChange={e => setPromptDraft(e.target.value)} /></label>
         <button type="button" disabled={busy} onClick={() => void write({ action: 'prompt', stage, text: prompt })}>{prompt.trim() ? 'Save prompt' : 'Clear prompt'}</button>
+        <h3>Reminder appearance</h3>
+        <label>Text color <input type="color" value={appearance.foreground} onChange={e=>setAppearanceDraft({...appearance,foreground:e.target.value})}/></label>
+        <label>Background color <input type="color" value={appearance.background} onChange={e=>setAppearanceDraft({...appearance,background:e.target.value})}/></label>
+        <label>Text size <select value={appearance.size} onChange={e=>setAppearanceDraft({...appearance,size:e.target.value as PromptAppearance['size']})}><option value="normal">Normal</option><option value="large">Large</option><option value="extra-large">Extra large</option></select></label>
+        {validPromptAppearance(appearance)?<PromptNote prompt={prompt.trim()||'Reminder preview'} appearance={appearance}/>:<p role="alert">Choose colors with at least 4.5:1 contrast to keep the reminder readable.</p>}
+        <button type="button" disabled={busy||!validPromptAppearance(appearance)} onClick={storeAppearance}>Save reminder appearance</button>
+        <button type="button" onClick={()=>setAppearanceDraft({...defaultPromptAppearance})}>Reset preview to defaults</button>
       </div>
       <div className="requirementGroup">
         <h3>Custom field defaults</h3>
