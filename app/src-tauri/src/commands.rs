@@ -113,6 +113,27 @@ pub fn current_custom_field_typed_value(app:AppHandle,owner_stage:String,owner_i
     let conn=open_custom_fields_readonly(&app)?;
     crate::custom_fields::read_current_typed_value(&conn,&owner_stage,&owner_id,&field_id)
 }
+#[tauri::command]
+pub fn list_custom_field_typed_history(app:AppHandle,owner_stage:String,owner_id:String,field_id:String)->Result<Vec<crate::custom_fields::HistoricalTypedValue>,AppError>{
+    let conn=open_custom_fields_readonly(&app)?;
+    crate::custom_fields::read_typed_history(&conn,&owner_stage,&owner_id,&field_id)
+}
+#[tauri::command]
+pub fn analyze_custom_trade_field(app:AppHandle,filter:JournalFilterInput,field_id:String)->Result<crate::custom_analytics::CustomTradeAnalysis,AppError>{
+    let mut conn=open_custom_fields_readonly(&app)?;
+    let tx=conn.transaction()?;
+    let result=crate::custom_analytics::analyze(&tx,filter,&field_id)?;
+    tx.commit()?;
+    Ok(result)
+}
+#[tauri::command]
+pub fn analyze_custom_decision_field(app:AppHandle,filter:JournalFilterInput,field_id:String)->Result<crate::custom_analytics::CustomDecisionAnalysis,AppError>{
+    let mut conn=open_custom_fields_readonly(&app)?;
+    let tx=conn.transaction()?;
+    let result=crate::custom_analytics::analyze_decisions(&tx,filter,&field_id)?;
+    tx.commit()?;
+    Ok(result)
+}
 #[derive(Serialize)]
 pub struct DatabaseHealth {
     schema_version: u32,
@@ -281,6 +302,20 @@ pub fn save_field_text_preferences(app: AppHandle, json: String) -> Result<(), A
         return Err(AppError::Validation(
             "field requirement settings must contain at most 200 non-empty field IDs with boolean values".into()
         ));
+    }
+    Ok(())
+}
+
+// Scope these checks to explicit capture operations, never historical reads or unrelated saves.
+fn ensure_capture_requirements(conn: &rusqlite::Connection, fields: &[(&str, Option<&str>)]) -> Result<(), AppError> {
+    let json = db::setting(conn, "field_requirement_overrides_v1")?.unwrap_or_else(|| "{}".into());
+    validate_field_requirement_overrides_json(&json)?;
+    let map: serde_json::Value = serde_json::from_str(&json)?;
+    for (id, value) in fields {
+        if map.get(*id).and_then(|v| v.as_bool()) == Some(true)
+            && value.is_none_or(|v| v.trim().is_empty()) {
+            return Err(AppError::Validation(format!("Complete required field: {id}")));
+        }
     }
     Ok(())
 }
@@ -584,10 +619,10 @@ pub fn list_plan_timeline(app: AppHandle, session_id: String) -> Result<Vec<Time
 }
 
 #[tauri::command]
-pub fn list_evidence_types(app: AppHandle) -> Result<Vec<EvidenceTypeDto>, AppError> {
+pub fn list_evidence_types(app: AppHandle, include_inactive: Option<bool>) -> Result<Vec<EvidenceTypeDto>, AppError> {
     let paths = AppPaths::from_app(&app)?;
     let conn = db::open_database(&paths.database())?;
-    repository::list_evidence_types(&conn)
+    repository::query_evidence_types(&conn, include_inactive.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -701,11 +736,11 @@ pub fn preview_fill_correction(app:AppHandle,input:crate::fill_corrections::Fill
 }
 
 #[tauri::command]
-pub fn record_fill_correction(app:AppHandle,input:crate::fill_corrections::FillCorrectionRequest)
+pub fn record_fill_correction(app:AppHandle,input:crate::fill_corrections::FillCorrectionRequest,expected_revision:i64)
     ->Result<crate::fill_corrections::FillCorrectionReceipt,AppError>{
     let paths=AppPaths::from_app(&app)?;
     let mut conn=db::open_database(&paths.database())?;
-    crate::fill_corrections::record_fill_correction(&mut conn,input)
+    crate::fill_corrections::record_fill_correction(&mut conn,input,expected_revision)
 }
 
 /// Header-only, user-selected CSV introspection. No journal writes and no
@@ -839,6 +874,13 @@ pub fn get_session_review(app: AppHandle, session_id: String) -> Result<Option<S
 
 
 #[tauri::command]
+pub fn list_journal_filter_catalog(app: AppHandle) -> Result<Vec<repository::JournalFilterCatalogRow>, AppError> {
+    let paths = AppPaths::from_app(&app)?;
+    let conn = db::open_database(&paths.database())?;
+    repository::list_journal_filter_catalog(&conn)
+}
+
+#[tauri::command]
 pub fn list_journal_trades(app: AppHandle, filter: JournalFilterInput) -> Result<Vec<JournalTradeRowDto>, AppError> {
     let paths = AppPaths::from_app(&app)?;
     let conn = db::open_database(&paths.database())?;
@@ -852,6 +894,17 @@ pub fn list_decision_only_analytics(app: AppHandle, filter: JournalFilterInput) 
     repository::list_decision_only_analytics(&conn,filter)
 }
 
+#[tauri::command]
+pub fn list_decision_reviews(app:AppHandle,decision_id:String)->Result<Vec<crate::decision_reviews::DecisionReviewEvent>,AppError>{
+ let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;
+ crate::decision_reviews::list(&conn,&decision_id)
+}
+#[tauri::command]
+pub fn save_decision_review(app:AppHandle,input:crate::decision_reviews::SaveDecisionReviewInput)->Result<crate::decision_reviews::DecisionReviewEvent,AppError>{
+ let paths=AppPaths::from_app(&app)?;let mut conn=db::open_database(&paths.database())?;
+ ensure_capture_requirements(&conn,&[("independent.context",input.observed_context.as_deref())])?;
+ crate::decision_reviews::save(&mut conn,input)
+}
 #[tauri::command]
 pub fn list_decision_reason_analytics(app: AppHandle, filter: JournalFilterInput) -> Result<Vec<DecisionReasonAnalyticsDto>, AppError> {
     let paths=AppPaths::from_app(&app)?;
@@ -932,6 +985,13 @@ pub fn export_journal_csv(app: AppHandle, filter: JournalFilterInput) -> Result<
 }
 
 #[tauri::command]
+pub fn export_journal_decisions_csv(app: AppHandle, filter: JournalFilterInput) -> Result<exports::ExportResult, AppError> {
+    let paths = AppPaths::from_app(&app)?;
+    let conn = db::open_database(&paths.database())?;
+    exports::export_decision_csv(&conn, &paths, filter)
+}
+
+#[tauri::command]
 pub fn open_export_folder(app: AppHandle) -> Result<(), AppError> {
     // Only the application-owned export directory may be opened; no caller-supplied path.
     let paths = AppPaths::from_app(&app)?;
@@ -952,6 +1012,22 @@ pub fn open_export_folder(app: AppHandle) -> Result<(), AppError> {
 #[cfg(test)]
 mod field_requirement_override_guard_tests {
     use super::validate_field_requirement_overrides_json as valid;
+
+    #[test]
+    fn scoped_capture_requirements_preserve_unknown_and_unrelated_operations() {
+        let conn=rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)").unwrap();
+        let check=|fields:&[(&str,Option<&str>)]|super::ensure_capture_requirements(&conn,fields);
+        assert!(check(&[("context.structure",None)]).is_ok());
+        super::store_field_requirement_overrides(&conn,r#"{"context.structure":true,"weekly.note":true,"independent.context":true,"context.note":false}"#).unwrap();
+        assert!(check(&[("context.structure",None)]).is_err());
+        assert!(check(&[("context.structure",Some("UNKNOWN")),("context.note",None)]).is_ok());
+        assert!(check(&[("weekly.note",Some("  "))]).is_err());
+        assert!(check(&[("weekly.note",Some("Reviewed"))]).is_ok());
+        assert!(check(&[("independent.context",None)]).is_err());
+        assert!(check(&[("independent.context",Some("Observed rejection"))]).is_ok());
+        assert!(check(&[]).is_ok());
+    }
 
     #[test]
     fn valid_optional_and_user_required_map_passes() {
@@ -981,6 +1057,28 @@ mod field_requirement_override_guard_tests {
     }
 
     #[test]
+    fn required_optional_switch_applies_to_next_capture_without_rewriting_history() {
+        let conn=rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        conn.execute_batch("INSERT INTO workspaces(workspace_id,name,created_at) VALUES('toggle-w','Synthetic','now'); INSERT INTO instruments(instrument_id,workspace_id,symbol,tick_size,point_value) VALUES('toggle-i','toggle-w','ES',0.25,50); INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at) VALUES('toggle-s','toggle-w','toggle-i','2026-11-23','DEMO','now','DRAFT','now','now');").unwrap();
+        conn.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,note) VALUES('toggle-old','toggle-s','2026-11-23T07:00:00Z','2026-11-23T07:01:00Z',NULL,'Historical observation')",[]).unwrap();
+        let before=serde_json::to_value(crate::market_context::list(&conn,"toggle-s").unwrap()).unwrap();
+        let check=|value|super::ensure_capture_requirements(&conn,&[("context.structure",value)]);
+        super::store_field_requirement_overrides(&conn,r#"{"context.structure":false}"#).unwrap();
+        assert!(check(None).is_ok());
+        super::store_field_requirement_overrides(&conn,r#"{"context.structure":true}"#).unwrap();
+        assert!(check(None).is_err());
+        assert!(check(Some("   ")).is_err());
+        assert!(check(Some("UNKNOWN")).is_ok());
+        assert!(super::ensure_capture_requirements(&conn,&[("context.note",None)]).is_ok());
+        super::store_field_requirement_overrides(&conn,r#"{"context.structure":false}"#).unwrap();
+        assert!(check(None).is_ok());
+        assert!(check(Some("")).is_ok());
+        assert_eq!(serde_json::to_value(crate::market_context::list(&conn,"toggle-s").unwrap()).unwrap(),before);
+        assert_eq!(crate::db::integrity_check(&conn).unwrap(),"ok");
+    }
+
+    #[test]
     fn malformed_requirement_maps_are_rejected_before_persistence() {
         for input in [
             "null", "[]", "true", r#"{"plan.mainScenario":"true"}"#,
@@ -1006,10 +1104,19 @@ pub fn list_weekly_actions(app:AppHandle,week_start:String,filter_snapshot_json:
 }
 
 #[tauri::command]
+pub fn list_weekly_history(app:AppHandle,week_start:String)
+  ->Result<Vec<crate::weekly_actions::WeeklyActionEvent>,AppError>{
+    let paths=AppPaths::from_app(&app)?;
+    let conn=db::open_database(&paths.database())?;
+    crate::weekly_actions::list_weekly_history(&conn,&week_start)
+}
+
+#[tauri::command]
 pub fn save_weekly_action(app:AppHandle,input:crate::weekly_actions::SaveWeeklyActionInput)
   ->Result<crate::weekly_actions::WeeklyActionEvent,AppError>{
     let paths=AppPaths::from_app(&app)?;
     let mut conn=db::open_database(&paths.database())?;
+    ensure_capture_requirements(&conn,&[("weekly.note",input.note.as_deref())])?;
     crate::weekly_actions::save_weekly_action(&mut conn,input)
 }
 
@@ -1042,6 +1149,27 @@ pub fn list_trade_source_type_corrections(app:AppHandle,trade_id:String)
     crate::source_type_corrections::list_source_corrections_for_trade(&conn,&trade_id)
 }
 
+#[tauri::command]
+pub fn preview_source_price_correction(app:AppHandle,input:crate::source_price_corrections::SourcePriceCorrectionRequest)
+ ->Result<crate::source_price_corrections::SourcePriceCorrectionPreview,AppError>{
+ let paths=AppPaths::from_app(&app)?;
+ let conn=db::open_database(&paths.database())?;
+ crate::source_price_corrections::preview(&conn,&input)
+}
+#[tauri::command]
+pub fn record_source_price_correction(app:AppHandle,input:crate::source_price_corrections::SourcePriceCorrectionRequest)
+ ->Result<crate::source_price_corrections::SourcePriceCorrectionEvent,AppError>{
+ let paths=AppPaths::from_app(&app)?;
+ let mut conn=db::open_database(&paths.database())?;
+ crate::source_price_corrections::record(&mut conn,input)
+}
+#[tauri::command]
+pub fn list_trade_source_price_corrections(app:AppHandle,trade_id:String)
+ ->Result<Vec<crate::source_price_corrections::SourcePriceCorrectionEvent>,AppError>{
+ let paths=AppPaths::from_app(&app)?;
+ let conn=db::open_database(&paths.database())?;
+ crate::source_price_corrections::list_for_trade(&conn,&trade_id)
+}
 #[tauri::command]
 pub fn preview_initial_risk_correction(app:AppHandle,input:crate::initial_risk_corrections::InitialRiskCorrectionRequest)
  ->Result<crate::initial_risk_corrections::InitialRiskCorrectionPreview,AppError>{
@@ -1085,9 +1213,47 @@ pub fn preview_package_c_demo_import(app:AppHandle,backup_path:String)
 }
 
 #[tauri::command]
-pub fn import_package_b_demo_backup(app:AppHandle,backup_path:String,expected_database_sha256:String)
+pub fn import_package_b_demo_backup(app:AppHandle,backup_path:String,expected_archive_sha256:String)
  ->Result<restore::RestoreResult,AppError>{
     require_isolated_package_c_demo(&app)?;
     let paths=AppPaths::from_app(&app)?;
-    crate::demo_transfer::import_into_empty(&paths,&PathBuf::from(backup_path),&expected_database_sha256)
+    crate::demo_transfer::import_into_empty(&paths,&PathBuf::from(backup_path),&expected_archive_sha256)
+}
+
+#[tauri::command]
+pub fn list_market_context(app:AppHandle,session_id:String)->Result<Vec<crate::market_context::ContextEvent>,AppError>{let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;crate::market_context::list(&conn,&session_id)}
+#[tauri::command]
+pub fn save_market_context(app:AppHandle,input:crate::market_context::ContextInput)->Result<crate::market_context::ContextEvent,AppError>{let paths=AppPaths::from_app(&app)?;let mut conn=db::open_database(&paths.database())?;ensure_capture_requirements(&conn,&[("context.structure",input.structure.as_deref()),("context.volatility",input.volatility.as_deref()),("context.phase",input.phase.as_deref()),("context.news",input.news.as_deref()),("context.note",input.note.as_deref())])?;crate::market_context::save(&mut conn,input)}
+
+#[tauri::command]
+pub fn list_market_context_options(app:AppHandle)->Result<Vec<crate::market_context::ContextOption>,AppError>{let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;crate::market_context::options(&conn)}
+#[tauri::command]
+pub fn add_market_context_option(app:AppHandle,dimension:String,label:String)->Result<crate::market_context::ContextOption,AppError>{let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;crate::market_context::add_option(&conn,&dimension,&label)}
+#[tauri::command]
+pub fn set_market_context_option_active(app:AppHandle,dimension:String,key:String,active:bool)->Result<(),AppError>{let paths=AppPaths::from_app(&app)?;let conn=db::open_database(&paths.database())?;crate::market_context::set_option_active(&conn,&dimension,&key,active)}
+
+#[tauri::command]
+pub fn list_standard_options(app: AppHandle, catalog: crate::standard_options::Catalog)
+    -> Result<Vec<crate::standard_options::StandardOption>, AppError>
+{
+    let conn = open_custom_fields_write(&app)?;
+    crate::standard_options::list(&conn, catalog)
+}
+
+#[tauri::command]
+pub fn edit_standard_option(app: AppHandle, catalog: crate::standard_options::Catalog, edit: crate::standard_options::Edit)
+    -> Result<Vec<crate::standard_options::StandardOption>, AppError>
+{
+    let mut conn = open_custom_fields_write(&app)?;
+    crate::standard_options::edit(&mut conn, catalog, edit)
+}
+
+#[tauri::command]
+pub fn get_field_guidance(app: AppHandle) -> Result<crate::field_guidance::Guidance, AppError> {
+    crate::field_guidance::get(&open_custom_fields_readonly(&app)?)
+}
+
+#[tauri::command]
+pub fn save_field_guidance(app: AppHandle, edit: crate::field_guidance::Edit) -> Result<crate::field_guidance::Guidance, AppError> {
+    crate::field_guidance::save(&mut open_custom_fields_write(&app)?, edit)
 }

@@ -309,10 +309,14 @@ fn validate_correction(
     if open>1e-9 {
         return Err(AppError::Validation("persisted CLOSED trade does not have a flat position".into()));
     }
-    let initial_risk:Option<f64>=conn.query_row(
-        "SELECT risk_dollars FROM risk_snapshots WHERE trade_id=?1 AND snapshot_type='INITIAL'
+    let initial_snapshot:Option<(String,Option<f64>)>=conn.query_row(
+        "SELECT risk_snapshot_id,risk_dollars FROM risk_snapshots WHERE trade_id=?1 AND snapshot_type='INITIAL'
           ORDER BY occurred_at,rowid LIMIT 1",
-        [&trade_id],|r|r.get(0)).optional()?;
+        [&trade_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    let initial_risk=match initial_snapshot {
+        Some((id,original))=>crate::initial_risk_corrections::effective_initial_risk(conn,&id,original)?.0,
+        None=>None,
+    };
     let before=impact(&existing,&direction,point_value,initial_risk)?;
     let mut proposed=existing;
     let target=proposed.iter_mut().find(|f|f.execution_id==req.execution_id)
@@ -345,10 +349,13 @@ pub fn preview_fill_correction(
 
 /// Not exposed as a Tauri command until audit UI, exports and backup gates pass.
 pub fn record_fill_correction(
- conn:&mut Connection, request:FillCorrectionRequest
+ conn:&mut Connection, request:FillCorrectionRequest, expected_revision:i64
 )->Result<FillCorrectionReceipt,AppError>{
-    let tx=conn.transaction()?;
+    let tx=conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let checked=validate_correction(&tx,&request)?;
+    if expected_revision!=checked.revision {
+        return Err(AppError::Validation("stale correction revision: review and confirm a new preview".into()));
+    }
     let id=Uuid::new_v4().to_string();let at=Utc::now().to_rfc3339();
     tx.execute(
       "INSERT INTO fill_correction_events(
@@ -399,7 +406,7 @@ mod tests{
             expected_effective:Some(2348.0),replacement:Some(2347.9),
             reason:"GC synthetic historical fill correction".into(),
         };
-        record_fill_correction(&mut conn,input).unwrap();
+        record_fill_correction(&mut conn,input,0).unwrap();
         assert_eq!(verify_all_correction_chains(&conn).unwrap(),1);
         drop(conn);
         let archive=backup::create_backup(&paths).unwrap();
@@ -407,7 +414,7 @@ mod tests{
         assert_eq!(info.schema_version,db::CURRENT_SCHEMA_VERSION);
         let staged=restore::restore_to_staging(&paths,&archive).unwrap();
         let restored=rusqlite::Connection::open(staged.join("database.sqlite")).unwrap();
-        assert_eq!(db::schema_version(&restored).unwrap(),14);
+        assert_eq!(db::schema_version(&restored).unwrap(),db::CURRENT_SCHEMA_VERSION);
         assert_eq!(verify_all_correction_chains(&restored).unwrap(),1);
         let original:f64=restored.query_row("SELECT price FROM execution_fills WHERE execution_id='exit'",
             [],|r|r.get(0)).unwrap();
@@ -438,14 +445,14 @@ mod tests{
         let mut db=Connection::open_in_memory().unwrap();
         db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
         db::migrate(&db).unwrap();
-        assert_eq!(db::schema_version(&db).unwrap(),14);
+        assert_eq!(db::schema_version(&db).unwrap(),db::CURRENT_SCHEMA_VERSION);
         db::migrate(&db).unwrap();
-        assert_eq!(db::schema_version(&db).unwrap(),14);
+        assert_eq!(db::schema_version(&db).unwrap(),db::CURRENT_SCHEMA_VERSION);
         db.execute_batch("
           INSERT INTO workspaces(workspace_id,name,created_at) VALUES('w','test','2026-11-15');
           INSERT INTO instruments(instrument_id,workspace_id,symbol,tick_size,point_value) VALUES('i','w','ES',0.25,50);
-          INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at)
-            VALUES('s','w','i','2026-11-15','DEMO','now','ACTIVE','now','now');
+          INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at,instrument_currency_snapshot)
+            VALUES('s','w','i','2026-11-15','DEMO','now','ACTIVE','now','now','USD');
           INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction)
             VALUES('d','s','now','TRADE','LONG');
           INSERT INTO trades(trade_id,decision_id,session_id,direction,status)
@@ -467,10 +474,10 @@ mod tests{
         assert!(predicted.explicit_confirmation_required);
         let audit_before:i64=db.query_row("SELECT COUNT(*) FROM fill_correction_events",[],|r|r.get(0)).unwrap();
         assert_eq!(audit_before,0,"Preview must never write audit events");
-        let first=record_fill_correction(&mut db,make(Some(5004.0),Some(5005.0))).unwrap();
+        let first=record_fill_correction(&mut db,make(Some(5004.0),Some(5005.0)),0).unwrap();
         assert_eq!(first.revision,1);
-        assert!(record_fill_correction(&mut db,make(Some(5004.0),Some(5006.0))).is_err());
-        let second=record_fill_correction(&mut db,make(Some(5005.0),Some(5004.25))).unwrap();
+        assert!(record_fill_correction(&mut db,make(Some(5004.0),Some(5006.0)),0).is_err());
+        let second=record_fill_correction(&mut db,make(Some(5005.0),Some(5004.25)),1).unwrap();
         assert_eq!(second.revision,2);
         let history=list_fill_correction_history(&db,"e2").unwrap();
         assert_eq!(history.len(),2);
@@ -488,7 +495,7 @@ mod tests{
             [&second.correction_id]).is_err());
         assert!(record_fill_correction(&mut db,FillCorrectionRequest{
             execution_id:"e3".into(),field:FillField::Quantity,expected_effective:Some(1.0),
-            replacement:Some(2.0),reason:"Invalid oversized exit".into()}).is_err());
+            replacement:Some(2.0),reason:"Invalid oversized exit".into()},0).is_err());
         let count:i64=db.query_row("SELECT COUNT(*) FROM fill_correction_events",[],|r|r.get(0)).unwrap();
         assert_eq!(count,2);
         // Every consumer of the repository TradeDetail must see the current
@@ -502,7 +509,7 @@ mod tests{
             execution_id:"e2".into(),field:FillField::Fees,
             expected_effective:Some(0.5),replacement:None,
             reason:"Invoice does not substantiate original fee".into(),
-        }).unwrap();
+        },0).unwrap();
         let uncertain=crate::repository::get_trade_detail(&db,"t").unwrap();
         assert_eq!(uncertain.metrics.gross_realized_pnl,Some(612.5));
         assert_eq!(uncertain.metrics.net_realized_pnl,None);
@@ -511,18 +518,20 @@ mod tests{
             execution_id:"e2".into(),field:FillField::Fees,
             expected_effective:None,replacement:Some(0.5),
             reason:"Confirmed precise amount against execution statement".into(),
-        }).unwrap();
+        },1).unwrap();
         assert_eq!(crate::repository::get_trade_detail(&db,"t").unwrap().metrics.net_realized_pnl,Some(605.0));
+        // Even when a corrected value returns to its original number, an old preview is stale.
+        let stale=FillCorrectionRequest{execution_id:"e2".into(),field:FillField::Fees,expected_effective:Some(0.5),replacement:Some(0.75),reason:"Stale confirmed fee preview".into()};
+        assert!(record_fill_correction(&mut db,stale,0).is_err());
+        assert_eq!(list_fill_correction_history(&db,"e2").unwrap().len(),4);
         // Package C #9: the existing analytics aggregation consumes
         // trade_metrics, so corrected net flows through with honest R count.
         let analytics=crate::repository::get_analytics_summary(&db,
-            crate::repository::JournalFilterInput{
-                date_from:None,date_to:None,instrument_symbol:None,direction:None,
-                decision_quality:None,rule_status:None,level_source_type_id:None,
-                evidence_type_id:None,evidence_timing:None,
-            }).unwrap();
+            crate::repository::JournalFilterInput::default()).unwrap();
         assert_eq!(analytics.trade_count,1);
         assert_eq!(analytics.net_pnl,Some(605.0));
+        assert_eq!(analytics.pnl_currency.as_deref(),Some("USD"));
+        assert_eq!(analytics.pnl_currency_status,"SINGLE_CURRENCY");
         assert_eq!(analytics.eligible_r_count,0);
         assert_eq!(analytics.net_r,None);
         assert!(analytics.small_sample);
@@ -534,11 +543,7 @@ mod tests{
             backups:root.join("backups"),exports:root.join("exports"),
             logs:root.join("logs"),root:root.clone(),
         };
-        let mk_filter=||crate::repository::JournalFilterInput{
-            date_from:None,date_to:None,instrument_symbol:None,direction:None,
-            decision_quality:None,rule_status:None,level_source_type_id:None,
-            evidence_type_id:None,evidence_timing:None,
-        };
+        let mk_filter=||crate::repository::JournalFilterInput::default();
         let csv=crate::exports::export_csv(&db,&paths,mk_filter()).unwrap();
         let csv_text=std::fs::read_to_string(&csv.path).unwrap();
         assert!(csv_text.contains("net_pnl_effective"));
@@ -551,6 +556,10 @@ mod tests{
         assert!(html_text.contains("605.00"));
         assert!(html_text.contains("5004.25"));
         assert!(html_text.contains(&second.correction_id));
+        assert!(html_text.contains("Prior correction ID"));
+        assert!(html_text.contains("First revision"));
+        assert!(html_text.contains(&format!("<td>{}</td><td>{}</td>",second.correction_id,first.correction_id)));
+        assert!(csv_text.contains("expected_prior_correction_id"));
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(db::integrity_check(&db).unwrap(),"ok");
         assert_eq!(db::foreign_key_violation_count(&db).unwrap(),0);

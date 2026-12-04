@@ -36,7 +36,9 @@ export function completedReviewReadOnlyRows(
       value: ruleCheck.violated_rule_version_ids.length
         ? ruleCheck.violated_rule_version_ids.map(id => {
             const rule = rules.find(item => item.rule_version_id === id);
-            return rule ? `${rule.label} (${rule.version_label})` : `Rule version ${id}`;
+            const recorded = ruleCheck.violated_rule_labels?.[id];
+            return recorded ? `${recorded} (${ruleCheck.violated_rule_versions?.[id] ?? rule?.version_label ?? 'version ' + id})`
+              : rule ? `${rule.label} (${rule.version_label})` : `Rule version ${id}`;
           }).join(', ')
         : 'Not recorded',
     });
@@ -45,7 +47,7 @@ export function completedReviewReadOnlyRows(
   rows.push({
     label: 'Mistakes',
     value: review.mistake_type_ids.length
-      ? review.mistake_type_ids.map(id => mistakes.find(item => item.mistake_type_id === id)?.label ?? `Mistake ${id}`).join(', ')
+      ? review.mistake_type_ids.map(id => review.mistake_labels?.[id] ?? mistakes.find(item => item.mistake_type_id === id)?.label ?? `Mistake ${id}`).join(', ')
       : 'None recorded',
   });
   rows.push(

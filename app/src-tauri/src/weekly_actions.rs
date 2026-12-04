@@ -46,19 +46,54 @@ fn validate_filter(json:&str)->Result<(),AppError>{
     }
     Ok(())
 }
-fn load_actions(conn:&Connection,week:&str,filter:&str)->Result<Vec<WeeklyActionEvent>,AppError>{
+// Match only representations proven equivalent by JournalFilterInput and list_journal_trades.
+// Empty strings are NOT null in the actual SQL/filter predicates; unknown keys
+// are deliberately retained to avoid collapsing future scope dimensions.
+fn comparable_filter(json:&str)->Result<serde_json::Value,AppError>{
+    validate_filter(json)?;
+    let mut parsed:serde_json::Value=serde_json::from_str(json)?;
+    let obj=parsed.as_object_mut().unwrap();
+    for key in ["date_from","date_to","instrument_symbol","direction","decision_quality",
+                "rule_status","level_source_type_id","evidence_type_id","evidence_timing","session_id","setup_version_id","setup_attribution","mistake_type_id","context_structure","context_volatility","context_phase","context_news","decision_hour","session_trade_number","evidence_presence"]{
+        if obj.get(key).is_some_and(|v|v.is_null()){obj.remove(key);}
+    }
+    // An explicit default ANY_RECORDED has the same effect as no timing value.
+    // Preserve AT_DECISION, including when evidence_type_id is not set, as a
+    // conservative distinction of the user's saved filter intent.
+    if obj.get("evidence_timing").and_then(|v|v.as_str())==Some("ANY_RECORDED"){
+        obj.remove("evidence_timing");
+    }
+    Ok(parsed)
+}
+fn load_week(conn:&Connection,week:&str)->Result<Vec<WeeklyActionEvent>,AppError>{
+    // JSON key order and insignificant whitespace must not create a SECOND
+    // "one weekly improvement" commitment for the same analytic filter.
+    // Preserve each original filter_snapshot_json byte-for-byte for history.
     let mut stmt=conn.prepare(
       "SELECT action_event_id,week_start,filter_snapshot_json,action_text,event_kind,
               note,based_on_event_id,recorded_at_utc,actor
        FROM weekly_learning_action_events
-       WHERE week_start=?1 AND filter_snapshot_json=?2
-       ORDER BY rowid ASC")?;
-    let rows=stmt.query_map(params![week,filter],|r|Ok(WeeklyActionEvent{
+       WHERE week_start=?1 ORDER BY rowid ASC")?;
+    let rows=stmt.query_map([week],|r|Ok(WeeklyActionEvent{
         action_event_id:r.get(0)?,week_start:r.get(1)?,filter_snapshot_json:r.get(2)?,
         action_text:r.get(3)?,event_kind:r.get(4)?,note:r.get(5)?,
         based_on_event_id:r.get(6)?,recorded_at_utc:r.get(7)?,actor:r.get(8)?
     }))?.collect::<Result<Vec<_>,_>>()?;
+    for row in &rows{validate_filter(&row.filter_snapshot_json)?;}
     Ok(rows)
+}
+fn load_actions(conn:&Connection,week:&str,filter:&str)->Result<Vec<WeeklyActionEvent>,AppError>{
+    let wanted=comparable_filter(filter)?;
+    let mut related=Vec::new();
+    for row in load_week(conn,week)?{
+        if comparable_filter(&row.filter_snapshot_json)?==wanted{related.push(row);}
+    }
+    Ok(related)
+}
+/// Read-only discovery: all original events in the selected week, preserving scope.
+pub fn list_weekly_history(conn:&Connection,week:&str)->Result<Vec<WeeklyActionEvent>,AppError>{
+    validate_week(week)?;
+    load_week(conn,week)
 }
 pub fn list_weekly_actions(conn:&Connection,week_start:&str,filter_snapshot_json:&str)
  ->Result<Vec<WeeklyActionEvent>,AppError>{
@@ -87,6 +122,11 @@ pub fn save_weekly_action(conn:&mut Connection,input:SaveWeeklyActionInput)
         return Err(AppError::Validation("a weekly action is already saved for these exact filters; review history instead".into()));
     }
     if input.event_kind=="FOLLOW_UP"{
+        // Historical duplicates can become visible after scope normalization.
+        // Preserve both; never attach a new event to an ambiguous commitment.
+        if existing.iter().filter(|a|a.event_kind=="COMMITMENT").count()!=1{
+            return Err(AppError::Validation("weekly commitment history is missing or ambiguous; no follow-up written".into()));
+        }
         let linked=input.based_on_event_id.as_ref().unwrap();
         if !existing.iter().any(|event|
           event.event_kind=="COMMITMENT"&&event.action_event_id==*linked){
@@ -120,7 +160,7 @@ mod tests {
         let mut c=Connection::open_in_memory().unwrap();
         c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
         db::migrate(&c).unwrap();
-        assert_eq!(db::schema_version(&c).unwrap(),14);
+        assert_eq!(db::schema_version(&c).unwrap(),db::CURRENT_SCHEMA_VERSION);
         let request=SaveWeeklyActionInput{
             week_start:"2026-11-23".into(),filter_snapshot_json:"{}".into(),
             action_text:"Follow the pre-entry risk rule".into(),
@@ -142,6 +182,89 @@ mod tests {
         assert_eq!(rows[1].based_on_event_id,Some(first.action_event_id));
         assert_eq!(db::integrity_check(&c).unwrap(),"ok");
         assert_eq!(db::foreign_key_violation_count(&c).unwrap(),0);
+    }
+    #[test]
+    fn semantically_equal_filter_json_cannot_create_two_commitments_or_hide_followups(){
+        let mut c=Connection::open_in_memory().unwrap();db::migrate(&c).unwrap();
+        let first=SaveWeeklyActionInput{
+          week_start:"2026-11-23".into(),
+          filter_snapshot_json:r#"{"instrument_symbol":"ES","date_from":"2026-11-16"}"#.into(),
+          action_text:"One concrete improvement".into(),event_kind:"COMMITMENT".into(),
+          note:None,based_on_event_id:None
+        };
+        let saved=save_weekly_action(&mut c,first.clone()).unwrap();
+        let reorder=r#"{ "date_from": "2026-11-16", "instrument_symbol":"ES" }"#;
+        let duplicate=SaveWeeklyActionInput{filter_snapshot_json:reorder.into(),..first.clone()};
+        assert!(save_weekly_action(&mut c,duplicate).is_err(),
+          "key order/whitespace must not bypass one commitment per filter/week");
+        let rows=list_weekly_actions(&c,"2026-11-23",reorder).unwrap();
+        assert_eq!(rows.len(),1);
+        assert_eq!(rows[0].action_event_id,saved.action_event_id);
+        assert_eq!(rows[0].filter_snapshot_json,first.filter_snapshot_json,
+          "historical JSON snapshot must never be silently rewritten");
+        let followup=SaveWeeklyActionInput{
+          filter_snapshot_json:reorder.into(),
+          action_text:"Review original weekly commitment".into(),event_kind:"FOLLOW_UP".into(),
+          based_on_event_id:Some(saved.action_event_id),..first.clone()
+        };
+        save_weekly_action(&mut c,followup).unwrap();
+        assert_eq!(list_weekly_actions(&c,"2026-11-23",&first.filter_snapshot_json).unwrap().len(),2);
+        let separate=SaveWeeklyActionInput{
+          filter_snapshot_json:r#"{"date_from":"2026-11-16","instrument_symbol":"GC"}"#.into(),
+          ..first
+        };
+        save_weekly_action(&mut c,separate).unwrap();
+        let count:i64=c.query_row("SELECT COUNT(*) FROM weekly_learning_action_events",[],|r|r.get(0)).unwrap();
+        assert_eq!(count,3);
+        assert_eq!(db::integrity_check(&c).unwrap(),"ok");
+    }
+    #[test]
+    fn normalized_scope_survives_real_connection_restart_without_merging_other_filters(){
+        let dir=std::env::temp_dir().join(format!("ptj-weekly-{}",Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path=dir.join("journal.db");
+        let original=r#"{"instrument_symbol":null,"date_from":null,"direction":null,"evidence_timing":"ANY_RECORDED"}"#;
+        let base=SaveWeeklyActionInput{
+            week_start:"2026-11-23".into(),filter_snapshot_json:original.into(),
+            action_text:"One weekly improvement".into(),event_kind:"COMMITMENT".into(),
+            note:Some("Original observation".into()),based_on_event_id:None
+        };
+        let mut c=db::open_database(&path).unwrap();
+        let first=save_weekly_action(&mut c,base.clone()).unwrap();
+        drop(c);
+        let mut c=db::open_database(&path).unwrap();
+        let rows=list_weekly_actions(&c,"2026-11-23","{}").unwrap();
+        assert_eq!(rows.len(),1);
+        assert_eq!(rows[0].action_event_id,first.action_event_id);
+        assert_eq!(rows[0].filter_snapshot_json,original);
+        assert!(save_weekly_action(&mut c,SaveWeeklyActionInput{
+            filter_snapshot_json:"{}".into(),..base.clone()
+        }).is_err());
+        let other=save_weekly_action(&mut c,SaveWeeklyActionInput{
+            filter_snapshot_json:r#"{"instrument_symbol":"GC"}"#.into(),..base.clone()
+        }).unwrap();
+        assert!(list_weekly_actions(&c,"2026-11-23",r#"{"instrument_symbol":""}"#).unwrap().is_empty());
+        assert!(list_weekly_actions(&c,"2026-11-23",r#"{"future_dimension":null}"#).unwrap().is_empty());
+        assert!(save_weekly_action(&mut c,SaveWeeklyActionInput{
+            filter_snapshot_json:"{}".into(),event_kind:"FOLLOW_UP".into(),
+            based_on_event_id:Some(other.action_event_id),..base.clone()
+        }).is_err());
+        let follow=save_weekly_action(&mut c,SaveWeeklyActionInput{
+            filter_snapshot_json:"{}".into(),event_kind:"FOLLOW_UP".into(),
+            action_text:"Follow-up".into(),based_on_event_id:Some(first.action_event_id.clone()),..base
+        }).unwrap();
+        drop(c);
+        let c=db::open_database(&path).unwrap();
+        let rows=list_weekly_actions(&c,"2026-11-23",original).unwrap();
+        assert_eq!(rows.len(),2);
+        assert_eq!(rows[0].filter_snapshot_json,original);
+        assert_eq!(rows[1].action_event_id,follow.action_event_id);
+        assert_eq!(rows[1].based_on_event_id,Some(first.action_event_id));
+        assert_eq!(list_weekly_history(&c,"2026-11-23").unwrap().len(),3);
+        assert_eq!(db::integrity_check(&c).unwrap(),"ok");
+        assert_eq!(db::foreign_key_violation_count(&c).unwrap(),0);
+        drop(c);
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn rejects_cross_week_follow_up_and_invalid_week_or_filter(){
@@ -168,4 +291,16 @@ mod tests {
         let count:i64=c.query_row("SELECT COUNT(*) FROM weekly_learning_action_events",[],|r|r.get(0)).unwrap();
         assert_eq!(count,1);
     }
+}
+
+#[cfg(test)]
+mod advanced_filter_scope_tests {
+ use super::*;
+ #[test]
+ fn advanced_nulls_preserve_legacy_scope_and_real_filters_do_not_merge(){
+  let base=comparable_filter("{}").unwrap();
+  assert_eq!(base,comparable_filter(r#"{"session_id":null,"setup_version_id":null,"decision_hour":null,"context_structure":null,"evidence_presence":null}"#).unwrap());
+  assert_ne!(base,comparable_filter(r#"{"decision_hour":"20"}"#).unwrap());
+  assert_ne!(comparable_filter(r#"{"context_structure":"TREND"}"#).unwrap(),comparable_filter(r#"{"context_structure":"RANGE"}"#).unwrap());
+ }
 }

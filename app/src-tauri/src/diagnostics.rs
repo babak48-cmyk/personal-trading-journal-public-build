@@ -112,6 +112,8 @@ pub fn run() -> Result<BetaSelfTestResult, AppError> {
         // A NO_TRADE decision is independent of trade execution and must retain
         // its confirmed-plan provenance in an isolated DEMO database.
         let decision = repository::create_candidate_decision(&conn, repository::CreateCandidateDecisionInput {
+            reentry_from_trade_id:None,
+            evidence_ids:vec![],
             session_id: session.session_id.clone(),
             candidate_id: Some(confirmed.candidate_ids[0].clone()),
             decision_type: "NO_TRADE".into(),
@@ -133,6 +135,7 @@ pub fn run() -> Result<BetaSelfTestResult, AppError> {
         let evidence_types = repository::list_evidence_types(&conn)?;
         let evidence_type = evidence_types.first().ok_or_else(|| AppError::Validation("self-test missing evidence type".into()))?;
         let evidence_id = repository::add_evidence_observation(&conn, repository::EvidenceObservationInput {
+            present: Some(true),
             session_id: session.session_id.clone(),
             candidate_id: Some(confirmed.candidate_ids[0].clone()),
             evidence_type_id: evidence_type.evidence_type_id.clone(),
@@ -144,12 +147,30 @@ pub fn run() -> Result<BetaSelfTestResult, AppError> {
             note: Some("Isolated self-test observation".into()),
         })?;
         let evidence_history = repository::list_candidate_evidence(&conn, &confirmed.candidate_ids[0])?;
-        if evidence_history.len() != 1 || evidence_history[0].evidence_id != evidence_id {
+        if evidence_history.len() != 1 || evidence_history[0].evidence_id != evidence_id || !evidence_history[0].present {
             return Err(AppError::Validation("self-test evidence persistence mismatch".into()));
         }
         steps.push("Observed Evidence + candidate history: PASS".into());
+        let absent_id = repository::add_evidence_observation(&conn, repository::EvidenceObservationInput {
+            present: Some(false),
+            session_id: session.session_id.clone(),
+            candidate_id: Some(confirmed.candidate_ids[0].clone()),
+            evidence_type_id: evidence_type.evidence_type_id.clone(),
+            role: "GENERAL_OBSERVATION".into(),
+            direction: None, price: None, numeric_value: None, strength: None,
+            note: Some("Isolated self-test explicitly absent observation".into()),
+        })?;
+        let evidence_history = repository::list_candidate_evidence(&conn, &confirmed.candidate_ids[0])?;
+        if evidence_history.len() != 2
+            || !evidence_history.iter().any(|e| e.evidence_id == absent_id && !e.present)
+            || !evidence_history.iter().any(|e| e.evidence_id == evidence_id && e.present) {
+            return Err(AppError::Validation("self-test explicit absence readback mismatch".into()));
+        }
+        steps.push("Explicitly absent Evidence + independent presence readback: PASS".into());
 
         let missed = repository::create_candidate_decision(&conn, repository::CreateCandidateDecisionInput {
+            reentry_from_trade_id:None,
+            evidence_ids:vec![],
             session_id: session.session_id.clone(),
             candidate_id: Some(confirmed.candidate_ids[0].clone()),
             decision_type: "MISSED".into(),
@@ -161,6 +182,8 @@ pub fn run() -> Result<BetaSelfTestResult, AppError> {
             plan_mismatch_reason: None,
         })?;
         let trade_intent = repository::create_candidate_decision(&conn, repository::CreateCandidateDecisionInput {
+            reentry_from_trade_id:None,
+            evidence_ids:vec![],
             session_id: session.session_id.clone(),
             candidate_id: Some(confirmed.candidate_ids[0].clone()),
             decision_type: "TRADE".into(),
@@ -307,8 +330,9 @@ pub fn run() -> Result<BetaSelfTestResult, AppError> {
         let restored_review = repository::get_trade_review(&restored, &entry.metrics.trade_id)?;
         if restored_plan.revision_id != confirmed.revision_id
             || restored_decisions.len() != 3
-            || restored_evidence.len() != 1
-            || restored_evidence[0].evidence_id != evidence_id
+            || restored_evidence.len() != 2
+            || !restored_evidence.iter().any(|e| e.evidence_id == evidence_id && e.present)
+            || !restored_evidence.iter().any(|e| e.evidence_id == absent_id && !e.present)
             || restored_trade.metrics.status != "CLOSED"
             || restored_trade.fills.len() != 3
             || (restored_trade.metrics.net_realized_pnl.unwrap_or_default() - 146.0).abs() > 1e-6

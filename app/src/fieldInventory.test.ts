@@ -1,3 +1,4 @@
+import { MARKET_OUTLOOK_VALUES, marketOutlookLabel } from './fieldDefinitions';
 import { describe, expect, it } from 'vitest';
 import {
   FIELD_CONTROL_INVENTORY,
@@ -11,6 +12,9 @@ import {
   fieldConnectionSummary,
   requiredPresentationIssues,
   isEditableRequirementControl,
+  isWorkflowDraftFieldPresented,
+  workflowRequiredMissing,
+  WORKFLOW_TEXT_ONLY_FIELD_IDS,
 } from './fieldInventory';
 
 describe('Field Manager inventory safety', () => {
@@ -242,6 +246,10 @@ describe('All-input connection audit and mandatory presentation invariants', () 
     expect(report.find(x=>x.id==='review.decisionQuality')?.status).toBe('CONNECTED');
     expect(report.find(x=>x.id==='psychology.emotionAffected')?.status).toBe('REQUIREMENT_ONLY');
     expect(report.find(x=>x.id==='evidence.direction')?.status).toBe('CONNECTED');
+    for(const id of ['review.mistakes','setup.sourceTrade','setup.notes','setup.evidenceHelp']) {
+      expect(report.find(x=>x.id===id)?.status).toBe('VISIBILITY_ONLY');
+      expect(isEditableRequirementControl(id)).toBe(false);
+    }
   });
 
   it('never conceals user-required, system-required or active conditional fields in Quick or Detailed', () => {
@@ -320,5 +328,98 @@ describe('Unfinished same-section ordering cohorts for Field Manager',()=>{
       .toEqual(['sessionReview.discipline','sessionReview.planQuality']);
     for(const id of assess)expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{[id]:true})).toBe(true);
     expect(isFieldPresented('sessionReview.overall',true,{'sessionReview.overall':false},{'sessionReview.overall':'DETAILED_ONLY'},{'sessionReview.overall':true})).toBe(true);
+  });
+});
+
+
+describe('Approved market outlook vocabulary', () => {
+  it('preserves all five stored codes and gives them distinct display labels', () => {
+    expect(MARKET_OUTLOOK_VALUES).toEqual(['LONG','SHORT','NEUTRAL','MIXED','UNKNOWN']);
+    expect(MARKET_OUTLOOK_VALUES.map(marketOutlookLabel)).toEqual(['Bullish','Bearish','Sideways','Mixed','Unclear']);
+    expect(marketOutlookLabel(null)).toBe('Unclear');
+    expect(marketOutlookLabel('unexpected')).toBe('Unclear');
+    expect(FIELD_CONTROL_INVENTORY.find(x=>x.id==='plan.bias')?.label).toBe('Market Outlook');
+    expect(FIELD_CONTROL_INVENTORY.find(x=>x.id==='candidate.intent')?.label).toBe('Planned trade direction');
+    expect(isFieldPresented('plan.bias',true,{'plan.bias':false},{'plan.bias':'DETAILED_ONLY'},{})).toBe(true);
+  });
+});
+
+
+describe('Actual execution costs and appearance controls are inventoried',()=>{
+ it('protects explicit zero versus unknown execution costs from hide or placement overrides',()=>{
+  for(const id of ['trade.entryCommission','trade.entryFees','fill.commission','fill.fees']){
+   expect(FIELD_CONTROL_INVENTORY.find(x=>x.id===id)).toMatchObject({stage:'execution',candidateForCustomization:false});
+   expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{})).toBe(true);
+   expect(isEditableRequirementControl(id)).toBe(false);
+  }
+ });
+ it('includes both current appearance selectors without changing journal requirements',()=>{
+  for(const id of ['appearance.accent','appearance.visualMode'])expect(FIELD_CONTROL_INVENTORY.find(x=>x.id===id)).toMatchObject({category:'appearance-preference',candidateForCustomization:false});
+ });
+});
+
+
+describe('Protected execution and revision presentation bindings',()=>{
+ it('keeps newly connected label-only controls protected from visibility and required overrides',()=>{
+  for(const id of ["planRevision.bias","planRevision.reason","candidateRevision.reason","liveZone.reason","fill.action","fill.price","fill.quantity","management.newStop","decision.direction","decision.mismatchReason","trade.entryCommission","trade.entryFees","fill.commission","fill.fees"]){
+   expect(FIELD_CONTROL_INVENTORY.find(x=>x.id===id)).toBeDefined();
+   expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{})).toBe(true);
+   expect(isEditableRequirementControl(id)).toBe(false);
+  }
+ });
+});
+
+describe('Independent context and weekly input inventory',()=>{
+  it('connects optional workflow presentation and scoped Required/Optional',()=>{
+    for(const id of ['context.structure','context.volatility','context.phase','context.news','context.note','weekly.note']){
+      expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('CONNECTED');
+      expect(isEditableRequirementControl(id)).toBe(true);
+      expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{})).toBe(false);
+      expect(isWorkflowDraftFieldPresented(id,true,true,{[id]:false},{[id]:'DETAILED_ONLY'})).toBe(true);
+      expect(isWorkflowDraftFieldPresented(id,false,true,{}, {[id]:'DETAILED_ONLY'})).toBe(false);
+      expect(isWorkflowDraftFieldPresented(id,false,false,{}, {[id]:'DETAILED_ONLY'})).toBe(true);
+      expect(isWorkflowDraftFieldPresented(id,false,true,{[id]:false},{[id]:'DETAILED_ONLY'},{[id]:true})).toBe(true);
+      expect(workflowRequiredMissing([id],{[id]:'   '},{[id]:true})).toEqual([id]);
+      expect(workflowRequiredMissing([id],{[id]:'UNKNOWN'},{[id]:true})).toEqual([]);
+      expect(workflowRequiredMissing([id],{},{})).toEqual([]);
+    }
+  });
+  it('protects observation clocks, catalog identities and weekly scope recovery',()=>{
+    for(const id of ['context.clock','context.offset','context.optionDimension','context.optionName','weekly.commitment','weekly.followUp','weekly.separateScope']){
+      expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('PROTECTED');
+      expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{},true)).toBe(true);
+    }
+    expect(duplicateInventoryIds()).toEqual([]);
+    expect(unknownFormalFieldIds()).toEqual([]);
+  });
+});
+
+describe('Independent review and correction/transfer safety',()=>{
+  it('keeps independent observed context editable and required only at review save',()=>{
+    const id='independent.context';
+    expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('CONNECTED');
+    expect(isEditableRequirementControl(id)).toBe(true);
+    expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{[id]:true})).toBe(true);
+    expect(workflowRequiredMissing([id],{[id]:'  '},{[id]:true})).toEqual([id]);
+  });
+  it('never hides historical correction, time, evidence identity or transfer consent controls',()=>{
+    const protectedIds=[...WORKFLOW_TEXT_ONLY_FIELD_IDS.filter(id=>id.startsWith('independent.')||id.startsWith('correction.')),...FIELD_CONTROL_INVENTORY.filter(x=>x.stage==='data-transfer').map(x=>x.id)];
+    expect(protectedIds).toHaveLength(22);
+    for(const id of protectedIds){
+      expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('PROTECTED');
+      expect(isEditableRequirementControl(id)).toBe(false);
+      expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{[id]:true})).toBe(true);
+    }
+  });
+});
+
+describe('Standard option administration inventory',()=>{
+  it('tracks actual catalog controls without granting journal-field preferences',()=>{
+    for(const id of ['standardOption.catalog','standardOption.newLabel','standardOption.renameLabel','standardOption.ruleScope','standardOption.ruleDefinition']){
+      expect(FIELD_CONTROL_INVENTORY.find(x=>x.id===id)).toMatchObject({stage:'settings',category:'registry-setting',candidateForCustomization:false});
+      expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('PROTECTED');
+      expect(isEditableRequirementControl(id)).toBe(false);
+      expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{})).toBe(true);
+    }
   });
 });

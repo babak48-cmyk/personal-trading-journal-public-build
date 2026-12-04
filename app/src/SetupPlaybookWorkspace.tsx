@@ -1,3 +1,4 @@
+import {orderFieldIdsWithinSection} from './fieldInventory';
 import { JournalIcon } from './JournalIcon';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {localApi,type JournalTradeRow,type SaveSetupVersionInput,type SetupVersion,type SetupPerformance,type SetupEvidencePriority} from './services/localApi';
@@ -203,13 +204,13 @@ export function SetupPlaybookWorkspace({rows,quickMode,visibility,placements,fie
       <button type="button" disabled={busy||!!uncertainSave} onClick={()=>requestTransition({kind:'new'})}><JournalIcon name="plus"/>New independent Setup</button>
       {selected.is_active&&<button type="button" disabled={busy||!!uncertainSave} onClick={()=>void deactivate()}>Deactivate Setup (preserve history)</button>}
    </div>}
-   {selected&&<details className="guidedMore"><summary>Read immutable v{selected.version_number} evidence priorities</summary>
+   {selected&&<details className="guidedMore"><summary><JournalIcon name="evidence"/>Read immutable v{selected.version_number} evidence priorities</summary>
      <p><strong>{selected.name}</strong> · {selected.is_approved?'Approved':'Draft'} · {selected.created_at}</p>
      {selected.evidence_priorities.map((e,i)=><p key={i}>{e.priority_role}: {e.evidence_label}{e.explanation?' — '+e.explanation:''}</p>)}
      <p className="subtle">Changing the editor and saving produces a NEW version. Old facts and linked trades remain associated with the original version.</p>
    </details>}
    {expanded&&<div className="formGrid">
-     <label>Setup name <input value={input.name} onChange={e=>update('name',e.target.value)} maxLength={120} placeholder="e.g. Rejection at Value Boundary"/></label>
+     <label>{fieldText['setup.name']?.label?.trim()||"Setup name"} {fieldText['setup.name']?.help&&<small title={fieldText['setup.name'].help}>ⓘ</small>} <input value={input.name} onChange={e=>update('name',e.target.value)} maxLength={120} placeholder="e.g. Rejection at Value Boundary"/></label>
      {shown('setup.sourceTrade',!!seedTrade)&&<label>{labelFor('setup.sourceTrade','Seed from saved CLOSED trade')} (optional; not automatically attributed)
        {fieldText['setup.sourceTrade']?.help&&<small title={fieldText['setup.sourceTrade'].help}>ⓘ</small>}
        <select value={seedTrade} onChange={e=>setSeedTrade(e.target.value)}>
@@ -236,14 +237,14 @@ export function SetupPlaybookWorkspace({rows,quickMode,visibility,placements,fie
           <span>{e.priority_role}: {e.evidence_label}</span>
           <button type="button" onClick={()=>{setEditorDirty(true);setInput(p=>({...p,evidence_priorities:p.evidence_priorities.filter((_,j)=>i!==j)}));}}>Remove from NEXT version</button>
        </div>)}
-       <input value={newEvidence} maxLength={120} placeholder="Evidence name, e.g. DOM pressure" onChange={e=>setNewEvidence(e.target.value)}/>
-       <select value={evidenceRole} onChange={e=>{setEvidenceRole(e.target.value as SetupEvidencePriority['priority_role']);setEditorDirty(true);}}>
+       {orderFieldIdsWithinSection(["setup.evidenceName","setup.evidenceRole","setup.evidenceHelp"],fieldOrder).map(id=><div key={id} style={{display:'contents'}}>{id==='setup.evidenceName'?(<label>{fieldText['setup.evidenceName']?.label?.trim()||"Evidence name"} {fieldText['setup.evidenceName']?.help&&<small title={fieldText['setup.evidenceName'].help}>ⓘ</small>}<input value={newEvidence} maxLength={120} placeholder="Evidence name, e.g. DOM pressure" onChange={e=>setNewEvidence(e.target.value)}/></label>):id==='setup.evidenceRole'?(
+       <label>{fieldText['setup.evidenceRole']?.label?.trim()||"Evidence priority role"} {fieldText['setup.evidenceRole']?.help&&<small title={fieldText['setup.evidenceRole'].help}>ⓘ</small>}<select value={evidenceRole} onChange={e=>{setEvidenceRole(e.target.value as SetupEvidencePriority['priority_role']);setEditorDirty(true);}}>
         {roles.map(role=><option value={role} key={role}>{role}</option>)}
-       </select>
-       {shown('setup.evidenceHelp',!!evidenceHelp.trim())&&<label>{labelFor('setup.evidenceHelp','Optional evidence explanation')}
+       </select></label>):(
+       shown('setup.evidenceHelp',!!evidenceHelp.trim())&&<label>{labelFor('setup.evidenceHelp','Optional evidence explanation')}
          {fieldText['setup.evidenceHelp']?.help&&<small title={fieldText['setup.evidenceHelp'].help}>ⓘ</small>}
          <input value={evidenceHelp} maxLength={500} placeholder="Optional explanation" onChange={e=>setEvidenceHelp(e.target.value)}/>
-       </label>}
+       </label>)}</div>)}
        <button type="button" onClick={addEvidence} disabled={!newEvidence.trim()}><JournalIcon name="evidence"/>Add evidence requirement</button>
      </fieldset>
      {hasUncommittedEditorChanges&&<p role="status" className="subtle">Unsaved Setup editor changes. Save a NEW version before switching or closing this editor.</p>}
@@ -271,7 +272,7 @@ export function SetupPlaybookWorkspace({rows,quickMode,visibility,placements,fie
      <p className="subtle">Only explicitly attributed trades count. This is descriptive, not evidence of profitability; avoid conclusions from small or missing samples.</p>
    </details>}
    {closed.length>0&&versions.some(v=>v.is_approved&&v.is_active)&&<details className="guidedMore">
-     <summary>Link a historical CLOSED trade to an approved Setup version (one-time attribution)</summary>
+     <summary><JournalIcon name="setup"/>Link a historical CLOSED trade to an approved Setup version (one-time attribution)</summary>
      <p className="subtle">This is a retrospective classification, NOT proof that the Setup was known or followed before entry. It does not alter the Decision or Fill history.</p>
      <label>Closed trade
       <select value={linkTradeId} onChange={e=>setLinkTradeId(e.target.value)}>

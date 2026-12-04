@@ -38,7 +38,7 @@
 .safetyWarnings li{margin:5px 0}
 .pathList{display:grid;gap:6px;margin-top:10px}
 .pathList code{display:block;overflow-wrap:anywhere;background:rgba(127,127,127,.08);padding:8px;border-radius:8px}
-.selfTestSteps{display:grid;gap:4px;margin:8px 0;font-size:13px}.selfTestSteps div{padding:4px 0;border-bottom:1px solid rgba(100,116,139,.16)}
+.selfTestSteps{display:grid;gap:4px;margin:8px 0;font-size:.875rem}.selfTestSteps div{padding:4px 0;border-bottom:1px solid rgba(100,116,139,.16)}
 
 .guideOverlay{position:fixed;inset:0;background:rgba(24,32,42,.42);display:flex;align-items:center;justify-content:center;padding:1rem;z-index:1000}.guideCard{width:min(720px,96vw);max-height:88vh;overflow:auto;background:#fff;border:1px solid #dce2e8;border-radius:1rem;padding:1.1rem;box-shadow:0 18px 50px rgba(0,0,0,.18)}.guideSteps{margin:.7rem 0 0;padding-left:1.35rem}.guideSteps li{margin:.65rem 0;line-height:1.45}.guideTip{margin-top:1rem;padding:.8rem;background:#f5f7f9;border-radius:.65rem}.sessionContextBar{display:flex;gap:.8rem;align-items:center;flex-wrap:wrap;background:#eef3f7;border:1px solid #d5dee6;border-radius:.75rem;padding:.65rem .8rem;margin-bottom:1rem;font-size:.8rem}.sessionContextBar span{display:flex;gap:.35rem}.sessionContextBar small{color:#5f6b77;margin-left:auto}
 
@@ -137,10 +137,12 @@
   color:var(--text);
   background:var(--app-bg);
   font-family:Inter,ui-sans-serif,system-ui,sans-serif;
-  font-size:16px;
+  font-size:1rem;
 }
-.appShell[data-font-size="compact"]{font-size:14px}
-.appShell[data-font-size="large"]{font-size:18px}
+/* FIX-02: rem-based controls, data and spacing must follow the saved preference.
+   Percentages retain the WebView/browser's baseline and Windows accessibility scaling. */
+:root:has(.appShell[data-font-size="compact"]){font-size:87.5%}
+:root:has(.appShell[data-font-size="large"]){font-size:112.5%}
 .appShell[data-font-family="segoe"]{font-family:"Segoe UI",Arial,sans-serif}
 .appShell[data-font-family="serif"]{font-family:Georgia,"Times New Roman",serif}
 .appShell[data-background-tone="cool"][data-theme="light"]{--app-bg:#eef4f8;--surface-soft:#f3f7fa;--surface-muted:#e7f0f6}
@@ -469,7 +471,18 @@
 /* PTJ: Recent sessions must never dictate the height of the overall journal page.
    Preserve every session and existing navigation; only the history list scrolls. */
 @media (min-width:681px){
-  .appShell .sidebar{min-width:0;align-self:start}
+  /* Keep existing navigation in view while the document scrolls.
+     No separate central scroll container: window scroll/focus restoration stays intact.
+     Short viewports can scroll the rail itself; no button is clipped permanently. */
+  .appShell .sidebar{
+    min-width:0;align-self:start;position:sticky;top:.5rem;
+    max-height:calc(100vh - 1rem);max-height:calc(100dvh - 1rem);
+    overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;
+  }
+  .appShell .sidebar>*{flex-shrink:0;min-width:0}
+  .appShell .sidebar>button{white-space:normal;overflow-wrap:anywhere}
+  .appShell .sidebar:focus-within{scroll-padding-block:.5rem}
+
   .appShell .sidebar .recent{min-width:0;max-width:100%}
   .appShell .sidebar .recentList{
     display:flex;
@@ -734,3 +747,225 @@ button .ptjIcon{vertical-align:-.2em;margin-right:.4em;pointer-events:none}
 .appShell[data-visual-mode="colorful"] button.primary .ptjIcon{color:#fff}
 .appShell[data-visual-mode="highlight"] button:focus-visible,.appShell[data-visual-mode="colorful"] button:focus-visible{outline:3px solid #f5db7b;outline-offset:2px}
 @media(max-width:700px){.appShell[data-visual-mode="colorful"] .summaryStrip span>b .ptjIcon{float:none;width:1.4em;height:1.4em;padding:0}}
+
+/* Windows DEMO correction: controls must wrap within the actual workspace, not viewport alone. */
+.appShell .requirementGroups,.appShell .requirementGroup,.appShell .requirementRow{min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+.appShell .requirementRow{grid-template-columns:minmax(0,1fr);gap:.45rem;align-items:start}
+.appShell .requirementRow>*{min-width:0;max-width:100%}
+.appShell .requirementControl,.appShell .requirementGroup .rowActions{display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:center;min-width:0;max-width:100%;gap:.45rem}
+.appShell .requirementControl>small{flex:1 1 100%;overflow-wrap:anywhere}
+.appShell .requirementControl button,.appShell .requirementGroup button{max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.4;min-width:0}
+.appShell .requirementGroup input,.appShell .requirementGroup select{max-width:100%;min-width:0;box-sizing:border-box}
+.appShell .recordIdentity,.appShell .reviewTradeIdentity{overflow-wrap:anywhere;line-height:1.5}
+.appShell .reviewTradeIdentity,.appShell .customCreateFeedback{padding:.7rem;border:1px solid var(--border);border-radius:.5rem;background:var(--surface-soft);margin:.5rem 0}
+.appShell .reviewTradeIdentity p{margin:.35rem 0}
+.appShell .executionTimelineRow{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.45rem;padding:.7rem 0;border-top:1px solid var(--border);font-size:1rem;line-height:1.5;overflow-wrap:anywhere}
+.appShell .executionTimelineRow small,.appShell .executionTimelineRow time{font-size:inherit;color:var(--text-muted)}
+.appShell .executionTimelineRow>*{min-width:0}
+.appShell .tradeRow{grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));white-space:normal;overflow-wrap:anywhere}
+.appShell .tradeRow>*{min-width:0;white-space:normal;overflow-wrap:anywhere}
+.ptjDestinationPulse{outline:3px solid #2b9de0;outline-offset:3px;animation:ptjDestinationGlow 1.5s ease-out both}
+@keyframes ptjDestinationGlow{0%,30%{box-shadow:0 0 0 5px #2b9de055}100%{box-shadow:0 0 0 0 #2b9de000}}
+@media(prefers-reduced-motion:reduce){.ptjDestinationPulse{animation:none}}
+
+.appShell .journeyActivePage{outline:2px solid #2b9de0;outline-offset:1px;opacity:1}
+.appShell .journeyActivePage b::after{content:' · Current page';font-weight:600;font-size:.85em}
+
+/* FIX-02 — readable operational data, audit history and disclosure controls.
+   Do not alter status semantics or replace unknown values with zero. */
+.appShell[data-theme="light"]{--text-muted:#4d5965}
+.appShell[data-theme="dark"]{--text-muted:#c0cad4}
+.appShell .subtle,.appShell .locked,.appShell .stageNav span,
+.appShell .formGrid label,.appShell .sourceGroup strong,
+.appShell .zoneSummary p,.appShell .zoneSummary small,
+.appShell .currentPanel>span,.appShell .currentPanel>small,
+.appShell .sessionLink small,.appShell .miniZone small,
+.appShell .evidenceRow time,.appShell .evidenceRow small,.appShell .evidenceRow span,
+.appShell .savedDecisionWhen,.appShell .savedDecisionReason,
+.appShell .savedDecisionDetails p,.appShell .requirementRow span,
+.appShell .weeklyBreakdownRow,.appShell .weeklyLearningCopy,
+.appShell .fieldHelpPopover,.appShell .appearancePreview span,
+.appShell .appearancePreview label,.appShell .journeyNote,
+.appShell .journeyHeading>span,.appShell .journeyStep small{
+  font-size:.9rem;line-height:1.5;color:var(--text-muted);overflow-wrap:anywhere
+}
+.appShell .weeklyBreakdownRow,.appShell .savedDecisionDetails p,
+.appShell .fieldHelpPopover,.appShell .formGrid label{color:var(--text)}
+.appShell small,.appShell time{font-size:.875rem;line-height:1.45;overflow-wrap:anywhere}
+.appShell .timelineRow strong,.appShell .timelineRow p,
+.appShell .timelineRow time,.appShell .timelineRow small,
+.appShell .decisionHistory,.appShell .decisionHistory time,.appShell .decisionHistory small,
+.appShell .executionTimelineRow,.appShell .executionTimelineRow small,.appShell .executionTimelineRow time{
+  font-size:.95rem;line-height:1.5;overflow-wrap:anywhere
+}
+.appShell .decisionHistory time,.appShell .decisionHistory small,
+.appShell .timelineRow time,.appShell .timelineRow small{color:var(--text-muted)}
+.appShell .decisionHistory{
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));
+  align-items:start
+}
+.appShell .decisionHistory>*{min-width:0;white-space:normal}
+.appShell summary,.appShell .guidedMore summary{
+  font-size:1rem;line-height:1.45;overflow-wrap:anywhere
+}
+.appShell button,.appShell input,.appShell select,.appShell textarea{
+  font-family:inherit;min-width:0;max-width:100%;line-height:1.4
+}
+.appShell button:not(.fieldHelpButton){white-space:normal;overflow-wrap:anywhere}
+.appShell .modeButton,.appShell .quickStatus button,.appShell .journeyDraftLinks button,
+.appShell .journeyJump{font-size:.875rem}
+.appShell .summaryStrip b,.appShell .decisionSnapshot b{font-size:.8rem;color:var(--text-muted)}
+.appShell .summaryStrip span,.appShell .decisionSnapshot span{font-size:.95rem;overflow-wrap:anywhere;min-width:0}
+.appShell .fieldHelpButton{width:1.5rem;height:1.5rem;min-width:1.5rem;font-size:.85rem}
+.appShell .rowActions,.appShell .panelTitle,.appShell .topbar,.appShell .topActions{flex-wrap:wrap}
+.appShell .panelTitle>*{min-width:0;max-width:100%}
+@media(max-width:980px){
+  .appShell .summaryStrip,.appShell .decisionSnapshot{grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))}
+}
+
+/* FIX-03/04/05: chart content is not a generic multi-column card grid. */
+.appShell .analyticsWorkspace{max-width:1600px;min-width:0}
+.appShell .analyticsWorkspace{
+ --chart-positive:#20764a;--chart-negative:#b43e46;--chart-neutral:#596875;
+ --chart-category-0:#326ca8;--chart-category-1:#8a5b18;--chart-category-2:#7955a7;
+ --chart-category-3:#087d80;--chart-category-4:#a34678;--chart-category-5:#52713b
+}
+.appShell[data-theme="dark"] .analyticsWorkspace{
+ --chart-positive:#62d69b;--chart-negative:#ff8992;--chart-neutral:#aebbc7;
+ --chart-category-0:#8bbcf4;--chart-category-1:#e5ba69;--chart-category-2:#c6a4f3;
+ --chart-category-3:#65d4d6;--chart-category-4:#ee9bc9;--chart-category-5:#b9d68d
+}
+.appShell .analyticsSectionNav{display:flex;flex-wrap:wrap;gap:.5rem;padding:.65rem 0;border-block:1px solid var(--border);margin:.85rem 0}
+.appShell .analyticsSectionNav button{flex:0 1 auto;font-weight:650}
+.appShell .analyticsGroup{scroll-margin-top:1rem;margin:1rem 0;padding:1rem;border-inline-start:4px solid var(--chart-category-0)}
+.appShell #analytics-setup{border-inline-start-color:var(--chart-category-2)}
+.appShell #analytics-market{border-inline-start-color:var(--chart-category-3)}
+.appShell #analytics-discipline{border-inline-start-color:var(--chart-category-1)}
+.appShell #analytics-learning{scroll-margin-top:1rem}
+.appShell .analyticsGroup>summary{font-size:1.12rem}
+.appShell .analyticsChart{display:flex;flex-direction:column;gap:.65rem;min-width:0;padding:1rem;margin:1rem 0;border:1px solid var(--border);border-radius:.7rem;background:var(--surface)}
+.appShell .analyticsChart h3,.appShell .analyticsChart h4{margin:.2rem 0;overflow-wrap:anywhere}
+.appShell .analyticsChart .headerActions{align-items:center;justify-content:flex-start;align-self:flex-start}
+.appShell .analyticsChart .headerActions button{flex:0 0 auto;width:auto;min-height:2.4rem;padding:.4rem .85rem}
+.appShell .analyticsChart button[aria-pressed="true"]{outline:2px solid var(--chart-category-0);outline-offset:1px;font-weight:700}
+.appShell .analyticsChart button:focus-visible,.appShell .analyticsSectionNav button:focus-visible{outline:3px solid var(--chart-category-0);outline-offset:2px}
+.appShell .analyticsBars{display:flex;flex-direction:column;gap:.45rem}
+.appShell .analyticsBarItem,.appShell .analyticsOutcomeRow{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,2fr) minmax(5.5rem,auto) auto;align-items:center;gap:.65rem;text-align:left;width:100%;padding:.65rem;white-space:normal}
+.appShell .analyticsBarItem>* , .appShell .analyticsOutcomeRow>*{min-width:0;overflow-wrap:anywhere}
+.appShell .analyticsBarItem strong{font-variant-numeric:tabular-nums;text-align:right}
+.appShell .analyticsBarTrack{display:block;position:relative;height:1.4rem;background:var(--surface-muted);border-radius:.25rem;overflow:hidden}
+.appShell .analyticsBarFill{position:absolute;top:15%;height:70%;border-radius:2px}
+.appShell .analyticsZero{position:absolute;top:0;height:100%;border-inline-start:1px solid var(--text-muted)}
+.appShell .analyticsInspect{font-size:.85rem;text-decoration:underline;font-weight:650;color:var(--text)}
+.appShell .analyticsOrdered{display:flex;align-items:stretch;gap:.45rem;overflow-x:auto;padding:.35rem .2rem .65rem}
+.appShell .analyticsOrdered .analyticsBarItem{display:flex;flex-direction:column;justify-content:space-between;flex:1 0 6rem;width:auto;max-width:12rem;gap:.4rem;text-align:center}
+.appShell .analyticsOrdered .analyticsBarItem>span:first-child{min-height:4.5rem}
+.appShell .analyticsOrdered .analyticsBarTrack{height:10rem;width:100%;flex-shrink:0}
+.appShell .analyticsOrdered .analyticsBarFill{top:auto;left:20%;width:60%}
+.appShell .analyticsOrdered .analyticsZero{top:auto;left:0;width:100%;height:0;border-inline-start:none;border-bottom:1px solid var(--text-muted)}
+.appShell .analyticsChart>svg{display:block;width:100%;height:auto;max-height:26rem;min-height:10rem}
+.appShell .analyticsChart table{width:100%;border-collapse:collapse;font-size:.9rem;line-height:1.45}
+.appShell .analyticsChart th,.appShell .analyticsChart td{padding:.45rem;border-bottom:1px solid var(--border);text-align:left;overflow-wrap:anywhere}
+.appShell .analyticsChart table button{max-width:100%}
+.appShell .analyticsChart>div[style*="overflow"]{width:100%;max-width:100%;min-width:0}
+.appShell .analyticsChart>div[style*="overflow"] table{min-width:77rem;table-layout:auto}
+.appShell .analyticsChart>div[style*="overflow"] td,.appShell .analyticsChart>div[style*="overflow"] th{padding:.2rem;white-space:nowrap;text-align:center}
+.appShell .analyticsChart>div[style*="overflow"] td button{min-width:2.65rem;padding:.35rem;white-space:nowrap}
+@media(max-width:750px){
+ .appShell .analyticsBarItem,.appShell .analyticsOutcomeRow{grid-template-columns:minmax(0,1fr) auto}
+ .appShell .analyticsBarItem .analyticsBarTrack,.appShell .analyticsOutcomeRow>span:nth-child(2){grid-row:2;grid-column:1/-1}
+ .appShell .analyticsBarItem .analyticsInspect,.appShell .analyticsOutcomeRow .analyticsInspect{grid-column:1/-1}
+ .appShell .analyticsOrdered .analyticsBarItem .analyticsBarTrack{grid-column:auto;grid-row:auto}
+ .appShell .analyticsChart{padding:.65rem}
+}
+
+/* FIX-05: actual semantic SVG strokes, not identical colored boxes.
+   Keep native disclosure marker and visible text for accessible non-color cues. */
+.appShell{
+ --disclosure-blue:#245d9b;--disclosure-purple:#7650a2;--disclosure-teal:#08766e;
+ --disclosure-amber:#87590c;--disclosure-red:#a53b43;--disclosure-green:#236b45;
+ --disclosure-neutral:#526475
+}
+.appShell[data-theme="dark"]{
+ --disclosure-blue:#90bfff;--disclosure-purple:#c7a8f5;--disclosure-teal:#78dacf;
+ --disclosure-amber:#f2cb78;--disclosure-red:#ffa1a8;--disclosure-green:#83dfad;
+ --disclosure-neutral:#c2cfdb
+}
+.appShell summary>.ptjIcon,.appShell .analyticsSectionNav .ptjIcon,.appShell #analytics-learning h3>.ptjIcon{
+ width:1.45em;height:1.45em;vertical-align:-.35em;margin-inline-end:.45em;
+ background:none;box-shadow:none;border:0;padding:0;float:none;
+ color:var(--disclosure-neutral);flex-shrink:0
+}
+.appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-analytics,.ptjIcon-result,.ptjIcon-session,.ptjIcon-plan,.ptjIcon-distance){color:var(--disclosure-blue)}
+.appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-evidence,.ptjIcon-level,.ptjIcon-zone,.ptjIcon-setup){color:var(--disclosure-purple)}
+.appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-pending,.ptjIcon-screenshot,.ptjIcon-restore){color:var(--disclosure-teal)}
+.appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-safety,.ptjIcon-rule,.ptjIcon-checklist,.ptjIcon-missed){color:var(--disclosure-amber)}
+.appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-stop,.ptjIcon-risk){color:var(--disclosure-red)}
+.appShell :is(summary,.analyticsSectionNav,#analytics-learning h3) :is(.ptjIcon-review,.ptjIcon-save,.ptjIcon-closed){color:var(--disclosure-green)}
+
+/* FIX-06/07: direct review and explicit return, with native hidden semantics. */
+.appShell .analyticsRetained[hidden],.appShell .analyticsRetained [hidden]{display:none!important}
+.appShell .directDecisionReview{width:100%;min-width:0}
+.appShell .directDecisionList{display:flex;flex-direction:column;gap:.6rem;margin:1rem 0}
+.appShell .directDecisionLink{display:flex;flex-direction:column;gap:.35rem;align-items:flex-start;text-align:left;width:100%;padding:.9rem;border-inline-start:4px solid var(--disclosure-purple)}
+.appShell .directDecisionLink>span:last-child{font-weight:700;text-decoration:underline}
+.appShell .directReviewForm{padding:1rem;border:1px solid var(--border);border-radius:.7rem;margin:1rem 0;background:var(--surface)}
+.appShell .directReviewForm>label{display:flex;flex-direction:column;gap:.35rem;margin:.8rem 0}
+.appShell .directReviewForm textarea,.appShell .directReviewForm select{width:100%;max-width:100%}
+.appShell .directReviewForm textarea{min-height:5rem}
+.appShell .directReviewForm>button{margin:.5rem .5rem .5rem 0}
+.appShell .directReviewForm>button:focus-visible,.appShell .directDecisionLink:focus-visible,.appShell .analyticsReturnBar button:focus-visible{outline:3px solid var(--disclosure-blue);outline-offset:3px}
+.appShell .analyticsReturnBar{display:flex;align-items:center;flex-wrap:wrap;gap:.75rem;border-inline-start:4px solid var(--disclosure-blue)}
+.appShell .directDecisionReview .weeklyBreakdownRow{min-width:0;overflow-wrap:anywhere}
+.appShell .directDecisionReview .panelTitle{gap:.75rem}
+
+/* FIX-08 — highlight the actual destination box, not just its outline. */
+.appShell .ptjDestinationPulse:not(.validationFieldError){
+ background-color:#d9f1ff!important;outline:3px solid #087bb8!important;
+ outline-offset:3px;box-shadow:inset 0 0 0 2px #087bb866,0 0 0 4px #087bb833;
+ animation:none
+}
+.appShell[data-theme="dark"] .ptjDestinationPulse:not(.validationFieldError){
+ background-color:#244d65!important;outline-color:#8bd8ff!important;color:#f3f9ff;
+ box-shadow:inset 0 0 0 2px #8bd8ff88,0 0 0 4px #8bd8ff33
+}
+.appShell .ptjDestinationPulse.validationFieldError{
+  background-color:#ffd7d3!important;outline:3px solid #c62828!important;
+  outline-offset:3px;animation:none
+}
+.appShell[data-theme="dark"] .ptjDestinationPulse.validationFieldError{
+  background-color:#683739!important;outline-color:#ff9089!important
+}
+.appShell .validationFieldError::after{font-size:.95rem;font-weight:750;line-height:1.45}
+.appShell .requiredNavigator,.appShell .validationSummary,.appShell .draftNavigationGuard{
+ border:2px solid #b3261e;background:#fff0ef;color:#8d1c17;
+ border-radius:.65rem;padding:.8rem;line-height:1.5
+}
+.appShell[data-theme="dark"] :is(.requiredNavigator,.validationSummary,.draftNavigationGuard){
+ background:#402527;color:#ffd5d2;border-color:#ff9089
+}
+.appShell .draftNavigationGuard{margin:.8rem 1rem}
+.appShell .draftNavigationGuard .rowActions{justify-content:flex-start;flex-wrap:wrap;margin:.5rem 0 0}
+.appShell .contextDraftNotice{padding:.8rem;margin:.65rem 0;border:2px solid var(--disclosure-amber);border-radius:.6rem;background:var(--surface-soft);color:var(--text)}
+@media(prefers-reduced-motion:reduce){.appShell .ptjDestinationPulse{animation:none!important;transition:none!important}}
+
+/* FIX-10: field-local feedback must remain visible beside the originating control. */
+.appShell .customOptionList[hidden]{display:none!important}
+.appShell .customOptionList{padding:.7rem;border:1px solid var(--border);border-radius:.6rem;background:var(--surface-soft);min-width:0}
+.appShell .customOptionList>p{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem;overflow-wrap:anywhere;padding:.55rem;border-bottom:1px solid var(--border)}
+.appShell .optionFeedback{padding:.7rem;border:1px solid var(--border);border-radius:.5rem;font-size:.95rem;line-height:1.5;overflow-wrap:anywhere}
+.appShell .optionFeedback-error{color:#8d1c17;background:#fff0ef;border:2px solid #b3261e}
+.appShell .optionFeedback-success{color:#205738;background:#e7f6ec;border-color:#43815b}
+.appShell[data-theme="dark"] .optionFeedback-error{color:#ffd5d2;background:#402527;border-color:#ff9089}
+.appShell[data-theme="dark"] .optionFeedback-success{color:#b6f0cc;background:#203b2b;border-color:#83dfad}
+
+/* FIX-11: milestone completion is distinct from repeatable stage availability. */
+.appShell .journeyAvailable{border-style:solid;border-color:var(--border);background:var(--surface)}
+.appShell .journeyAvailable>span{background:var(--surface-muted);color:var(--text)}
+.appShell .journeyAvailable.journeyActivePage{border-color:var(--disclosure-blue);outline:2px solid var(--disclosure-blue);background:var(--surface-soft)}
+.appShell .journeyAvailable.journeyActivePage>span{background:var(--disclosure-blue);color:var(--surface)}
+.appShell .journeyStep b,.appShell .journeyStep small{white-space:normal;overflow-wrap:anywhere}
+.appShell .savedDecisionRecord summary strong>.ptjIcon{width:1.3em;height:1.3em;vertical-align:-.25em;margin-inline-end:.35em}
+.appShell .savedDecisionRecord .ptjIcon-entry{color:var(--disclosure-blue)}
+.appShell .savedDecisionRecord .ptjIcon-noTrade{color:var(--disclosure-amber)}
+.appShell .savedDecisionRecord .ptjIcon-missed{color:var(--disclosure-purple)}

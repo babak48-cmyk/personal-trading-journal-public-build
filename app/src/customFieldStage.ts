@@ -5,6 +5,10 @@ export type CustomFieldOwnerStage = typeof CAPTURABLE_CUSTOM_FIELD_STAGES[number
 export function canCaptureCustomFieldStage(stage:string):stage is CustomFieldOwnerStage {
   return (CAPTURABLE_CUSTOM_FIELD_STAGES as readonly string[]).includes(stage);
 }
+/** Only active, optional fields with a real capture editor have editable display preferences. */
+export function canEditCustomFieldPresentation(field:Pick<CustomFieldDefinition,'stage'|'active'|'required'>):boolean {
+  return canCaptureCustomFieldStage(field.stage)&&field.active&&!field.required;
+}
 export type CustomFieldInputKind = 'typed'|'select';
 
 const TYPED = new Set(['TEXT','NUMBER','DATE','BOOLEAN']);
@@ -68,4 +72,10 @@ export function showSessionCustomFieldsOnPage(
   notebookPage:string,
 ):boolean {
   return !quickMode || !hasConfirmedPlan || notebookPage==='PLAN';
+}
+
+/** Match the catalog's shared per-stage order across typed and selection editors. */
+export function orderCustomFieldEntries<T extends {field:Pick<CustomFieldDefinition,'display_order'|'field_id'>}>(entries:readonly T[]):T[] {
+  return [...entries].sort(({field:a},{field:b}) =>
+    a.display_order-b.display_order || (a.field_id<b.field_id ? -1 : a.field_id>b.field_id ? 1 : 0));
 }

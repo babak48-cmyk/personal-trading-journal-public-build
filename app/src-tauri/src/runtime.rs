@@ -10,6 +10,7 @@ pub struct RuntimeReadiness {
     pub integrity: String,
     pub foreign_key_violations: u64,
     pub database_path: String,
+    pub draft_namespace: String,
     pub database_size_bytes: u64,
     pub data_path: String,
     pub attachments_path: String,
@@ -64,6 +65,9 @@ pub fn readiness(paths: &AppPaths) -> Result<RuntimeReadiness, AppError> {
     let schema_version = db::schema_version(&conn)?;
     let integrity = db::integrity_check(&conn)?;
     let foreign_key_violations = db::foreign_key_violation_count(&conn)?;
+    let generation: String = conn.query_row("SELECT COALESCE((SELECT value FROM app_settings WHERE key='draft_restore_generation_v1'),'')",[],|r|r.get(0))?;
+    let mut draft_namespace=paths.database().to_string_lossy().to_string();
+    if !generation.is_empty(){draft_namespace.push_str("#ptj-restore-generation=");draft_namespace.push_str(&generation);}
     drop(conn);
 
     let database_size_bytes = fs::metadata(paths.database()).map(|m| m.len()).unwrap_or(0);
@@ -73,7 +77,10 @@ pub fn readiness(paths: &AppPaths) -> Result<RuntimeReadiness, AppError> {
     let exports_writable = dir_writable(&paths.exports);
     let attachment_file_count = file_count(&paths.attachments);
     let backups = backup_files(&paths.backups);
-    let latest = backups.last().cloned();
+    // A ZIP extension is not evidence of a usable recovery copy.
+    // Check newest-first; retain older valid backups as fallback.
+    let latest = backups.iter().rev()
+        .find(|p| crate::restore::validate_backup(p).is_ok()).cloned();
     let latest_backup_age_hours = latest.as_ref().and_then(|p| age_hours(p));
 
     let mut warnings = Vec::new();
@@ -84,20 +91,24 @@ pub fn readiness(paths: &AppPaths) -> Result<RuntimeReadiness, AppError> {
     if !attachments_writable { warnings.push("Attachments folder is not writable".into()); }
     if !backups_writable { warnings.push("Backup folder is not writable".into()); }
     if !exports_writable { warnings.push("Export folder is not writable".into()); }
-    if backups.is_empty() { warnings.push("No verified local backup exists yet".into()); }
+    if latest.is_none() { warnings.push("No verified local backup exists yet".into()); }
+    if backups.last().is_some() && backups.last() != latest.as_ref() {
+        warnings.push("Newest backup failed validation; older verified backup may be available".into());
+    }
     if let Some(age) = latest_backup_age_hours { if age > 72.0 { warnings.push(format!("Latest backup is {:.0} hours old", age)); } }
 
     let core_ok = integrity == "ok"
         && foreign_key_violations == 0
         && schema_version == db::CURRENT_SCHEMA_VERSION
         && data_writable && attachments_writable && backups_writable && exports_writable;
-    let ready_for_live_data = core_ok && !backups.is_empty();
+    let ready_for_live_data = core_ok && latest.is_some();
 
     Ok(RuntimeReadiness {
         schema_version,
         integrity,
         foreign_key_violations,
         database_path: paths.database().to_string_lossy().to_string(),
+        draft_namespace,
         database_size_bytes,
         data_path: paths.data.to_string_lossy().to_string(),
         attachments_path: paths.attachments.to_string_lossy().to_string(),
@@ -114,4 +125,29 @@ pub fn readiness(paths: &AppPaths) -> Result<RuntimeReadiness, AppError> {
         warnings,
         ready_for_live_data,
     })
+}
+
+#[cfg(test)]
+mod release_readiness_tests {
+    use super::*;
+    #[test]
+    fn corrupt_zip_does_not_establish_recovery_readiness() {
+        let root=std::env::temp_dir().join(format!("ptj-readiness-{}",uuid::Uuid::new_v4()));
+        let paths=AppPaths{data:root.join("data"),attachments:root.join("attachments"),
+            backups:root.join("backups"),exports:root.join("exports"),logs:root.join("logs"),root};
+        for dir in [&paths.data,&paths.attachments,&paths.backups,&paths.exports,&paths.logs] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(paths.backups.join("invalid.zip"), b"not a backup").unwrap();
+        let first=readiness(&paths).unwrap();
+        assert!(!first.ready_for_live_data);
+        assert!(first.latest_backup_path.is_none());
+        assert_eq!(first.backup_count,1);
+        let good=crate::backup::create_backup(&paths).unwrap();
+        let next=readiness(&paths).unwrap();
+        assert!(next.ready_for_live_data);
+        assert_eq!(next.latest_backup_path.as_deref(),good.to_str());
+        assert_eq!(next.backup_count,2);
+        fs::remove_dir_all(&paths.root).unwrap();
+    }
 }

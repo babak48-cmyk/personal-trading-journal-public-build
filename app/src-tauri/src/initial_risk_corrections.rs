@@ -232,8 +232,23 @@ mod tests{
         assert_eq!(original,100.0);
         let effective=repository::get_trade_detail(&c,"t").unwrap();
         assert_eq!(effective.metrics.initial_risk_dollars,Some(200.0));
+        let journal=repository::list_journal_trades(&c,repository::JournalFilterInput::default()).unwrap();
+        assert_eq!(journal.len(),1);
+        assert_eq!(journal[0].audited_initial_risk_correction_count,1);
+        assert_eq!(journal[0].audited_source_type_correction_count,0);
         assert!((effective.metrics.realized_r.unwrap()-0.48).abs()<1e-9);
         assert_eq!(effective.risk_snapshots[0].risk_dollars,Some(200.0));
+        // Fill preview and persisted metrics must share the corrected INITIAL denominator.
+        let fill=crate::fill_corrections::FillCorrectionRequest{
+            execution_id:"f2".into(),field:crate::fill_corrections::FillField::Fees,
+            expected_effective:Some(0.0),replacement:Some(2.0),reason:"Confirmed additional exit fee".into(),
+        };
+        let fill_preview=crate::fill_corrections::preview_fill_correction(&c,&fill).unwrap();
+        assert_eq!(fill_preview.expected_revision,0);
+        assert!((fill_preview.before.realized_r.unwrap()-0.48).abs()<1e-9);
+        assert!((fill_preview.after.realized_r.unwrap()-0.47).abs()<1e-9);
+        assert_eq!(fill_preview.after.net_realized_pnl,Some(94.0));
+        assert_eq!(repository::get_trade_detail(&c,"t").unwrap().metrics.net_realized_pnl,Some(96.0));
         assert!(c.execute("UPDATE initial_risk_correction_events SET replacement_risk_dollars=900",[]).is_err());
         assert!(c.execute("DELETE FROM initial_risk_correction_events",[]).is_err());
         assert_eq!(db::integrity_check(&c).unwrap(),"ok");

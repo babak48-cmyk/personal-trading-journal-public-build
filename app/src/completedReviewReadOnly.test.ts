@@ -67,3 +67,13 @@ describe('completed trade Review read-only presentation', () => {
     expect(asMap(completed('second', { decision_quality: 'A' }))['Decision quality']).toBe('A');
   });
 });
+
+it('uses saved label and version for retired or renamed choices',()=>{
+  const review = { review_id:'review', trade_id:'trade', status: 'COMPLETED', mistake_type_ids: ['mistake'], mistake_labels: { mistake: 'Original mistake' } } as Parameters<typeof completedReviewReadOnlyRows>[0];
+  const check = { trade_rule_check_id:'check', trade_id:'trade', checked_at:'now', any_violation: true, violated_rule_version_ids: ['version'],
+    violated_rule_labels: { version: 'Original rule' }, violated_rule_versions: { version: '1.0' },
+  } as NonNullable<Parameters<typeof completedReviewReadOnlyRows>[1]>;
+  const rows = completedReviewReadOnlyRows(review,check,[],[]);
+  expect(rows).toContainEqual({ label: 'Mistakes', value: 'Original mistake' });
+  expect(rows).toContainEqual({ label: 'Violated rule versions', value: 'Original rule (1.0)' });
+});

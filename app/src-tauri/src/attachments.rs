@@ -94,7 +94,20 @@ fn normalize_stage(stage: &str) -> Result<String, AppError> {
     }
 }
 
+fn ensure_caption_requirement(conn:&Connection,caption:Option<&str>)->Result<(),AppError>{
+    let raw=crate::db::setting(conn,"field_requirement_overrides_v1")?.unwrap_or_else(||"{}".into());
+    let map:serde_json::Value=serde_json::from_str(&raw)
+        .map_err(|_|AppError::Validation("invalid saved field requirement settings".into()))?;
+    let rules=map.as_object().ok_or_else(||AppError::Validation("invalid saved field requirement settings".into()))?;
+    if rules.get("attachment.caption").and_then(|v|v.as_bool())==Some(true)
+        && caption.is_none_or(|v|v.trim().is_empty()){
+        return Err(AppError::Validation("Complete required field: attachment.caption".into()));
+    }
+    Ok(())
+}
+
 pub fn import_attachment(conn: &Connection, paths: &AppPaths, input: ImportAttachmentInput) -> Result<AttachmentDto, AppError> {
+    ensure_caption_requirement(conn,input.caption.as_deref())?;
     validate_owner(conn, &input.owner_type, &input.owner_id)?;
     let stage = normalize_stage(&input.stage)?;
     let source = PathBuf::from(&input.source_path);
@@ -138,6 +151,7 @@ pub fn list_attachments(conn: &Connection, owner_type: &str, owner_id: &str) -> 
 }
 
 pub fn update_attachment(conn: &Connection, input: UpdateAttachmentInput) -> Result<AttachmentDto, AppError> {
+    ensure_caption_requirement(conn,input.caption.as_deref())?;
     let stage = normalize_stage(&input.stage)?;
     let changed = conn.execute(
         "UPDATE attachments SET stage=?1,caption=?2 WHERE attachment_id=?3",
@@ -222,3 +236,25 @@ pub fn attachment_data_url(conn: &Connection, paths: &AppPaths, attachment_id: &
     Ok(format!("data:{};base64,{}",media_type,STANDARD.encode(bytes)))
 }
 
+
+#[cfg(test)]
+mod caption_requirement_tests {
+    use super::*;
+    #[test]
+    fn required_caption_blocks_metadata_update_without_mutating_original(){
+        let conn=Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+        CREATE TABLE attachments(attachment_id TEXT PRIMARY KEY,owner_type TEXT,owner_id TEXT,stage TEXT,occurred_at TEXT,original_filename TEXT,media_type TEXT,file_size INTEGER,sha256 TEXT,caption TEXT,created_at TEXT);
+        INSERT INTO attachments VALUES('a','SESSION','s','ENTRY',NULL,NULL,NULL,NULL,NULL,'Original','now');
+        INSERT INTO app_settings VALUES('field_requirement_overrides_v1','{\"attachment.caption\":true}');").unwrap();
+        assert!(ensure_caption_requirement(&conn,None).is_err());
+        assert!(update_attachment(&conn,UpdateAttachmentInput{attachment_id:"a".into(),stage:"OTHER".into(),caption:Some("  ".into())}).is_err());
+        let original=get_attachment(&conn,"a").unwrap().unwrap();
+        assert_eq!(original.caption.as_deref(),Some("Original"));
+        assert_eq!(original.stage,"ENTRY");
+        let changed=update_attachment(&conn,UpdateAttachmentInput{attachment_id:"a".into(),stage:"OTHER".into(),caption:Some("UNKNOWN".into())}).unwrap();
+        assert_eq!(changed.caption.as_deref(),Some("UNKNOWN"));
+        conn.execute("DELETE FROM app_settings",[]).unwrap();
+        assert!(ensure_caption_requirement(&conn,None).is_ok());
+    }
+}

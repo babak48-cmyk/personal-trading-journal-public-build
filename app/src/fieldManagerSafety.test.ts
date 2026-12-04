@@ -4,6 +4,7 @@ import {
   FIELD_CONTROL_INVENTORY,
   ACTIVE_VISIBILITY_FIELD_IDS,
   RENDERED_FIELD_TEXT_IDS,
+  WORKFLOW_TEXT_ONLY_FIELD_IDS,
   fieldConnectionReport,
   fieldConnectionSummary,
   isFieldPresented,
@@ -23,7 +24,19 @@ describe('Field Manager integration safety', () => {
     expect(new Set(ACTIVE_VISIBILITY_FIELD_IDS).size).toBe(ACTIVE_VISIBILITY_FIELD_IDS.length);
     expect(new Set(RENDERED_FIELD_TEXT_IDS).size).toBe(RENDERED_FIELD_TEXT_IDS.length);
     const protectedSetup=["setup.marketContext","setup.zoneLocation","setup.prerequisites","setup.entryTriggers","setup.supportingEvidence","setup.contraryEvidence","setup.invalidation"];
-    expect(new Set(RENDERED_FIELD_TEXT_IDS)).toEqual(new Set([...ACTIVE_VISIBILITY_FIELD_IDS,...protectedSetup]));
+    const presentationOnly=['psychology.emotionAffected','psychology.state','psychology.stage','candidate.trendRelationship','session.date', 'session.instrument', 'session.environment', 'candidate.intent', 'candidate.priceMode', 'trade.entryPrice', 'trade.stopPrice', 'trade.quantity','plan.bias','candidate.price','decision.type','decision.reason','planRevision.bias','planRevision.reason','candidateRevision.reason','liveZone.reason','fill.action','fill.price','fill.quantity','management.newStop','decision.direction','decision.mismatchReason','trade.entryCommission','trade.entryFees','fill.commission','fill.fees','candidate.status','evidence.type','evidence.role','rule.violationReported','rule.violatedIds','attachment.stage','setup.name','setup.evidenceName','setup.evidenceRole'];
+    expect(new Set(RENDERED_FIELD_TEXT_IDS)).toEqual(new Set([...ACTIVE_VISIBILITY_FIELD_IDS,...protectedSetup,...presentationOnly,...WORKFLOW_TEXT_ONLY_FIELD_IDS]));
+    for(const id of presentationOnly){
+      expect(inventory.get(id)?.formalFieldId).toBe(id);
+      expect(FIELD_DEFINITION_BY_ID[id]).toBeDefined();
+      expect(ACTIVE_VISIBILITY_FIELD_IDS.some(x=>x===id)).toBe(false);
+      expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{})).toBe(true);
+    }
+    for(const id of WORKFLOW_TEXT_ONLY_FIELD_IDS){
+      expect(inventory.get(id)?.protectedReason).toBeTruthy();
+      expect(statuses.get(id)).toBe('PROTECTED');
+      expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{})).toBe(true);
+    }
     for(const id of protectedSetup){
       expect(FIELD_DEFINITION_BY_ID[id]?.systemLocked).toBe(true);
       expect(isFieldPresented(id,true,{[id]:false},{[id]:'DETAILED_ONLY'},{})).toBe(true);
@@ -34,10 +47,10 @@ describe('Field Manager integration safety', () => {
       expect(entry, id+' is absent from the All-Inputs inventory').toBeDefined();
       expect(entry?.formalFieldId, id+' has no formal definition link').toBe(id);
       expect(FIELD_DEFINITION_BY_ID[id], id+' is missing its live field definition').toBeDefined();
-      expect(statuses.get(id), id+' is not fully connected').toBe('CONNECTED');
+      expect(statuses.get(id), id+' has incorrect capability classification').toBe(FIELD_DEFINITION_BY_ID[id].requirementManaged===false?'VISIBILITY_ONLY':'CONNECTED');
     }
     expect(['setup.sourceTrade','setup.notes','setup.evidenceHelp'].every(id=>
-      inventory.get(id)?.formalFieldId===id&&statuses.get(id)==='CONNECTED')).toBe(true);
+      inventory.get(id)?.formalFieldId===id&&statuses.get(id)==='VISIBILITY_ONLY')).toBe(true);
   });
 
   it('classifies all inventory fields exactly once', () => {
@@ -55,7 +68,7 @@ describe('Field Manager integration safety', () => {
     expect(report.find(x => x.id === 'evidence.price')?.status).toBe('CONNECTED');
     expect(report.find(x => x.id === 'evidence.direction')?.status).toBe('CONNECTED');
     expect(report.find(x => x.id === 'review.note')?.status).toBe('CONNECTED');
-    expect(fieldConnectionSummary().VISIBILITY_ONLY).toBe(0);
+    expect(fieldConnectionSummary().VISIBILITY_ONLY).toBe(4);
   });
 
   it('does not conceal a conditionally required field in Quick', () => {
@@ -124,7 +137,7 @@ describe('All-input coverage regression boundaries', () => {
 describe('Review mistakes Field Manager connection', () => {
   it('customizes visibility without forcing a trader to invent a mistake', () => {
     const id='review.mistakes';
-    expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('CONNECTED');
+    expect(fieldConnectionReport().find(x=>x.id===id)?.status).toBe('VISIBILITY_ONLY');
     expect(isUserRequired(id,{})).toBe(false);
     expect(isUserRequired(id,{[id]:true})).toBe(false);
     expect(isFieldPresented(id,true,{[id]:false},{},{})).toBe(false);
@@ -312,4 +325,23 @@ describe('Trade Review note field manager integration',()=>{
       expect(FIELD_DEFINITION_BY_ID[id]?.systemLocked).toBe(false);
     }
   });
+});
+
+describe('Protected financial and management input ordering',()=>{
+  it.each([['trade.entryCommission','trade.entryFees'],['fill.commission','fill.fees'],['management.newStop','management.reason']])('reorders %s and %s without changing field identity',(first,second)=>{
+    expect(orderFieldIdsWithinSection([first,second],{[second]:0,[first]:1})).toEqual([second,first]);
+    expect(isFieldPresented(first,true,{[first]:false},{[first]:'DETAILED_ONLY'},{})).toBe(true);
+  });
+});
+
+describe('Revision, psychology and fill ordering',()=>{
+ it.each([
+  ['planRevision.bias','planRevision.reason','planRevision.evidence'],
+  ['psychology.state','psychology.stage','psychology.intensity'],
+  ['fill.action','fill.price','fill.quantity','fill.reason']
+ ])('reorders existing fields without removing any identities',(...ids)=>{
+   const ranks=Object.fromEntries(ids.map((id,index)=>[id,ids.length-index]));
+   expect(orderFieldIdsWithinSection(ids,ranks)).toEqual([...ids].reverse());
+   expect(new Set(orderFieldIdsWithinSection(ids,ranks))).toEqual(new Set(ids));
+ });
 });

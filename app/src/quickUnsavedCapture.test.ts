@@ -69,3 +69,9 @@ describe('Quick capture navigation — no silent loss',()=>{
     expect(hasUnsavedReviewChanges({...stale,emotionAffected:true},null,null)).toBe(true);
   });
 });
+
+it('protects an explicit order-type-only draft and leaves unknown untouched',()=>{
+  expect(hasUnsavedEntryInputs({...emptyEntry,orderType:'LIMIT'})).toBe(true);
+  expect(hasUnsavedManagementInputs({...emptyManagement,orderType:'STOP'})).toBe(true);
+  expect(hasUnsavedEntryInputs({...emptyEntry,orderType:''})).toBe(false);
+});

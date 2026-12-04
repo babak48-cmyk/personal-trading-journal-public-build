@@ -1,4 +1,6 @@
+import {JournalIcon} from './JournalIcon';
 import {useEffect,useRef,useState} from 'react';
+import {verifiedSourceTypeReadback} from './nonFillCorrectionReadback';
 import {localApi,type HistoricalSourceReadout,type SourceTypeCorrectionEvent,
 type SourceTypeCorrectionRequest,type SourceTypeCorrectionPreview,
 type LevelSourceType} from './services/localApi';
@@ -6,9 +8,11 @@ type LevelSourceType} from './services/localApi';
 /** Historical classification correction. This is NOT an additional live Zone
  * revision, a new source observation, or evidence of a profitable setup.
  */
-export function AuditedSourceCorrectionPanel({tradeId,readOnly,onApplied}:{
-  tradeId:string;readOnly:boolean;onApplied:()=>void;
+export function AuditedSourceCorrectionPanel({tradeId,readOnly,onApplied,fieldText={}}:{
+  tradeId:string;readOnly:boolean;fieldText?:Record<string,{label?:string;help?:string}>;onApplied:()=>void;
 }){
+  const labelFor=(id:string,fallback:string)=>fieldText[id]?.label?.trim()||fallback;
+  const helpFor=(id:string)=>fieldText[id]?.help?<small title={fieldText[id].help}> ⓘ</small>:null;
   const [sources,setSources]=useState<HistoricalSourceReadout[]|null>(null);
   const [events,setEvents]=useState<SourceTypeCorrectionEvent[]|null>(null);
   const [types,setTypes]=useState<LevelSourceType[]|null>(null);
@@ -31,8 +35,9 @@ export function AuditedSourceCorrectionPanel({tradeId,readOnly,onApplied}:{
       reason:reason.trim()};
   };
   async function reload(){
+    if(busy||saveLock.current)return;
     const id=++epoch.current;
-    setBusy(true);setUncertain(false);setPreview(null);setSignature('');
+    setBusy(true);setUncertain(true);setPreview(null);setSignature('');
     try{
       const [all,history,sourceTypes]=await Promise.all([
         localApi.listTradeHistoricalSources(tradeId),
@@ -40,7 +45,7 @@ export function AuditedSourceCorrectionPanel({tradeId,readOnly,onApplied}:{
         localApi.listAllLevelSources()
       ]);
       if(id!==epoch.current)return;
-      setSources(all);setEvents(history);setTypes(sourceTypes);
+      setSources(all);setEvents(history);setTypes(sourceTypes);setUncertain(false);
       setMessage('Historical source and audit history verified from local SQLite.');
     }catch(e){
       if(id===epoch.current){
@@ -75,7 +80,7 @@ export function AuditedSourceCorrectionPanel({tradeId,readOnly,onApplied}:{
       if(result.candidate_source_id!==input.candidate_source_id||
          result.current_effective_type_id!==input.expected_effective_type_id||
          result.expected_revision!==input.expected_revision||
-         result.replacement_type_id!==input.replacement_type_id)
+         result.replacement_type_id!==input.replacement_type_id||result.reason!==input.reason||result.candidate_revision_id!==active?.candidate_revision_id||!result.monetary_result_unchanged)
         throw new Error('Source preview does not match original Zone revision and current audit');
       setPreview(result);setSignature(JSON.stringify(input));
       setMessage('Read the historical type change, affected Decision sample, and reason before confirming.');
@@ -94,10 +99,7 @@ export function AuditedSourceCorrectionPanel({tradeId,readOnly,onApplied}:{
         localApi.listTradeSourceTypeCorrections(tradeId)
       ]);
       if(id!==epoch.current)return;
-      if(!history.some(e=>e.correction_id===receipt.correction_id)||
-         !updated.some(x=>x.candidate_source_id===input.candidate_source_id&&
-           x.effective_source_type_id===input.replacement_type_id&&
-           x.revision===input.expected_revision+1))
+      if(!verifiedSourceTypeReadback(input,receipt,history,updated))
         throw new Error('Correction could not be verified from saved historical source and audit');
       setSources(updated);setEvents(history);setPreview(null);setSignature('');
       setReplacement('');setReason('');
@@ -111,26 +113,26 @@ export function AuditedSourceCorrectionPanel({tradeId,readOnly,onApplied}:{
     }finally{saveLock.current=false;if(id===epoch.current)setBusy(false);}
   }
   return <details className="guidedMore" aria-label="Audited historical Level Source type correction">
-    <summary>Correct a recorded Level Source type · immutable historical audit</summary>
+    <summary><JournalIcon name="level"/>Correct a recorded Level Source type · immutable historical audit</summary>
     <p className="subtle">Only use this when the source classification was entered incorrectly. A genuine change of market structure belongs to a later timestamped Zone revision. The original source, Decision revision and timestamps are preserved. This is not entry confirmation.</p>
     {sources===null?<p role="status">{uncertain?'Cannot verify source history; use re-read below.':'Reading saved Level Source history…'}</p>:sources.length===0?
       <p className="subtle">No saved source provenance tied to this Trade's original Decision revision.</p>:<>
       <div className="formGrid">
-        <label>Historical Level Source
+        <label>{labelFor('correction.source.id',"Historical Level Source")}{helpFor('correction.source.id')}
           <select value={selected} disabled={busy} onChange={e=>{invalid();setSelected(e.target.value);setReplacement('');}}>
             <option value="">Select source from saved Decision…</option>
             {sources.map(s=><option key={s.candidate_source_id} value={s.candidate_source_id}>{s.effective_label} · {s.candidate_source_id.slice(-8)}</option>)}
           </select>
         </label>
         {active&&<p className="subtle">Original classification: {active.original_label} · currently effective: {active.effective_label} · {active.revision} correction(s). Decision revision ID: {active.candidate_revision_id}</p>}
-        {!readOnly&&!uncertain&&active&&<><label>Correct source type
+        {!readOnly&&!uncertain&&active&&<><label>{labelFor('correction.source.type',"Correct source type")}{helpFor('correction.source.type')}
           <select value={replacement} disabled={busy} onChange={e=>{invalid();setReplacement(e.target.value);}}>
             <option value="">Select historically correct type…</option>
             {(types??[]).filter(x=>x.source_type_id!==active.effective_source_type_id).map(t=>
               <option key={t.source_type_id} value={t.source_type_id}>{t.label}{!t.active?' (inactive historical option)':''}</option>)}
           </select>
         </label>
-        <label>Mandatory reason for mistaken recorded classification
+        <label>{labelFor('correction.source.reason',"Mandatory reason for mistaken recorded classification")}{helpFor('correction.source.reason')}
           <textarea rows={2} maxLength={500} value={reason} disabled={busy}
             onChange={e=>{invalid();setReason(e.target.value);}}
             placeholder="What was entered incorrectly, and what establishes the original correct type?"/>

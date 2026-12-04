@@ -2,7 +2,7 @@
  * capture stage. Stable IDs and historical labels remain unchanged.
  */
 export function normalizedCustomLabel(label:string):string{
-  return label.normalize('NFKC').trim().replace(/\s+/gu,' ').toLocaleLowerCase();
+  return label.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase();
 }
 export function isUniqueActiveCustomLabel(
   label:string,

@@ -117,10 +117,12 @@ pub struct EvidenceTypeDto {
     pub label: String,
     pub family: String,
     pub research_status: String,
+    pub active: bool,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct EvidenceObservationInput {
+    pub present: Option<bool>,
     pub session_id: String,
     pub candidate_id: Option<String>,
     pub evidence_type_id: String,
@@ -134,6 +136,8 @@ pub struct EvidenceObservationInput {
 
 #[derive(Debug, Serialize)]
 pub struct EvidenceObservationDto {
+    pub present: bool,
+    pub trade_id: Option<String>,
     pub evidence_id: String,
     pub occurred_at: String,
     pub candidate_id: Option<String>,
@@ -680,10 +684,48 @@ pub fn reorder_level_sources(conn: &mut Connection, input: ReorderLevelSourcesIn
 
 
 pub fn list_evidence_types(conn: &Connection) -> Result<Vec<EvidenceTypeDto>, AppError> {
+    query_evidence_types(conn, false)
+}
+
+pub fn query_evidence_types(conn: &Connection, include_inactive: bool) -> Result<Vec<EvidenceTypeDto>, AppError> {
     let workspace_id = ensure_default_workspace(conn)?;
-    let mut stmt = conn.prepare("SELECT evidence_type_id,code,label,family,research_status FROM evidence_types WHERE workspace_id=?1 AND active=1 ORDER BY family,label")?;
-    let rows = stmt.query_map([workspace_id], |r| Ok(EvidenceTypeDto{evidence_type_id:r.get(0)?, code:r.get(1)?, label:r.get(2)?, family:r.get(3)?, research_status:r.get(4)?}))?;
+    let mut stmt = conn.prepare("SELECT evidence_type_id,code,label,family,research_status,active
+        FROM evidence_types WHERE workspace_id=?1 AND (active=1 OR ?2)
+        ORDER BY display_order,family,label,evidence_type_id")?;
+    let rows = stmt.query_map(params![workspace_id,include_inactive], |r| Ok(EvidenceTypeDto {
+        evidence_type_id:r.get(0)?,code:r.get(1)?,label:r.get(2)?,family:r.get(3)?,
+        research_status:r.get(4)?,active:r.get(5)?,
+    }))?;
     Ok(rows.collect::<Result<Vec<_>,_>>()?)
+}
+
+fn ensure_scoped_standard_fields(conn:&Connection,fields:&[(&str,bool)])->Result<(),AppError>{
+    let raw=crate::db::setting(conn,"field_requirement_overrides_v1")?.unwrap_or_else(||"{}".into());
+    let map:serde_json::Value=serde_json::from_str(&raw)
+        .map_err(|_|AppError::Validation("invalid saved field requirement settings".into()))?;
+    let rules=map.as_object().ok_or_else(||AppError::Validation("invalid saved field requirement settings".into()))?;
+    for &(field,present) in fields {
+        if !present && rules.get(field).and_then(|v|v.as_bool())==Some(true){
+            return Err(AppError::Validation(format!("Complete required field: {field}")));
+        }
+    }
+    Ok(())
+}
+
+fn required_text_present(value:Option<&str>)->bool{
+    value.is_some_and(|v|!v.trim().is_empty())
+}
+
+fn ensure_new_zone_standard_fields(conn:&Connection,c:&CandidateDraftInput)->Result<(),AppError>{
+    if c.sources.iter().any(|s|s.source_type_id.trim().is_empty()){
+        return Err(AppError::Validation("Select valid level sources".into()));
+    }
+    ensure_scoped_standard_fields(conn,&[
+        ("candidate.label",required_text_present(c.label.as_deref())),
+        ("candidate.sources",!c.sources.is_empty()),
+        ("candidate.requiredConditions",c.required_conditions.iter().any(|x|!x.trim().is_empty())),
+        ("candidate.invalidationConditions",c.invalidation_conditions.iter().any(|x|!x.trim().is_empty())),
+    ])
 }
 
 fn validate_candidate(c: &CandidateDraftInput) -> Result<(), AppError> {
@@ -706,6 +748,14 @@ pub fn confirm_initial_plan(conn: &mut Connection, input: ConfirmInitialPlanInpu
     if status != "DRAFT" && status != "PLANNING" { return Err(AppError::Validation("initial plan can only be confirmed from draft/planning".into())); }
     let existing: i64 = tx.query_row("SELECT COUNT(*) FROM session_plan_revisions WHERE session_id=?1", [&input.session_id], |r| r.get(0))?;
     if existing != 0 { return Err(AppError::Validation("initial plan already exists".into())); }
+    ensure_scoped_standard_fields(&tx,&[
+        ("plan.mainScenario",required_text_present(input.main_scenario.as_deref())),
+        ("plan.alternativeScenario",required_text_present(input.alternative_scenario.as_deref())),
+        ("plan.preSessionState",required_text_present(input.pre_session_state.as_deref())),
+        ("plan.preSessionStateIntensity",input.pre_session_state_intensity.is_some()),
+    ])?;
+    for c in &input.candidates { ensure_new_zone_standard_fields(&tx,c)?; }
+    for stage in ["session","premarket-plan"] { crate::custom_fields::ensure_required_values(&tx,stage,Some(&input.session_id))?; }
     let revision_id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let expected = serde_json::to_string(&input.expected_context)?;
@@ -769,6 +819,8 @@ pub fn add_live_candidate(conn: &mut Connection, input: AddLiveCandidateInput) -
     let tx = conn.transaction()?;
     let (instrument_id,status):(String,String)=tx.query_row("SELECT instrument_id,status FROM sessions WHERE session_id=?1",[&input.session_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
     if status != "ACTIVE" { return Err(AppError::Validation("live zones can only be added to an active session".into())); }
+    ensure_new_zone_standard_fields(&tx,&input.candidate)?;
+    ensure_scoped_standard_fields(&tx,&[("planRevision.evidence",required_text_present(input.new_evidence_summary.as_deref()))])?;
     let prev:(String,i64,String,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>)=tx.query_row(
         "SELECT revision_id,revision_number,COALESCE(initial_bias,'UNKNOWN'),market_posture,main_scenario,alternative_scenario,expected_context_json,scenario_invalidation,things_not_to_do_json FROM session_plan_revisions WHERE session_id=?1 ORDER BY revision_number DESC LIMIT 1",
         [&input.session_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?)))?;
@@ -794,12 +846,19 @@ pub fn add_evidence_observation(conn:&Connection,input:EvidenceObservationInput)
     if let Some(ref cid)=input.candidate_id {
         let owner_session:String=conn.query_row("SELECT session_id FROM candidates WHERE candidate_id=?1",[cid],|r|r.get(0))?;
         if owner_session!=input.session_id { return Err(AppError::Validation("candidate does not belong to session".into())); }
+        ensure_scoped_standard_fields(conn,&[
+            ("evidence.direction",matches!(input.direction.as_deref(),Some("NEUTRAL"|"BUY"|"SELL"))),
+            ("evidence.price",input.price.is_some()),
+            ("evidence.note",required_text_present(input.note.as_deref())),
+        ])?;
     }
-    let exists:i64=conn.query_row("SELECT COUNT(*) FROM evidence_types WHERE evidence_type_id=?1 AND active=1",[&input.evidence_type_id],|r|r.get(0))?;
-    if exists==0 { return Err(AppError::Validation("unknown or inactive evidence type".into())); }
+    if input.price.is_some_and(|p|!p.is_finite()){return Err(AppError::Validation("invalid observed price".into()));}
     let id=Uuid::new_v4().to_string(); let now=Utc::now().to_rfc3339();
-    conn.execute("INSERT INTO evidence_observations(evidence_id,session_id,candidate_id,evidence_type_id,role,occurred_at,direction,price,numeric_value,strength,present,note,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,?11,'NATIVE')",
-        params![id,input.session_id,input.candidate_id,input.evidence_type_id,input.role,now,input.direction,input.price,input.numeric_value,input.strength,input.note])?;
+    let inserted = conn.execute("INSERT INTO evidence_observations(evidence_id,session_id,candidate_id,evidence_type_id,role,occurred_at,direction,price,numeric_value,strength,present,note,provenance,label_at_selection)
+        SELECT ?1,?2,?3,evidence_type_id,?5,?6,?7,?8,?9,?10,?11,?12,'NATIVE',label
+        FROM evidence_types WHERE evidence_type_id=?4 AND active=1",
+        params![id,input.session_id,input.candidate_id,input.evidence_type_id,input.role,now,input.direction,input.price,input.numeric_value,input.strength,if input.present.unwrap_or(true){1}else{0},input.note])?;
+    if inserted != 1 { return Err(AppError::Validation("unknown or inactive evidence type".into())); }
     Ok(id)
 }
 
@@ -818,8 +877,8 @@ pub fn add_evidence_observations_atomic(conn:&mut Connection,inputs:Vec<Evidence
 }
 
 pub fn list_candidate_evidence(conn:&Connection,candidate_id:&str)->Result<Vec<EvidenceObservationDto>,AppError>{
-    let mut stmt=conn.prepare("SELECT eo.evidence_id,COALESCE(eo.occurred_at,''),eo.candidate_id,eo.evidence_type_id,et.label,eo.role,eo.direction,eo.price,eo.numeric_value,eo.strength,eo.note FROM evidence_observations eo JOIN evidence_types et ON et.evidence_type_id=eo.evidence_type_id WHERE eo.candidate_id=?1 ORDER BY eo.occurred_at DESC,eo.rowid DESC")?;
-    let rows=stmt.query_map([candidate_id],|r|Ok(EvidenceObservationDto{evidence_id:r.get(0)?,occurred_at:r.get(1)?,candidate_id:r.get(2)?,evidence_type_id:r.get(3)?,evidence_label:r.get(4)?,role:r.get(5)?,direction:r.get(6)?,price:r.get(7)?,numeric_value:r.get(8)?,strength:r.get(9)?,note:r.get(10)?}))?;
+    let mut stmt=conn.prepare("SELECT eo.evidence_id,COALESCE(eo.occurred_at,''),eo.candidate_id,eo.evidence_type_id,COALESCE(eo.label_at_selection,et.original_label,et.label),eo.role,eo.direction,eo.price,eo.numeric_value,eo.strength,eo.note,eo.present,eo.trade_id FROM evidence_observations eo JOIN evidence_types et ON et.evidence_type_id=eo.evidence_type_id WHERE eo.candidate_id=?1 ORDER BY eo.occurred_at DESC,eo.rowid DESC")?;
+    let rows=stmt.query_map([candidate_id],|r|Ok(EvidenceObservationDto{trade_id:r.get(12)?,evidence_id:r.get(0)?,occurred_at:r.get(1)?,candidate_id:r.get(2)?,evidence_type_id:r.get(3)?,evidence_label:r.get(4)?,role:r.get(5)?,direction:r.get(6)?,price:r.get(7)?,numeric_value:r.get(8)?,strength:r.get(9)?,note:r.get(10)?,present:r.get::<_,i64>(11)?==1}))?;
     Ok(rows.collect::<Result<Vec<_>,_>>()?)
 }
 
@@ -842,6 +901,7 @@ pub fn create_plan_revision(conn: &mut Connection, input: CreatePlanRevisionInpu
     let tx=conn.transaction()?;
     let status:String=tx.query_row("SELECT status FROM sessions WHERE session_id=?1",[&input.session_id],|r|r.get(0))?;
     if status!="ACTIVE" { return Err(AppError::Validation("plan revisions require an active session".into())); }
+    ensure_scoped_standard_fields(&tx,&[("planRevision.evidence",required_text_present(input.new_evidence_summary.as_deref()))])?;
     let prev:(String,i64,String,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>)=tx.query_row(
         "SELECT revision_id,revision_number,COALESCE(initial_bias,'UNKNOWN'),market_posture,main_scenario,alternative_scenario,expected_context_json,scenario_invalidation,things_not_to_do_json FROM session_plan_revisions WHERE session_id=?1 ORDER BY revision_number DESC LIMIT 1",
         [&input.session_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?)))?;
@@ -891,12 +951,12 @@ pub fn add_candidate_status(conn:&Connection,input:AddCandidateStatusInput)->Res
 pub fn list_plan_timeline(conn:&Connection,session_id:&str)->Result<Vec<TimelineEventDto>,AppError>{
     let mut out=Vec::new();
     let mut p=conn.prepare("SELECT created_at,revision_type,revision_number,initial_bias,why_changed FROM session_plan_revisions WHERE session_id=?1 ORDER BY created_at")?;
-    for row in p.query_map([session_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<String>>(4)?)))? { let (at,typ,num,bias,why)=row?; out.push(TimelineEventDto{occurred_at:at,event_type:"PLAN_REVISION".into(),title:if typ=="INITIAL"{"Initial plan confirmed".into()}else{format!("Plan revision #{num}")},detail:why.or(bias),revision_number:Some(num),candidate_id:None}); }
+    for row in p.query_map([session_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<String>>(4)?)))? { let (at,typ,num,bias,why)=row?; out.push(TimelineEventDto{occurred_at:at,event_type:"PLAN_REVISION".into(),title:if typ=="INITIAL"{"Initial plan confirmed".into()}else{format!("Plan revision #{num}")},detail:why.or_else(||bias.map(|value|match value.as_str(){"LONG"=>"Bullish".into(),"SHORT"=>"Bearish".into(),"NEUTRAL"=>"Sideways".into(),"MIXED"=>"Mixed".into(),"UNKNOWN"=>"Unclear".into(),_=>value})),revision_number:Some(num),candidate_id:None}); }
     let mut c=conn.prepare("SELECT cr.created_at,cr.revision_number,c.candidate_id,COALESCE(c.label,'Zone'),cr.change_type,cr.change_reason FROM candidate_revisions cr JOIN candidates c ON c.candidate_id=cr.candidate_id WHERE c.session_id=?1 ORDER BY cr.created_at")?;
     for row in c.query_map([session_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,Option<String>>(5)?)))? { let (at,num,cid,label,change,reason)=row?; out.push(TimelineEventDto{occurred_at:at,event_type:"CANDIDATE_REVISION".into(),title:if num==1{format!("{label} created")}else{format!("{label}: {change}")},detail:reason,revision_number:Some(num),candidate_id:Some(cid)}); }
     let mut st=conn.prepare("SELECT se.occurred_at,c.candidate_id,COALESCE(c.label,'Zone'),se.status,se.reason FROM candidate_status_events se JOIN candidates c ON c.candidate_id=se.candidate_id WHERE c.session_id=?1 ORDER BY se.occurred_at")?;
     for row in st.query_map([session_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?)))? { let (at,cid,label,status,reason)=row?; out.push(TimelineEventDto{occurred_at:at,event_type:"CANDIDATE_STATUS".into(),title:format!("{label} → {status}"),detail:reason,revision_number:None,candidate_id:Some(cid)}); }
-    let mut ev=conn.prepare("SELECT COALESCE(eo.occurred_at,''),eo.candidate_id,et.label,eo.role,eo.direction,eo.note FROM evidence_observations eo JOIN evidence_types et ON et.evidence_type_id=eo.evidence_type_id WHERE eo.session_id=?1 ORDER BY eo.occurred_at")?;
+    let mut ev=conn.prepare("SELECT COALESCE(eo.occurred_at,''),eo.candidate_id,COALESCE(eo.label_at_selection,et.original_label,et.label),eo.role,eo.direction,eo.note FROM evidence_observations eo JOIN evidence_types et ON et.evidence_type_id=eo.evidence_type_id WHERE eo.session_id=?1 ORDER BY eo.occurred_at")?;
     for row in ev.query_map([session_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<String>>(5)?)))? { let (at,cid,label,role,direction,note)=row?; let detail=note.or(direction); out.push(TimelineEventDto{occurred_at:at,event_type:"EVIDENCE".into(),title:format!("{label} · {role}"),detail,revision_number:None,candidate_id:cid}); }
     let mut de=conn.prepare("SELECT d.occurred_at,d.candidate_id,d.decision_type,d.reason_code,d.intended_direction,d.plan_alignment FROM candidate_decisions d WHERE d.session_id=?1 ORDER BY d.occurred_at")?;
     for row in de.query_map([session_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<String>>(5)?)))? { let (at,cid,typ,reason,direction,alignment)=row?; let detail=reason.or(alignment); let title=if let Some(d)=direction{format!("{typ} · {d}")}else{typ.clone()}; out.push(TimelineEventDto{occurred_at:at,event_type:"DECISION".into(),title,detail,revision_number:None,candidate_id:cid}); }
@@ -906,6 +966,9 @@ pub fn list_plan_timeline(conn:&Connection,session_id:&str)->Result<Vec<Timeline
 
 #[derive(Debug, Deserialize)]
 pub struct CreateCandidateDecisionInput {
+    pub reentry_from_trade_id: Option<String>,
+    #[serde(default)]
+    pub evidence_ids: Vec<String>,
     pub session_id: String,
     pub candidate_id: Option<String>,
     pub decision_type: String,
@@ -919,6 +982,8 @@ pub struct CreateCandidateDecisionInput {
 
 #[derive(Debug, Serialize)]
 pub struct CandidateDecisionDto {
+    pub reentry_from_trade_id: Option<String>,
+    pub capture_evidence_ids: Option<Vec<String>>,
     pub decision_id: String,
     pub candidate_id: Option<String>,
     pub occurred_at: String,
@@ -965,6 +1030,8 @@ pub fn create_candidate_decision(conn: &Connection, input: CreateCandidateDecisi
         && input.reason_note.as_deref().unwrap_or("").trim().is_empty() {
         return Err(AppError::Validation("No-trade and Missed decisions require a reason".into()));
     }
+    let tx = conn.unchecked_transaction()?;
+    let conn = &*tx;
     let session_status: String = conn.query_row("SELECT status FROM sessions WHERE session_id=?1", [&input.session_id], |r| r.get(0))?;
     if session_status != "ACTIVE" { return Err(AppError::Validation("decisions require an active session".into())); }
 
@@ -975,6 +1042,11 @@ pub fn create_candidate_decision(conn: &Connection, input: CreateCandidateDecisi
     let (candidate_revision_id, candidate_intent, trend_relationship) = if let Some(ref cid) = input.candidate_id {
         let owner_session: String = conn.query_row("SELECT session_id FROM candidates WHERE candidate_id=?1", [cid], |r| r.get(0))?;
         if owner_session != input.session_id { return Err(AppError::Validation("candidate does not belong to session".into())); }
+        ensure_scoped_standard_fields(conn,&[
+            ("decision.quality",input.decision_quality.is_some()),
+            ("decision.note",required_text_present(input.reason_note.as_deref())),
+        ])?;
+        for stage in ["candidate","zone"] { crate::custom_fields::ensure_required_values(conn,stage,Some(cid))?; }
         let row: (String,String,Option<String>) = conn.query_row(
             "SELECT candidate_revision_id,directional_intent,trend_relationship FROM candidate_revisions WHERE candidate_id=?1 ORDER BY revision_number DESC LIMIT 1",
             [cid], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
@@ -1002,12 +1074,24 @@ pub fn create_candidate_decision(conn: &Connection, input: CreateCandidateDecisi
 
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
+    if let Some(previous) = input.reentry_from_trade_id.as_deref() {
+        crate::reentry::validate_capture(conn,previous,&id,&input.session_id,input.candidate_id.as_deref(),&now)?;
+    }
+    crate::decision_evidence::validate(conn,&input.session_id,input.candidate_id.as_deref(),&now,&input.evidence_ids)?;
     conn.execute(
-        "INSERT INTO candidate_decisions(decision_id,candidate_id,session_id,occurred_at,decision_type,reason_code,reason_note,decision_quality,decision_quality_note,based_on_plan_revision_id,based_on_candidate_revision_id,provenance,intended_direction,plan_alignment,plan_mismatch_reason) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'NATIVE',?12,?13,?14)",
-        params![id,input.candidate_id,input.session_id,now,input.decision_type,input.reason_code,input.reason_note,input.decision_quality,input.decision_quality_note,latest_plan,candidate_revision_id,input.intended_direction,alignment,stored_mismatch_reason]
+        "INSERT INTO candidate_decisions(decision_id,candidate_id,session_id,occurred_at,decision_type,reason_code,reason_note,decision_quality,decision_quality_note,based_on_plan_revision_id,based_on_candidate_revision_id,provenance,intended_direction,plan_alignment,plan_mismatch_reason,capture_evidence_count,reentry_from_trade_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'NATIVE',?12,?13,?14,?15,?16)",
+        params![id,input.candidate_id,input.session_id,now,input.decision_type,input.reason_code,input.reason_note,input.decision_quality,input.decision_quality_note,latest_plan,candidate_revision_id,input.intended_direction,alignment,stored_mismatch_reason,input.evidence_ids.len() as i64,input.reentry_from_trade_id]
     )?;
 
+    for (ordinal, evidence_id) in input.evidence_ids.iter().enumerate() {
+        conn.execute("INSERT INTO decision_capture_evidence(decision_id,evidence_id,ordinal) VALUES(?1,?2,?3)",
+            params![id,evidence_id,ordinal as i64])?;
+    }
+    tx.commit()?;
+
     Ok(CandidateDecisionDto {
+        capture_evidence_ids: Some(input.evidence_ids),
+        reentry_from_trade_id: input.reentry_from_trade_id,
         decision_id: id,
         candidate_id: input.candidate_id,
         occurred_at: now,
@@ -1024,11 +1108,16 @@ pub fn create_candidate_decision(conn: &Connection, input: CreateCandidateDecisi
 }
 
 pub fn list_candidate_decisions(conn: &Connection, candidate_id: &str) -> Result<Vec<CandidateDecisionDto>, AppError> {
-    let mut stmt = conn.prepare("SELECT decision_id,candidate_id,occurred_at,decision_type,intended_direction,reason_code,reason_note,decision_quality,plan_alignment,plan_mismatch_reason,based_on_plan_revision_id,based_on_candidate_revision_id FROM candidate_decisions WHERE candidate_id=?1 ORDER BY (julianday(occurred_at) IS NULL),julianday(occurred_at) DESC,rowid DESC")?;
-    let rows = stmt.query_map([candidate_id], |r| Ok(CandidateDecisionDto {
+    let mut stmt = conn.prepare("SELECT decision_id,candidate_id,occurred_at,decision_type,intended_direction,reason_code,reason_note,decision_quality,plan_alignment,plan_mismatch_reason,based_on_plan_revision_id,based_on_candidate_revision_id,capture_evidence_count,reentry_from_trade_id FROM candidate_decisions WHERE candidate_id=?1 ORDER BY (julianday(occurred_at) IS NULL),julianday(occurred_at) DESC,rowid DESC")?;
+    let rows = stmt.query_map([candidate_id], |r| Ok((CandidateDecisionDto {
+        capture_evidence_ids: None,
+        reentry_from_trade_id:r.get(13)?,
         decision_id:r.get(0)?, candidate_id:r.get(1)?, occurred_at:r.get(2)?, decision_type:r.get(3)?, intended_direction:r.get(4)?, reason_code:r.get(5)?, reason_note:r.get(6)?, decision_quality:r.get(7)?, plan_alignment:r.get(8)?, plan_mismatch_reason:r.get(9)?, based_on_plan_revision_id:r.get(10)?, based_on_candidate_revision_id:r.get(11)?
-    }))?.collect::<Result<Vec<_>,_>>()?;
-    Ok(rows)
+    },r.get::<_,Option<i64>>(12)?)))?.collect::<Result<Vec<_>,_>>()?;
+    rows.into_iter().map(|(mut decision, count)| {
+        decision.capture_evidence_ids = crate::decision_evidence::read(conn,&decision.decision_id,count)?;
+        Ok(decision)
+    }).collect()
 }
 
 /// Chronological sorting must compare absolute instants (RFC3339 may have offsets),
@@ -1040,20 +1129,25 @@ pub fn list_unexecuted_trade_decisions(conn:&Connection,session_id:&str)->Result
     let mut stmt=conn.prepare(
         "SELECT cd.decision_id,cd.candidate_id,cd.occurred_at,cd.decision_type,cd.intended_direction,
                 cd.reason_code,cd.reason_note,cd.decision_quality,cd.plan_alignment,
-                cd.plan_mismatch_reason,cd.based_on_plan_revision_id,cd.based_on_candidate_revision_id
+                cd.plan_mismatch_reason,cd.based_on_plan_revision_id,cd.based_on_candidate_revision_id,cd.capture_evidence_count,cd.reentry_from_trade_id
          FROM candidate_decisions cd
          WHERE cd.session_id=?1 AND cd.decision_type='TRADE'
            AND NOT EXISTS(SELECT 1 FROM trades t WHERE t.decision_id=cd.decision_id)
          ORDER BY (julianday(cd.occurred_at) IS NULL),julianday(cd.occurred_at) DESC,cd.rowid DESC"
     )?;
-    let decisions=stmt.query_map([session_id],|r|Ok(CandidateDecisionDto{
+    let decisions=stmt.query_map([session_id],|r|Ok((CandidateDecisionDto{
+        capture_evidence_ids: None,
+        reentry_from_trade_id:r.get(13)?,
         decision_id:r.get(0)?,candidate_id:r.get(1)?,occurred_at:r.get(2)?,
         decision_type:r.get(3)?,intended_direction:r.get(4)?,reason_code:r.get(5)?,
         reason_note:r.get(6)?,decision_quality:r.get(7)?,plan_alignment:r.get(8)?,
         plan_mismatch_reason:r.get(9)?,based_on_plan_revision_id:r.get(10)?,
         based_on_candidate_revision_id:r.get(11)?
-    }))?.collect::<Result<Vec<_>,_>>()?;
-    Ok(decisions)
+    },r.get::<_,Option<i64>>(12)?)))?.collect::<Result<Vec<_>,_>>()?;
+    decisions.into_iter().map(|(mut decision, count)| {
+        decision.capture_evidence_ids = crate::decision_evidence::read(conn,&decision.decision_id,count)?;
+        Ok(decision)
+    }).collect()
 }
 
 // =============================
@@ -1097,6 +1191,7 @@ pub struct TradeMetricsDto {
     pub trade_id: String,
     pub session_id: String,
     pub candidate_id: Option<String>,
+    pub identity: TradeRecordIdentityDto,
     pub direction: String,
     pub status: String,
     pub average_entry: Option<f64>,
@@ -1147,6 +1242,7 @@ pub struct SetupAtDecisionDto {
 
 #[derive(Debug, Serialize)]
 pub struct TradeDetailDto {
+    pub maximum_stop_exposure: Option<f64>,
     pub metrics: TradeMetricsDto,
     /// Read-only snapshot from the TRADE's stored decision-time version ID,
     /// never from the latest mutable Zone revision.
@@ -1286,6 +1382,30 @@ fn trade_execution_ledger(conn:&Connection,trade_id:&str,direction:&str,point_va
     ledger.unknown_cost_fields=unknown_cost_fields;
     Ok(ledger)
 }
+/// Read-only identity from exact persisted owner links. Zone label is the catalog label,
+/// not a fabricated decision-time snapshot. Missing historical metadata stays null.
+#[derive(Debug, Serialize)]
+pub struct TradeRecordIdentityDto {
+    pub reentry_from_trade_id: Option<String>,
+    pub decision_id: Option<String>,
+    pub candidate_id: Option<String>,
+    pub zone_label: Option<String>,
+    pub decision_note: Option<String>,
+    pub decision_occurred_at: Option<String>,
+}
+fn trade_record_identity(conn:&Connection,trade_id:&str)->Result<TradeRecordIdentityDto,AppError>{
+    Ok(conn.query_row(
+        "SELECT d.decision_id,t.candidate_id,c.label,d.reason_note,d.occurred_at,d.reentry_from_trade_id
+         FROM trades t
+         LEFT JOIN candidate_decisions d ON d.decision_id=t.decision_id AND d.session_id=t.session_id
+         LEFT JOIN candidates c ON c.candidate_id=t.candidate_id AND c.session_id=t.session_id
+         WHERE t.trade_id=?1",
+        [trade_id],|r|Ok(TradeRecordIdentityDto{
+            decision_id:r.get(0)?,candidate_id:r.get(1)?,zone_label:r.get(2)?,
+            decision_note:r.get(3)?,decision_occurred_at:r.get(4)?,reentry_from_trade_id:r.get(5)?,
+        })
+    )?)
+}
 fn trade_metrics(conn: &Connection, trade_id: &str) -> Result<TradeMetricsDto,AppError> {
     let (session_id,candidate_id,direction,status):(String,Option<String>,String,String)=conn.query_row(
         "SELECT session_id,candidate_id,direction,status FROM trades WHERE trade_id=?1",
@@ -1311,7 +1431,7 @@ fn trade_metrics(conn: &Connection, trade_id: &str) -> Result<TradeMetricsDto,Ap
         [trade_id], |r| r.get(0)
     ).optional()?;
     let rr=match(net,initial_risk){(Some(n),Some(r)) if r>0.0=>Some(n/r),_=>None};
-    Ok(TradeMetricsDto{trade_id:trade_id.into(),session_id,candidate_id,direction,status,average_entry:state.open_average_entry.or(state.last_average_entry),total_entry_quantity:state.entry_qty,total_exit_quantity:state.exit_qty,open_quantity:state.open_qty,latest_stop_price:latest_stop,initial_risk_dollars:initial_risk,gross_realized_pnl:gross,net_realized_pnl:net,realized_r:rr,fill_count:state.fill_count})
+    Ok(TradeMetricsDto{trade_id:trade_id.into(),session_id,candidate_id,identity:trade_record_identity(conn,trade_id)?,direction,status,average_entry:state.open_average_entry.or(state.last_average_entry),total_entry_quantity:state.entry_qty,total_exit_quantity:state.exit_qty,open_quantity:state.open_qty,latest_stop_price:latest_stop,initial_risk_dollars:initial_risk,gross_realized_pnl:gross,net_realized_pnl:net,realized_r:rr,fill_count:state.fill_count})
 }
 
 pub fn create_trade_with_entry(conn:&mut Connection,input:CreateTradeExecutionInput)->Result<TradeDetailDto,AppError>{
@@ -1324,6 +1444,7 @@ pub fn create_trade_with_entry(conn:&mut Connection,input:CreateTradeExecutionIn
         [&input.decision_id], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
     )?;
     if decision_type!="TRADE" {return Err(AppError::Validation("only a TRADE decision can create an executed trade".into()));}
+    ensure_scoped_standard_fields(&tx,&[("trade.plannedTarget",input.planned_target_price.is_some())])?;
     let direction=direction.ok_or_else(||AppError::Validation("trade decision has no direction".into()))?;
     let existing:Option<String>=tx.query_row("SELECT trade_id FROM trades WHERE decision_id=?1",[&input.decision_id],|r|r.get(0)).optional()?;
     if existing.is_some(){return Err(AppError::Validation("this decision already has a trade".into()));}
@@ -1362,6 +1483,7 @@ pub fn add_trade_fill(conn:&mut Connection,input:AddTradeFillInput)->Result<Trad
     let tx=conn.transaction()?;
     let (session_id,direction,status):(String,String,String)=tx.query_row("SELECT session_id,direction,status FROM trades WHERE trade_id=?1",[&input.trade_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     if matches!(status.as_str(),"CLOSED"|"CANCELLED"){return Err(AppError::Validation("closed/cancelled trades cannot receive new fills".into()));}
+    ensure_scoped_standard_fields(&tx,&[("fill.reason",required_text_present(input.note.as_deref()))])?;
     let (tick_size,point_value)=instrument_spec_for_session(&tx,&session_id)?;
     if !price_tick_aligned(input.price,tick_size){return Err(AppError::Validation(format!("price must align to tick size {tick_size}")));}
     let (entry_qty,exit_qty):(f64,f64)=tx.query_row("SELECT COALESCE(SUM(CASE WHEN action='ENTRY' THEN quantity ELSE 0 END),0),COALESCE(SUM(CASE WHEN action='EXIT' THEN quantity ELSE 0 END),0) FROM execution_fills WHERE trade_id=?1",[&input.trade_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
@@ -1389,6 +1511,7 @@ pub fn move_trade_stop(conn:&mut Connection,input:MoveStopInput)->Result<TradeDe
     let tx=conn.transaction()?;
     let (session_id,direction,status):(String,String,String)=tx.query_row("SELECT session_id,direction,status FROM trades WHERE trade_id=?1",[&input.trade_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     if matches!(status.as_str(),"CLOSED"|"CANCELLED"){return Err(AppError::Validation("cannot move stop on a closed/cancelled trade".into()));}
+    ensure_scoped_standard_fields(&tx,&[("management.reason",required_text_present(input.reason.as_deref()))])?;
     let (tick_size,point_value)=instrument_spec_for_session(&tx,&session_id)?; if !price_tick_aligned(input.stop_price,tick_size){return Err(AppError::Validation(format!("stop must align to tick size {tick_size}")));}
     let ledger=trade_execution_ledger(&tx,&input.trade_id,&direction,point_value)?;
     let avg_entry=ledger.open_average_entry.ok_or_else(||AppError::Validation("cannot move stop without an open position".into()))?;
@@ -1422,6 +1545,62 @@ fn trade_risk_history(conn:&Connection,trade_id:&str)->Result<Vec<RiskSnapshotDt
     Ok(items)
 }
 
+/// Highest downside from open average entry to the active stop, on the
+/// verified effective fill/stop chronology. Locked-in gains carry zero
+/// downside. Historical snapshots and the audited initial R basis stay intact.
+fn maximum_stop_exposure(
+    fills: &[ExecutionFillDto], snapshots: &[RiskSnapshotDto], direction: &str, point_value: f64,
+) -> Option<f64> {
+    if fills.is_empty() || snapshots.iter().filter(|event| event.snapshot_type == "INITIAL").count()!=1
+        || !point_value.is_finite() || point_value<=0.0 {
+        return None;
+    }
+    let sign=match direction { "LONG"=>1.0, "SHORT"=>-1.0, _=>return None };
+    let mut timeline=std::collections::BTreeMap::new();
+    for fill in fills {
+        let clock=chrono::DateTime::parse_from_rfc3339(fill.occurred_at.as_deref()?).ok()?;
+        let item=timeline.entry(clock).or_insert((None,None));
+        if item.0.replace(fill).is_some() { return None; }
+    }
+    for snapshot in snapshots.iter().filter(|item| matches!(item.snapshot_type.as_str(),"INITIAL"|"MODIFIED")) {
+        let clock=chrono::DateTime::parse_from_rfc3339(&snapshot.occurred_at).ok()?;
+        let item=timeline.entry(clock).or_insert((None,None));
+        if item.1.replace(snapshot).is_some() { return None; }
+    }
+    let mut open=0.0_f64;
+    let mut average=0.0_f64;
+    let mut stop=None;
+    let mut maximum=0.0_f64;
+    for (_, (fill,snapshot)) in timeline {
+        if let Some(fill)=fill {
+            if !fill.quantity.is_finite() || fill.quantity<=0.0 || !fill.price.is_finite() { return None; }
+            match fill.action.as_str() {
+                "ENTRY"=>{
+                    let next=open+fill.quantity;
+                    average=(average*open+fill.price*fill.quantity)/next;
+                    open=next;
+                }
+                "EXIT" if fill.quantity<=open+1e-9=>{
+                    open=(open-fill.quantity).max(0.0);
+                    if open<=1e-9 { open=0.0; average=0.0; }
+                }
+                _=>return None,
+            }
+        }
+        if let Some(snapshot)=snapshot {
+            let price=snapshot.stop_price.filter(|price|price.is_finite())?;
+            if open<=0.0 { return None; }
+            stop=Some(price);
+        }
+        if open>0.0 {
+            let exposure=((average-stop?)*sign).max(0.0)*point_value*open;
+            if !exposure.is_finite() { return None; }
+            maximum=maximum.max(exposure);
+        }
+    }
+    Some(maximum)
+}
+
 pub fn get_trade_detail(conn:&Connection,trade_id:&str)->Result<TradeDetailDto,AppError>{
     let metrics=trade_metrics(conn,trade_id)?;
     let mut stmt=conn.prepare("SELECT execution_id,occurred_at,action,side,price,quantity,order_type,commission,fees,note FROM execution_fills WHERE trade_id=?1 ORDER BY COALESCE(occurred_at,''),rowid")?;
@@ -1448,7 +1627,9 @@ pub fn get_trade_detail(conn:&Connection,trade_id:&str)->Result<TradeDetailDto,A
             version_id:r.get(0)?,name:r.get(1)?,version_number:r.get(2)?
         })
     ).optional()?;
-    Ok(TradeDetailDto{metrics,fills,risk_snapshots,setup_at_decision})
+    let (_,point_value)=instrument_spec_for_session(conn,&metrics.session_id)?;
+    let maximum_stop_exposure=maximum_stop_exposure(&fills,&risk_snapshots,&metrics.direction,point_value);
+    Ok(TradeDetailDto{metrics,fills,risk_snapshots,setup_at_decision,maximum_stop_exposure})
 }
 
 /// Exact, read-only recovery for a possibly committed entry whose response
@@ -1480,6 +1661,7 @@ pub fn list_session_trades(conn:&Connection,session_id:&str)->Result<Vec<TradeMe
 #[derive(Debug, Serialize)]
 pub struct CrossSessionPendingReviewDto {
     pub trade_id: String,
+    pub identity: TradeRecordIdentityDto,
     pub direction: String,
     pub review_status: String,
     pub session: SessionSummary,
@@ -1508,18 +1690,20 @@ pub fn list_cross_session_pending_reviews(
          ORDER BY s.session_date DESC, s.opened_at DESC, t.rowid DESC LIMIT ?1"
     )?;
     let records=stmt.query_map([limit], |r| {
-        Ok(CrossSessionPendingReviewDto{
-            trade_id:r.get(0)?,direction:r.get(1)?,review_status:r.get(2)?,
-            session:SessionSummary{
+        Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,
+            SessionSummary{
                 session_id:r.get(3)?,session_date:r.get(4)?,
                 instrument_symbol:r.get(5)?,instrument_display_name:r.get(6)?,
                 instrument_tick_size:r.get(7)?,instrument_point_value:r.get(8)?,
                 instrument_currency:r.get(9)?,environment:r.get(10)?,
                 status:r.get(11)?,opened_at:r.get(12)?
             },
-        })
+        ))
     })?.collect::<Result<Vec<_>,_>>()?;
-    Ok(records)
+    records.into_iter().map(|(trade_id,direction,review_status,session)|{
+        let identity=trade_record_identity(conn,&trade_id)?;
+        Ok(CrossSessionPendingReviewDto{trade_id,direction,review_status,session,identity})
+    }).collect()
 }
 
 #[cfg(test)]
@@ -1536,16 +1720,20 @@ mod cross_session_review_queue_tests {
             instrument_symbol_snapshot TEXT,instrument_display_name_snapshot TEXT,
             instrument_tick_size_snapshot REAL,instrument_point_value_snapshot REAL,
             instrument_currency_snapshot TEXT);
-          CREATE TABLE trades(trade_id TEXT PRIMARY KEY,session_id TEXT,direction TEXT,status TEXT);
+          CREATE TABLE trades(trade_id TEXT PRIMARY KEY,session_id TEXT,direction TEXT,status TEXT,decision_id TEXT,candidate_id TEXT);
+          CREATE TABLE candidate_decisions(decision_id TEXT PRIMARY KEY,session_id TEXT,reason_note TEXT,occurred_at TEXT,reentry_from_trade_id TEXT);
+          CREATE TABLE candidates(candidate_id TEXT PRIMARY KEY,session_id TEXT,label TEXT);
           CREATE TABLE trade_reviews(trade_id TEXT UNIQUE,status TEXT);
           INSERT INTO instruments VALUES('i','ES','E-mini S&P 500',0.25,50,'USD');
           INSERT INTO sessions(session_id,instrument_id,session_date,environment,status,opened_at)
             VALUES('a','i','2026-11-12','DEMO','ACTIVE','2026-11-12T09:00:00'),
                   ('b','i','2026-11-13','DEMO','CLOSED','2026-11-13T09:00:00');
-          INSERT INTO trades VALUES('a-pending','a','LONG','CLOSED'),
-                                   ('b-draft','b','SHORT','CLOSED'),
-                                   ('b-completed','b','LONG','CLOSED'),
-                                   ('b-open','b','LONG','OPEN');
+          INSERT INTO candidates VALUES('zone-a','a','Support A'),('zone-b','b','Resistance B');
+          INSERT INTO candidate_decisions(decision_id,session_id,reason_note,occurred_at) VALUES('decision-a','a','First attempt','2026-11-12T09:10:00Z'),('decision-b','b','Second attempt','2026-11-13T09:10:00Z');
+          INSERT INTO trades VALUES('a-pending','a','LONG','CLOSED','decision-a','zone-a'),
+                                   ('b-draft','b','SHORT','CLOSED','decision-b','zone-b'),
+                                   ('b-completed','b','LONG','CLOSED',NULL,NULL),
+                                   ('b-open','b','LONG','OPEN',NULL,NULL);
           INSERT INTO trade_reviews VALUES('b-draft','DRAFT'),('b-completed','COMPLETED');
         ").unwrap();
         let result=list_cross_session_pending_reviews(&db,250).unwrap();
@@ -1556,6 +1744,13 @@ mod cross_session_review_queue_tests {
         assert_eq!(result[0].session.session_id,"b");
         assert_eq!(result[1].session.session_id,"a");
         assert_eq!(result[0].session.instrument_symbol,"ES");
+        assert_eq!(result[0].identity.decision_id.as_deref(),Some("decision-b"));
+        assert_eq!(result[0].identity.zone_label.as_deref(),Some("Resistance B"));
+        assert_eq!(result[1].identity.decision_note.as_deref(),Some("First attempt"));
+        assert_eq!(result[1].identity.decision_occurred_at.as_deref(),Some("2026-11-12T09:10:00Z"));
+        db.execute("UPDATE trades SET decision_id='decision-b',candidate_id='zone-b' WHERE trade_id='a-pending'",[]).unwrap();
+        let wrong_owner=trade_record_identity(&db,"a-pending").unwrap();
+        assert!(wrong_owner.decision_id.is_none()&&wrong_owner.decision_note.is_none()&&wrong_owner.zone_label.is_none());
         assert_eq!(list_cross_session_pending_reviews(&db,1).unwrap().len(),1);
         assert!(list_cross_session_pending_reviews(&db,0).is_err());
         let remaining:i64=db.query_row("SELECT COUNT(*) FROM trades",[],|r|r.get(0)).unwrap();
@@ -1607,11 +1802,12 @@ pub struct TradeReviewDto {
     pub psychology_intensity: Option<i64>,
     pub psychology_stage: Option<String>,
     pub mistake_type_ids: Vec<String>,
+    pub mistake_labels: std::collections::BTreeMap<String,String>,
     pub note: Option<String>,
     pub completed_at: Option<String>,
 }
 
-fn seed_mistake_types(conn: &Connection) -> Result<(), AppError> {
+pub(crate) fn seed_mistake_types(conn: &Connection) -> Result<(), AppError> {
     let items = [
         ("EARLY_ENTRY","Early Entry","ENTRY"),("LATE_ENTRY","Late Entry","ENTRY"),("CHASE","Chase","ENTRY"),("NO_CONFIRMATION","No Confirmation","ENTRY"),
         ("OVERSIZING","Oversizing","RISK"),("STOP_MOVED","Stop Moved","RISK"),
@@ -1628,7 +1824,7 @@ fn seed_mistake_types(conn: &Connection) -> Result<(), AppError> {
 
 pub fn list_mistake_types(conn:&Connection)->Result<Vec<MistakeTypeDto>,AppError>{
     seed_mistake_types(conn)?;
-    let mut stmt=conn.prepare("SELECT mistake_type_id,code,label,mistake_group FROM mistake_types WHERE active=1 ORDER BY mistake_group,label")?;
+    let mut stmt=conn.prepare("SELECT mistake_type_id,code,label,mistake_group FROM mistake_types WHERE active=1 ORDER BY display_order,mistake_group,label,mistake_type_id")?;
     let rows=stmt.query_map([],|r|Ok(MistakeTypeDto{mistake_type_id:r.get(0)?,code:r.get(1)?,label:r.get(2)?,mistake_group:r.get(3)?}))?;
     Ok(rows.collect::<Result<Vec<_>,_>>()?)
 }
@@ -1655,14 +1851,52 @@ fn validate_review_input(input:&SaveTradeReviewInput)->Result<(),AppError>{
     Ok(())
 }
 
+fn ensure_required_trade_review_fields(conn:&Connection,input:&SaveTradeReviewInput)->Result<(),AppError>{
+    let overrides=crate::db::setting(conn,"field_requirement_overrides_v1")?.unwrap_or_else(||"{}".into());
+    let map:serde_json::Value=serde_json::from_str(&overrides)
+        .map_err(|_|AppError::Validation("invalid saved field requirement settings".into()))?;
+    let rules=map.as_object().ok_or_else(||AppError::Validation("invalid saved field requirement settings".into()))?;
+    let present=|v:Option<&str>|v.is_some_and(|v|!v.trim().is_empty());
+    let fields=[
+        ("review.decisionQuality",present(input.decision_quality.as_deref())),
+        ("review.executionQuality",present(input.execution_quality.as_deref())),
+        ("review.managementQuality",present(input.management_quality.as_deref())),
+        ("review.exitReason",present(input.exit_reason_code.as_deref())),
+        ("review.exitNote",present(input.exit_reason_note.as_deref())),
+        ("review.note",present(input.note.as_deref())),
+        ("psychology.emotionAffected",input.emotion_affected.is_some()),
+        ("psychology.intensity",input.emotion_affected!=Some(true)||input.psychology_intensity.is_some()),
+    ];
+    for (field,answered) in fields {
+        if rules.get(field).and_then(|v|v.as_bool())==Some(true)&&!answered{
+            return Err(AppError::Validation(format!("Complete required field: {field}")));
+        }
+    }
+    if let Some(check)=get_trade_rule_check(conn,&input.trade_id)? {
+        if check.any_violation {
+            if check.violated_rule_version_ids.is_empty(){
+                return Err(AppError::Validation("Complete required field: rule.violatedIds".into()));
+            }
+            if rules.get("rule.note").and_then(|v|v.as_bool())==Some(true)&&!present(check.note.as_deref()){
+                return Err(AppError::Validation("Complete required field: rule.note".into()));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn save_trade_review(conn:&mut Connection,input:SaveTradeReviewInput)->Result<TradeReviewDto,AppError>{
     validate_review_input(&input)?;
+    if input.mistake_type_ids.iter().collect::<std::collections::HashSet<_>>().len() != input.mistake_type_ids.len() {
+        return Err(AppError::Validation("duplicate mistake selection".into()));
+    }
     seed_mistake_types(conn)?;
     let tx=conn.transaction()?;
     let trade_status:String=tx.query_row("SELECT status FROM trades WHERE trade_id=?1",[&input.trade_id],|r|r.get(0))?;
     if trade_status!="CLOSED" && input.finalize==Some(true) {return Err(AppError::Validation("only a closed trade can finalize post-trade review".into()));}
     let existing:Option<(String,String)>=tx.query_row("SELECT review_id,status FROM trade_reviews WHERE trade_id=?1",[&input.trade_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
     if let Some((_,status))=&existing { if status=="COMPLETED" {return Err(AppError::Validation("completed trade review is immutable".into()));} }
+    if input.finalize==Some(true) { ensure_required_trade_review_fields(&tx,&input)?; for stage in ["trade","post-trade-review"] { crate::custom_fields::ensure_required_values(&tx,stage,Some(&input.trade_id))?; } }
     let now=Utc::now().to_rfc3339();
     let review_id=existing.as_ref().map(|x|x.0.clone()).unwrap_or_else(||Uuid::new_v4().to_string());
     let status=if input.finalize==Some(true){"COMPLETED"}else{"DRAFT"};
@@ -1670,15 +1904,27 @@ pub fn save_trade_review(conn:&mut Connection,input:SaveTradeReviewInput)->Resul
     if existing.is_some(){
         tx.execute("UPDATE trade_reviews SET status=?1,updated_at=?2,completed_at=?3,decision_quality=?4,execution_quality=?5,management_quality=?6,exit_reason_code=?7,exit_reason_note=?8,emotion_affected=?9,psychology_state=?10,psychology_intensity=?11,psychology_stage=?12,note=?13 WHERE review_id=?14",
             params![status,now,completed,input.decision_quality,input.execution_quality,input.management_quality,input.exit_reason_code,input.exit_reason_note,input.emotion_affected.map(|x|if x{1}else{0}),input.psychology_state,input.psychology_intensity,input.psychology_stage,input.note,review_id])?;
-        tx.execute("DELETE FROM trade_mistakes WHERE review_id=?1",[&review_id])?;
+        let mut stmt = tx.prepare("SELECT mistake_type_id FROM trade_mistakes WHERE review_id=?1")?;
+        let saved = stmt.query_map([&review_id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for id in saved.iter().filter(|id| !input.mistake_type_ids.contains(id)) {
+            tx.execute("DELETE FROM trade_mistakes WHERE review_id=?1 AND mistake_type_id=?2", params![review_id,id])?;
+        }
     } else {
         tx.execute("INSERT INTO trade_reviews(review_id,trade_id,status,created_at,updated_at,completed_at,decision_quality,execution_quality,management_quality,exit_reason_code,exit_reason_note,emotion_affected,psychology_state,psychology_intensity,psychology_stage,note) VALUES(?1,?2,?3,?4,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
             params![review_id,input.trade_id,status,now,completed,input.decision_quality,input.execution_quality,input.management_quality,input.exit_reason_code,input.exit_reason_note,input.emotion_affected.map(|x|if x{1}else{0}),input.psychology_state,input.psychology_intensity,input.psychology_stage,input.note])?;
     }
     for mid in &input.mistake_type_ids {
-        let exists:i64=tx.query_row("SELECT COUNT(*) FROM mistake_types WHERE mistake_type_id=?1 AND active=1",[mid],|r|r.get(0))?;
-        if exists==0{return Err(AppError::Validation(format!("unknown mistake type: {mid}")));}
-        tx.execute("INSERT INTO trade_mistakes(trade_mistake_id,trade_id,review_id,mistake_type_id,occurred_at,provenance) VALUES(?1,?2,?3,?4,?5,'NATIVE')",params![Uuid::new_v4().to_string(),input.trade_id,review_id,mid,now])?;
+        let retained: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM trade_mistakes WHERE review_id=?1 AND mistake_type_id=?2)",
+            params![review_id,mid], |row| row.get(0),
+        )?;
+        if retained { continue; }
+        let label: String = tx.query_row("SELECT label FROM mistake_types WHERE mistake_type_id=?1 AND active=1",
+            [mid], |row| row.get(0)).optional()?
+            .ok_or_else(||AppError::Validation(format!("unknown or inactive mistake type: {mid}")))?;
+        tx.execute("INSERT INTO trade_mistakes(trade_mistake_id,trade_id,review_id,mistake_type_id,occurred_at,provenance,label_at_selection)
+            VALUES(?1,?2,?3,?4,?5,'NATIVE',?6)",params![Uuid::new_v4().to_string(),input.trade_id,review_id,mid,now,label])?;
     }
     tx.commit()?;
     get_trade_review(conn,&input.trade_id)?.ok_or_else(||AppError::Validation("trade review was not saved".into()))
@@ -1690,9 +1936,14 @@ pub fn get_trade_review(conn:&Connection,trade_id:&str)->Result<Option<TradeRevi
         [trade_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?,r.get(11)?,r.get(12)?))
     ).optional()?;
     let Some((review_id,status,dq,eq,mq,exit_code,exit_note,emotion_int,psy_state,psy_intensity,psy_stage,note,completed_at))=base else{return Ok(None)};
-    let mut stmt=conn.prepare("SELECT mistake_type_id FROM trade_mistakes WHERE review_id=?1 ORDER BY rowid")?;
-    let mids=stmt.query_map([&review_id],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
-    Ok(Some(TradeReviewDto{review_id,trade_id:trade_id.into(),status,decision_quality:dq,execution_quality:eq,management_quality:mq,exit_reason_code:exit_code,exit_reason_note:exit_note,emotion_affected:emotion_int.map(|x|x!=0),psychology_state:psy_state,psychology_intensity:psy_intensity,psychology_stage:psy_stage,mistake_type_ids:mids,note,completed_at}))
+    let mut stmt = conn.prepare("SELECT tm.mistake_type_id, COALESCE(tm.label_at_selection,mt.original_label,mt.label)
+        FROM trade_mistakes tm JOIN mistake_types mt ON mt.mistake_type_id=tm.mistake_type_id
+        WHERE tm.review_id=?1 ORDER BY tm.rowid")?;
+    let answers = stmt.query_map([&review_id], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?
+        .collect::<Result<Vec<_>,_>>()?;
+    let mids = answers.iter().map(|(id,_)| id.clone()).collect();
+    let mistake_labels = answers.into_iter().collect();
+    Ok(Some(TradeReviewDto{review_id,trade_id:trade_id.into(),status,decision_quality:dq,execution_quality:eq,management_quality:mq,exit_reason_code:exit_code,exit_reason_note:exit_note,emotion_affected:emotion_int.map(|x|x!=0),psychology_state:psy_state,psychology_intensity:psy_intensity,psychology_stage:psy_stage,mistake_type_ids:mids,mistake_labels,note,completed_at}))
 }
 
 // =============================
@@ -1723,6 +1974,8 @@ pub struct TradeRuleCheckDto {
     pub trade_id: String,
     pub any_violation: bool,
     pub violated_rule_version_ids: Vec<String>,
+    pub violated_rule_labels: std::collections::BTreeMap<String,String>,
+    pub violated_rule_versions: std::collections::BTreeMap<String,String>,
     pub note: Option<String>,
     pub checked_at: String,
 }
@@ -1784,7 +2037,7 @@ pub struct SessionReviewDto {
     pub completed_at: Option<String>,
 }
 
-fn seed_rules(conn: &Connection) -> Result<(), AppError> {
+pub(crate) fn seed_rules(conn: &Connection) -> Result<(), AppError> {
     let workspace_id = ensure_default_workspace(conn)?;
     let now = Utc::now().to_rfc3339();
     let items = [
@@ -1809,13 +2062,16 @@ fn seed_rules(conn: &Connection) -> Result<(), AppError> {
 
 pub fn list_rules(conn:&Connection)->Result<Vec<RuleDto>,AppError>{
     seed_rules(conn)?;
-    let mut stmt=conn.prepare("SELECT r.rule_id,rv.rule_version_id,r.code,r.label,r.scope,rv.version_label FROM rules r JOIN rule_versions rv ON rv.rule_id=r.rule_id WHERE r.active=1 AND rv.status='ACTIVE' ORDER BY r.scope,r.label")?;
+    let mut stmt=conn.prepare("SELECT r.rule_id,rv.rule_version_id,r.code,r.label,r.scope,rv.version_label FROM rules r JOIN rule_versions rv ON rv.rule_id=r.rule_id WHERE r.active=1 AND rv.status='ACTIVE' ORDER BY r.display_order,r.scope,r.label,r.rule_id,rv.rule_version_id")?;
     let rows=stmt.query_map([],|r|Ok(RuleDto{rule_id:r.get(0)?,rule_version_id:r.get(1)?,code:r.get(2)?,label:r.get(3)?,scope:r.get(4)?,version_label:r.get(5)?}))?;
     Ok(rows.collect::<Result<Vec<_>,_>>()?)
 }
 
 pub fn save_trade_rule_check(conn:&mut Connection,input:SaveTradeRuleCheckInput)->Result<TradeRuleCheckDto,AppError>{
     seed_rules(conn)?;
+    if input.violated_rule_version_ids.iter().collect::<std::collections::HashSet<_>>().len() != input.violated_rule_version_ids.len() {
+        return Err(AppError::Validation("duplicate rule selection".into()));
+    }
     if input.any_violation && input.violated_rule_version_ids.is_empty(){return Err(AppError::Validation("select at least one violated rule, or choose no rule violation".into()));}
     if !input.any_violation && !input.violated_rule_version_ids.is_empty(){return Err(AppError::Validation("violated rules must be empty when no violation is reported".into()));}
     let tx=conn.transaction()?;
@@ -1826,16 +2082,27 @@ pub fn save_trade_rule_check(conn:&mut Connection,input:SaveTradeRuleCheckInput)
     let now=Utc::now().to_rfc3339();
     let existing:Option<String>=tx.query_row("SELECT trade_rule_check_id FROM trade_rule_checks WHERE trade_id=?1",[&input.trade_id],|r|r.get(0)).optional()?;
     let id=existing.unwrap_or_else(||Uuid::new_v4().to_string());
-    tx.execute("DELETE FROM rule_assessments WHERE trade_id=?1",[&input.trade_id])?;
+    let prior = get_trade_rule_check(&tx, &input.trade_id)?;
+    if let Some(check) = &prior {
+        for version in check.violated_rule_version_ids.iter().filter(|id| !input.violated_rule_version_ids.contains(id)) {
+            tx.execute("DELETE FROM rule_assessments WHERE trade_id=?1 AND rule_version_id=?2 AND result='VIOLATED'",
+                params![input.trade_id,version])?;
+        }
+    }
     if tx.query_row("SELECT COUNT(*) FROM trade_rule_checks WHERE trade_id=?1",[&input.trade_id],|r|r.get::<_,i64>(0))?>0 {
         tx.execute("UPDATE trade_rule_checks SET checked_at=?1,any_violation=?2,note=?3 WHERE trade_id=?4",params![now,if input.any_violation{1}else{0},input.note,input.trade_id])?;
     } else {
         tx.execute("INSERT INTO trade_rule_checks(trade_rule_check_id,trade_id,checked_at,any_violation,note,provenance) VALUES(?1,?2,?3,?4,?5,'NATIVE')",params![id,input.trade_id,now,if input.any_violation{1}else{0},input.note])?;
     }
     for rv in &input.violated_rule_version_ids {
-        let active:i64=tx.query_row("SELECT COUNT(*) FROM rule_versions WHERE rule_version_id=?1 AND status='ACTIVE'",[rv],|r|r.get(0))?;
-        if active==0{return Err(AppError::Validation(format!("unknown or inactive rule version: {rv}")));}
-        tx.execute("INSERT INTO rule_assessments(rule_assessment_id,rule_version_id,trade_id,assessed_at,result,provenance) VALUES(?1,?2,?3,?4,'VIOLATED','NATIVE')",params![Uuid::new_v4().to_string(),rv,input.trade_id,now])?;
+        if prior.as_ref().is_some_and(|check| check.violated_rule_labels.contains_key(rv)) { continue; }
+        let label: String = tx.query_row(
+            "SELECT r.label FROM rule_versions rv JOIN rules r ON r.rule_id=rv.rule_id
+             WHERE rv.rule_version_id=?1 AND rv.status='ACTIVE' AND r.active=1 AND r.scope IN ('TRADE','BOTH')",
+            [rv], |row| row.get(0),
+        ).optional()?.ok_or_else(||AppError::Validation(format!("unknown or inactive trade rule version: {rv}")))?;
+        tx.execute("INSERT INTO rule_assessments(rule_assessment_id,rule_version_id,trade_id,assessed_at,result,provenance,label_at_selection)
+            VALUES(?1,?2,?3,?4,'VIOLATED','NATIVE',?5)",params![Uuid::new_v4().to_string(),rv,input.trade_id,now,label])?;
     }
     tx.commit()?;
     get_trade_rule_check(conn,&input.trade_id)?.ok_or_else(||AppError::Validation("rule check was not saved".into()))
@@ -1844,9 +2111,15 @@ pub fn save_trade_rule_check(conn:&mut Connection,input:SaveTradeRuleCheckInput)
 pub fn get_trade_rule_check(conn:&Connection,trade_id:&str)->Result<Option<TradeRuleCheckDto>,AppError>{
     let base:Option<(String,String,i64,Option<String>)>=conn.query_row("SELECT trade_rule_check_id,checked_at,any_violation,note FROM trade_rule_checks WHERE trade_id=?1",[trade_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
     let Some((id,checked_at,any_int,note))=base else{return Ok(None)};
-    let mut stmt=conn.prepare("SELECT rule_version_id FROM rule_assessments WHERE trade_id=?1 AND result='VIOLATED' ORDER BY rowid")?;
-    let violated=stmt.query_map([trade_id],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
-    Ok(Some(TradeRuleCheckDto{trade_rule_check_id:id,trade_id:trade_id.into(),any_violation:any_int!=0,violated_rule_version_ids:violated,note,checked_at}))
+    let mut stmt = conn.prepare("SELECT a.rule_version_id, COALESCE(a.label_at_selection,r.original_label,r.label), v.version_label
+        FROM rule_assessments a JOIN rule_versions v ON v.rule_version_id=a.rule_version_id
+        JOIN rules r ON r.rule_id=v.rule_id WHERE a.trade_id=?1 AND a.result='VIOLATED' ORDER BY a.rowid")?;
+    let answers = stmt.query_map([trade_id], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?
+        .collect::<Result<Vec<_>,_>>()?;
+    let violated = answers.iter().map(|(id,_,_)| id.clone()).collect();
+    let violated_rule_labels = answers.iter().map(|(id,label,_)| (id.clone(),label.clone())).collect();
+    let violated_rule_versions = answers.into_iter().map(|(id,_,version)| (id,version)).collect();
+    Ok(Some(TradeRuleCheckDto{trade_rule_check_id:id,trade_id:trade_id.into(),any_violation:any_int!=0,violated_rule_version_ids:violated,violated_rule_labels,violated_rule_versions,note,checked_at}))
 }
 
 fn validate_session_grade(v:&Option<String>)->Result<(),AppError>{
@@ -1870,6 +2143,34 @@ pub fn get_session_review_summary(conn:&Connection,session_id:&str)->Result<Sess
     Ok(SessionReviewSummaryDto{session_id:session_id.into(),trade_count,closed_trade_count,open_trade_count,no_trade_count,missed_count,net_r:if has_r{Some(net)}else{None},rule_violation_count,mistake_count,good_decision_count,weak_decision_count})
 }
 
+// Standard user-required Session Review fields are checked only at finalization.
+// Drafts and historical reads remain unaffected. Explicit UNKNOWN/NA are values,
+// while blank or whitespace-only answers are not.
+fn ensure_required_session_review_fields(conn:&Connection,input:&SaveSessionReviewInput)->Result<(),AppError>{
+    let overrides=crate::db::setting(conn,"field_requirement_overrides_v1")?.unwrap_or_else(||"{}".into());
+    let map:serde_json::Value=serde_json::from_str(&overrides)
+        .map_err(|_|AppError::Validation("invalid saved field requirement settings".into()))?;
+    let rules=map.as_object().ok_or_else(||AppError::Validation("invalid saved field requirement settings".into()))?;
+    let fields:[(&str,Option<&str>);9]=[
+        ("sessionReview.wentWell",input.what_went_well.as_deref()),
+        ("sessionReview.wentPoorly",input.what_went_poorly.as_deref()),
+        ("sessionReview.bestDecision",input.best_decision.as_deref()),
+        ("sessionReview.biggestMistake",input.biggest_mistake.as_deref()),
+        ("sessionReview.marketLearning",input.market_learning.as_deref()),
+        ("sessionReview.nextImprovement",input.next_improvement.as_deref()),
+        ("sessionReview.planQuality",input.plan_quality.as_deref()),
+        ("sessionReview.discipline",input.discipline.as_deref()),
+        ("sessionReview.overall",input.overall_assessment.as_deref()),
+    ];
+    for (field,value) in fields {
+        if rules.get(field).and_then(|v|v.as_bool())==Some(true)
+            && value.is_none_or(|v|v.trim().is_empty()) {
+            return Err(AppError::Validation(format!("Complete required field: {field}")));
+        }
+    }
+    Ok(())
+}
+
 pub fn save_session_review(conn:&mut Connection,input:SaveSessionReviewInput)->Result<SessionReviewDto,AppError>{
     for v in [&input.plan_quality,&input.setup_selection,&input.execution,&input.risk_management,&input.discipline,&input.trade_management,&input.overall_assessment] { validate_session_grade(v)?; }
     let tx=conn.transaction()?;
@@ -1881,42 +2182,7 @@ pub fn save_session_review(conn:&mut Connection,input:SaveSessionReviewInput)->R
     }
     let existing:Option<(String,String)>=tx.query_row("SELECT review_id,status FROM session_reviews WHERE session_id=?1",[&input.session_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
     if let Some((_,s))=&existing {if s=="COMPLETED" {return Err(AppError::Validation("completed session review is immutable".into()));}}
-    if input.finalize==Some(true) {
-        // Enforce custom-field completion at the persistence boundary too, not only in React.
-        // A review_id must already exist to allow custom events to be attached to it.
-        let mut query=tx.prepare(
-            "SELECT field_id,field_type,label FROM custom_field_definitions WHERE stage='session-review' AND is_required=1 AND is_active=1 ORDER BY display_order,field_id"
-        )?;
-        let required=query.query_map([],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?
-            .collect::<Result<Vec<_>,_>>()?;
-        drop(query);
-        if !required.is_empty() && existing.is_none() {
-            return Err(AppError::Validation("save a session review draft before completing required custom fields".into()));
-        }
-        if let Some((review_id,_))=&existing {
-            for (field_id,field_type,label) in required {
-                let present=match field_type.as_str() {
-                    "SINGLE_SELECT" | "MULTI_SELECT" =>
-                        crate::custom_fields::read_current_selection(&tx,"session-review",review_id,&field_id)?
-                            .is_some_and(|value|!value.options.is_empty()),
-                    "TEXT" | "NUMBER" | "BOOLEAN" | "DATE" => {
-                        let value=crate::custom_fields::read_current_typed_value(&tx,"session-review",review_id,&field_id)?;
-                        value.is_some_and(|v|match field_type.as_str(){
-                            "TEXT"=>v.text_value.is_some_and(|s|!s.trim().is_empty()),
-                            "NUMBER"=>v.number_value.is_some_and(|n|n.is_finite()),
-                            "BOOLEAN"=>v.boolean_value.is_some(),
-                            "DATE"=>v.date_value.is_some_and(|s|!s.trim().is_empty()),
-                            _=>false
-                        })
-                    },
-                    _=>false
-                };
-                if !present {
-                    return Err(AppError::Validation(format!("required Session Review custom field missing: {label}")));
-                }
-            }
-        }
-    }
+    if input.finalize==Some(true) { ensure_required_session_review_fields(&tx,&input)?; crate::custom_fields::ensure_required_values(&tx,"session-review",existing.as_ref().map(|x|x.0.as_str()))?; }
     let now=Utc::now().to_rfc3339(); let review_id=existing.as_ref().map(|x|x.0.clone()).unwrap_or_else(||Uuid::new_v4().to_string());
     let review_status=if input.finalize==Some(true){"COMPLETED"}else{"DRAFT"}; let completed=if review_status=="COMPLETED"{Some(now.clone())}else{None};
     if existing.is_some(){
@@ -1949,30 +2215,65 @@ pub struct JournalFilterInput {
     /// Default ANY_RECORDED preserves existing analytics. AT_DECISION excludes
     /// evidence created after the decision; no hindsight-based confirmation.
     pub evidence_timing: Option<String>,
+    pub session_id: Option<String>,
+    pub setup_version_id: Option<String>,
+    pub setup_attribution: Option<String>,
+    pub mistake_type_id: Option<String>,
+    pub context_structure: Option<String>,
+    pub context_volatility: Option<String>,
+    pub context_phase: Option<String>,
+    pub context_news: Option<String>,
+    pub decision_hour: Option<String>,
+    pub session_trade_number: Option<String>,
+    pub evidence_presence: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
 pub struct JournalTradeRowDto {
     pub trade_id: String,
+    /// Chronological first actual entry within the complete Session, before filters.
+    pub session_trade_number: Option<i64>,
     pub session_id: String,
     pub session_date: String,
+    /// Original Decision instant; not entry/exit time or planned event.
+    pub decision_occurred_at: Option<String>,
+    /// Final actual EXIT instant, normalized to UTC with fixed nanosecond precision; None if any exit clock is invalid.
+    pub final_exit_utc: Option<String>,
+    /// IANA timezone stored for the Session; never use device timezone.
+    pub session_timezone_id: Option<String>,
     pub instrument_symbol: String,
     pub direction: String,
     pub status: String,
     pub candidate_label: Option<String>,
     pub decision_quality: Option<String>,
+    pub execution_quality: Option<String>,
+    pub management_quality: Option<String>,
+    pub trade_review_status: Option<String>,
     pub rule_status: String,
     pub level_sources: Vec<String>,
+    pub level_source_refs: Vec<JournalLevelSourceRef>,
+    pub evidence_refs: Vec<JournalEvidenceRef>,
     /// True if a historical trade has a Zone but lacks decision-time revision provenance.
     /// Such rows must not be mislabelled as having no Level Sources.
     pub level_source_snapshot_missing: bool,
     pub mistakes: Vec<String>,
+    /// Stable mistake type identity and recorded display label.
+    pub mistake_refs: Vec<JournalMistakeRef>,
     pub realized_r: Option<f64>,
+    pub gross_realized_pnl: Option<f64>,
     pub net_realized_pnl: Option<f64>,
+    /// Original Session currency snapshot only; never today's instrument currency.
+    pub pnl_currency: Option<String>,
     pub open_quantity: f64,
     /// Number of immutable audit events recorded against this Trade's Fills;
     /// counts audit provenance, not corrected/confirmed profitability.
     pub audited_correction_count: i64,
+    /// Initial-risk correction events for this specific historical Trade.
+    pub audited_initial_risk_correction_count: i64,
+    /// Level Source type correction events attached to the Decision's saved Zone revision.
+    pub audited_source_type_correction_count: i64,
+    /// Level Source price correction events attached to the Decision's saved Zone revision.
+    pub audited_source_price_correction_count: i64,
     /// At-decision Setup version is distinct from retrospective closed-trade attribution.
     pub setup_version_id: Option<String>,
     pub setup_version_name: Option<String>,
@@ -1980,6 +2281,7 @@ pub struct JournalTradeRowDto {
     pub setup_attribution: String,
     /// Definition context for the saved version; never market conditions observed at execution.
     pub setup_defined_market_context: Option<String>,
+    pub observed_market_context: Option<crate::market_context::ContextEvent>,
     /// Only stored observed events with a parsable event timestamp <= original Decision instant.
     /// Distinct from planned source provenance and setup-defined context.
     pub evidence_observed_at_decision: Vec<String>,
@@ -1990,6 +2292,10 @@ pub struct JournalTradeRowDto {
 #[derive(Debug, Serialize)]
 pub struct AnalyticsSummaryDto {
     pub trade_count: i64,
+    /// Closed Trades; includes those with unknown costs or initial risk.
+    pub closed_trade_count: i64,
+    /// Closed Trades with verified net P&L, even if initial risk is unknown.
+    pub eligible_net_pnl_count: i64,
     pub eligible_r_count: i64,
     pub wins: i64,
     pub losses: i64,
@@ -2000,8 +2306,24 @@ pub struct AnalyticsSummaryDto {
     pub net_r: Option<f64>,
     pub average_winner_r: Option<f64>,
     pub average_loser_r: Option<f64>,
+    pub largest_winner_r: Option<f64>,
+    pub largest_loser_r: Option<f64>,
     pub profit_factor_r: Option<f64>,
     pub expectancy_r: Option<f64>,
+    /// Mean winning R divided by absolute mean losing R (payoff, not win/loss count).
+    pub win_loss_payoff_r: Option<f64>,
+    /// Known closed net P&L divided by the count of closed Trades with known net P&L.
+    pub expectancy_pnl: Option<f64>,
+    /// Single confirmed original Session currency for eligible net P&L, if any.
+    pub pnl_currency: Option<String>,
+    /// SINGLE_CURRENCY / MIXED_CURRENCIES / UNKNOWN_CURRENCY / NO_ELIGIBLE.
+    pub pnl_currency_status: String,
+    /// Consecutive positive/negative R outcomes in known closing-time order.
+    pub max_winning_streak: Option<i64>,
+    pub max_losing_streak: Option<i64>,
+    /// Largest peak-to-trough drop in cumulative realized net R of the
+    /// COMPLETE filtered closed-trade sequence. NOT account equity drawdown.
+    pub max_realized_r_drawdown: Option<f64>,
     pub net_pnl: Option<f64>,
     pub rule_violation_trades: i64,
     pub bad_decision_win_count: i64,
@@ -2032,33 +2354,97 @@ fn trade_level_sources(conn:&Connection, decision_candidate_revision_id:&Option<
     Ok(rows)
 }
 
-fn trade_mistake_labels(conn:&Connection,trade_id:&str)->Result<Vec<String>,AppError>{
-    let mut stmt=conn.prepare("SELECT mt.label FROM trade_mistakes tm JOIN mistake_types mt ON mt.mistake_type_id=tm.mistake_type_id WHERE tm.trade_id=?1 ORDER BY mt.label")?;
-    let rows = stmt.query_map([trade_id],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
+#[derive(Debug, Serialize, Clone)]
+pub struct JournalLevelSourceRef {
+    pub source_type_id:String,
+    pub label:String,
+}
+#[derive(Debug, Serialize, Clone)]
+pub struct JournalEvidenceRef {
+    pub evidence_id:String,
+    pub occurred_at:Option<String>,
+    pub owner_trade_id:Option<String>,
+    pub owner_candidate_id:Option<String>,
+    pub evidence_type_id:String,
+    pub label:String,
+    pub role:String,
+    pub timing:String,
+    pub present:bool,
+}
+
+/// Preserve recorded type, role, presence and clock separately. Candidate-level
+/// observations may be shared; a Trade-owned event must never leak to another Trade.
+fn trade_evidence_refs(conn:&Connection,trade_id:&str,candidate_id:&Option<String>,decision_at:Option<&str>)->Result<Vec<JournalEvidenceRef>,AppError>{
+    let mut stmt=conn.prepare("SELECT eo.evidence_type_id,COALESCE(eo.label_at_selection,et.original_label,et.label),eo.role,eo.occurred_at,eo.present,eo.evidence_id,eo.trade_id,eo.candidate_id
+      FROM evidence_observations eo JOIN evidence_types et ON et.evidence_type_id=eo.evidence_type_id
+      WHERE eo.trade_id=?1 OR (eo.trade_id IS NULL AND ?2 IS NOT NULL AND eo.candidate_id=?2)
+      ORDER BY eo.rowid")?;
+    let rows=stmt.query_map(params![trade_id,candidate_id],|r|{
+        let timestamp:Option<String>=r.get(3)?;
+        Ok(JournalEvidenceRef{evidence_id:r.get(5)?,occurred_at:timestamp.clone(),owner_trade_id:r.get(6)?,owner_candidate_id:r.get(7)?,evidence_type_id:r.get(0)?,label:r.get(1)?,role:r.get(2)?,
+            timing:evidence_timing(timestamp.as_deref(),decision_at).to_string(),present:r.get::<_,i64>(4)?==1})
+    })?.collect::<Result<Vec<_>,_>>()?;
     Ok(rows)
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct JournalMistakeRef {
+    pub mistake_type_id:String,
+    pub label:String,
+}
+
+fn trade_mistake_refs(conn:&Connection,trade_id:&str)->Result<Vec<JournalMistakeRef>,AppError>{
+    let mut stmt=conn.prepare("SELECT DISTINCT tm.mistake_type_id,COALESCE(tm.label_at_selection,mt.original_label,mt.label) FROM trade_mistakes tm JOIN mistake_types mt ON mt.mistake_type_id=tm.mistake_type_id WHERE tm.trade_id=?1 ORDER BY COALESCE(tm.label_at_selection,mt.original_label,mt.label),tm.mistake_type_id")?;
+    let rows=stmt.query_map([trade_id],|r|Ok(JournalMistakeRef{mistake_type_id:r.get(0)?,label:r.get(1)?}))?.collect::<Result<Vec<_>,_>>()?;
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod journal_mistake_identity_tests{
+    use super::*;
+    #[test]
+    fn equal_labels_do_not_merge_distinct_saved_type_ids(){
+        let conn=Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE mistake_types(mistake_type_id TEXT,label TEXT, original_label TEXT);
+          CREATE TABLE trade_mistakes(trade_id TEXT,mistake_type_id TEXT, label_at_selection TEXT);
+          INSERT INTO mistake_types(mistake_type_id,label) VALUES ('a','Same'),('b','Same');
+          INSERT INTO trade_mistakes(trade_id,mistake_type_id) VALUES ('t','a'),('t','a'),('t','b'),('other','a');").unwrap();
+        let refs=trade_mistake_refs(&conn,"t").unwrap();
+        assert_eq!(refs.len(),2);
+        assert_eq!(refs[0].mistake_type_id,"a");
+        assert_eq!(refs[1].mistake_type_id,"b");
+        conn.execute("UPDATE mistake_types SET original_label=label,label='Renamed' WHERE mistake_type_id='a'",[]).unwrap();
+        let refs=trade_mistake_refs(&conn,"t").unwrap();
+        assert!(refs.iter().any(|r|r.mistake_type_id=="a"&&r.label=="Same"));
+    }
+}
+
+/// Strict shared temporal classification: require an explicit RFC3339 offset.
+fn evidence_timing(event:Option<&str>,decision:Option<&str>)->&'static str{
+    let parse=|raw:Option<&str>|raw.and_then(|v|chrono::DateTime::parse_from_rfc3339(v).ok());
+    match (parse(event),parse(decision)){
+        (Some(e),Some(d)) if e<=d=>"AT_DECISION",
+        (Some(_),Some(_))=>"AFTER_DECISION",
+        _=>"UNKNOWN",
+    }
 }
 
 fn trade_evidence_temporal_snapshot(
     conn:&Connection,trade_id:&str,candidate_id:&Option<String>,decision_at:Option<&str>
 )->Result<(Vec<String>,i64,i64),AppError>{
     let mut stmt=conn.prepare(
-      "SELECT et.label,eo.role,eo.occurred_at,
-              CASE WHEN julianday(eo.occurred_at) IS NULL OR ?3 IS NULL OR julianday(?3) IS NULL
-                     THEN 'UNKNOWN'
-                   WHEN julianday(eo.occurred_at)<=julianday(?3) THEN 'AT_DECISION'
-                   ELSE 'AFTER_DECISION' END
+      "SELECT COALESCE(eo.label_at_selection,et.original_label,et.label),eo.role,eo.occurred_at
        FROM evidence_observations eo
        JOIN evidence_types et ON et.evidence_type_id=eo.evidence_type_id
-       WHERE eo.present=1 AND (eo.trade_id=?1 OR (?2 IS NOT NULL AND eo.candidate_id=?2))
+       WHERE eo.present=1 AND (eo.trade_id=?1 OR (eo.trade_id IS NULL AND ?2 IS NOT NULL AND eo.candidate_id=?2))
        ORDER BY eo.rowid")?;
-    let events=stmt.query_map(params![trade_id,candidate_id,decision_at],|r|Ok((
-        r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,
-        r.get::<_,String>(3)?
+    let events=stmt.query_map(params![trade_id,candidate_id],|r|Ok((
+        r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?
     )))?;
     let mut labels=Vec::new();let mut post=0;let mut unknown=0;
     for event in events {
-        let (label,role,_timestamp,bucket)=event?;
-        match bucket.as_str(){
+        let (label,role,timestamp)=event?;
+        match evidence_timing(timestamp.as_deref(),decision_at){
             "AT_DECISION"=>{
                 let combined=format!("{role}: {label}");
                 if !labels.contains(&combined){labels.push(combined);}
@@ -2072,19 +2458,73 @@ fn trade_evidence_temporal_snapshot(
 
 fn trade_has_evidence(conn:&Connection,trade_id:&str,candidate_id:&Option<String>,evidence_type_id:&str,
     decision_at:Option<&str>,at_decision:bool)->Result<bool,AppError>{
-    // Existing ANY_RECORDED filter means observed at any point in the lifecycle.
-    // Only the opt-in AT_DECISION filter enforces a contemporaneous timestamp.
-    // julianday converts timezone offsets and excludes unparseable/unknown dates.
-    // Do not silently interpret post-decision observations as entry confirmation.
-    let n:i64=conn.query_row(
-        "SELECT COUNT(*) FROM evidence_observations
+    let mut stmt=conn.prepare(
+        "SELECT occurred_at FROM evidence_observations
          WHERE evidence_type_id=?1 AND present=1
-           AND (trade_id=?2 OR (?3 IS NOT NULL AND candidate_id=?3))
-           AND (?4=0 OR (?5 IS NOT NULL AND julianday(occurred_at) IS NOT NULL
-               AND julianday(?5) IS NOT NULL AND julianday(occurred_at)<=julianday(?5)))",
-        params![evidence_type_id,trade_id,candidate_id,i64::from(at_decision),decision_at], |r|r.get(0)
-    )?;
-    Ok(n>0)
+           AND (trade_id=?2 OR (trade_id IS NULL AND ?3 IS NOT NULL AND candidate_id=?3))")?;
+    let events=stmt.query_map(params![evidence_type_id,trade_id,candidate_id],|r|r.get::<_,Option<String>>(0))?;
+    for event in events {
+        let timestamp=event?;
+        if !at_decision||evidence_timing(timestamp.as_deref(),decision_at)=="AT_DECISION"{return Ok(true);}
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+mod evidence_ownership_analytics_tests {
+    use super::*;
+    #[test]
+    fn trade_owned_evidence_does_not_leak_across_reentries(){
+        let conn=Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE evidence_types(evidence_type_id TEXT,label TEXT, original_label TEXT);
+          CREATE TABLE evidence_observations(evidence_type_id TEXT,role TEXT,occurred_at TEXT,present INTEGER,trade_id TEXT,candidate_id TEXT,evidence_id TEXT, label_at_selection TEXT);
+          INSERT INTO evidence_types(evidence_type_id,label) VALUES ('shared','Delta'),('private','Delta'),('absent','Absorption');
+          INSERT INTO evidence_observations(evidence_type_id,role,occurred_at,present,trade_id,candidate_id,evidence_id) VALUES
+          ('shared','SETUP_SUPPORT','2026-11-12T09:00:00Z',1,NULL,'zone','ev-shared'),
+          ('private','ENTRY_CONFIRMATION','2026-11-12T09:01:00Z',1,'trade-a','zone','ev-private'),
+          ('absent','ENTRY_CONFIRMATION','2026-11-12T09:02:00Z',0,'trade-b','zone','ev-absent');").unwrap();
+        let zone=Some("zone".to_string());
+        let at=Some("2026-11-12T10:00:00Z");
+        let refs=trade_evidence_refs(&conn,"trade-b",&zone,at).unwrap();
+        assert_eq!(refs.len(),2);
+        assert!(refs.iter().any(|r|r.evidence_id=="ev-shared"&&r.occurred_at.as_deref()==Some("2026-11-12T09:00:00Z")&&r.owner_trade_id.is_none()&&r.owner_candidate_id.as_deref()==Some("zone")));
+        assert!(refs.iter().any(|r|r.evidence_id=="ev-absent"&&r.owner_trade_id.as_deref()==Some("trade-b")&&!r.present));
+        assert!(refs.iter().any(|r|r.evidence_type_id=="shared"&&r.present));
+        assert!(refs.iter().any(|r|r.evidence_type_id=="absent"&&!r.present&&r.timing=="AT_DECISION"));
+        assert!(!refs.iter().any(|r|r.evidence_type_id=="private"));
+        assert!(!trade_has_evidence(&conn,"trade-b",&zone,"private",at,true).unwrap());
+        assert!(!trade_has_evidence(&conn,"trade-b",&zone,"absent",at,false).unwrap());
+        assert!(matches_evidence_presence(&refs,"absent",true,"ABSENT"));
+        assert!(!matches_evidence_presence(&refs,"absent",true,"PRESENT"));
+        assert!(!matches_evidence_presence(&refs,"absent",true,"NOT_RECORDED"));
+        assert!(matches_evidence_presence(&refs,"private",true,"NOT_RECORDED"));
+        let mut uncertain=refs.clone();
+        uncertain.iter_mut().filter(|e|e.evidence_type_id=="absent").for_each(|e|e.timing="UNKNOWN".into());
+        assert!(!matches_evidence_presence(&uncertain,"absent",true,"NOT_RECORDED"));
+        assert!(!matches_evidence_presence(&uncertain,"absent",true,"ABSENT"));
+        assert!(matches_evidence_presence(&uncertain,"absent",false,"ABSENT"));
+        uncertain.iter_mut().filter(|e|e.evidence_type_id=="absent").for_each(|e|e.timing="AFTER_DECISION".into());
+        assert!(matches_evidence_presence(&uncertain,"absent",true,"NOT_RECORDED"));
+        assert!(!matches_evidence_presence(&uncertain,"absent",false,"NOT_RECORDED"));
+        assert!(trade_has_evidence(&conn,"trade-a",&zone,"private",at,true).unwrap());
+        let snapshot=trade_evidence_temporal_snapshot(&conn,"trade-b",&zone,at).unwrap();
+        assert_eq!(snapshot.0,vec!["SETUP_SUPPORT: Delta".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod strict_evidence_timing_tests {
+    use super::*;
+    #[test]
+    fn explicit_offsets_and_submillisecond_order_are_required(){
+        let d=Some("2026-11-12T10:00:00.000001Z");
+        assert_eq!(evidence_timing(Some("2026-11-12T21:00:00.000001+11:00"),d),"AT_DECISION");
+        assert_eq!(evidence_timing(Some("2026-11-12T10:00:00.000002Z"),d),"AFTER_DECISION");
+        assert_eq!(evidence_timing(Some("2026-11-12T09:00:00"),d),"UNKNOWN");
+        assert_eq!(evidence_timing(Some("2026-11-12"),d),"UNKNOWN");
+        assert_eq!(evidence_timing(Some("2026-11-12T09:00:00Z"),Some("2026-11-12T10:00:00")),"UNKNOWN");
+        assert_eq!(evidence_timing(None,d),"UNKNOWN");
+    }
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -2105,6 +2545,87 @@ pub struct DecisionReasonAnalyticsDto {
     /// Raw free-text reason notes are never returned in aggregated analytics.
     pub reason_code: String,
     pub decision_count: i64,
+    pub cases:Vec<DecisionReasonCaseRef>,
+}
+#[derive(Debug, Serialize, Clone)]
+pub struct DecisionReasonCaseRef {
+    pub decision_id:String,
+    pub session_id:String,
+    pub candidate_id:Option<String>,
+    pub occurred_at:Option<String>,
+    pub decision_quality:Option<String>,
+    pub plan_alignment:Option<String>,
+    pub reason_note:Option<String>,
+    pub based_on_candidate_revision_id:Option<String>,
+    pub based_on_plan_revision_id:Option<String>,
+    pub historical_plan:Option<DecisionHistoricalPlan>,
+    pub historical_zone:Option<DecisionHistoricalZone>,
+    pub candidate_evidence:Vec<DecisionHistoricalEvidence>,
+    pub latest_validity:Option<String>,
+    pub latest_observed_context:Option<String>,
+    pub latest_observed_at:Option<String>,
+    pub observed_market_context:Option<crate::market_context::ContextEvent>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct DecisionHistoricalPlan {
+    pub revision_number:i64,
+    pub initial_bias:Option<String>,
+    pub market_posture:Option<String>,
+    pub main_scenario:Option<String>,
+    pub alternative_scenario:Option<String>,
+}
+#[derive(Debug, Serialize, Clone)]
+pub struct DecisionHistoricalZone {
+    pub revision_number:i64,
+    pub directional_intent:Option<String>,
+    pub price_mode:Option<String>,
+    pub price_from:Option<f64>,
+    pub price_to:Option<f64>,
+    pub reference_price:Option<f64>,
+    pub notes:Option<String>,
+    pub level_sources:Vec<JournalLevelSourceRef>,
+}
+#[derive(Debug, Serialize, Clone)]
+pub struct DecisionHistoricalEvidence {
+    pub evidence_id:String,
+    pub evidence_type_id:String,
+    pub label:String,
+    pub role:String,
+    pub occurred_at:Option<String>,
+    pub timing:String,
+    pub present:bool,
+    pub note:Option<String>,
+}
+fn populate_decision_history(conn:&Connection,case:&mut DecisionReasonCaseRef)->Result<(),AppError>{
+    if let Some(ref rev)=case.based_on_plan_revision_id{
+        case.historical_plan=conn.query_row("SELECT revision_number,initial_bias,market_posture,main_scenario,alternative_scenario
+            FROM session_plan_revisions WHERE revision_id=?1 AND session_id=?2",
+            params![rev,case.session_id],|r|Ok(DecisionHistoricalPlan{revision_number:r.get(0)?,initial_bias:r.get(1)?,
+            market_posture:r.get(2)?,main_scenario:r.get(3)?,alternative_scenario:r.get(4)?})).optional()?;
+    }
+    if let (Some(rev),Some(candidate))=(&case.based_on_candidate_revision_id,&case.candidate_id){
+        case.historical_zone=conn.query_row("SELECT cr.revision_number,cr.directional_intent,cr.price_mode,cr.price_from,cr.price_to,cr.reference_price,cr.notes
+            FROM candidate_revisions cr JOIN candidates c ON c.candidate_id=cr.candidate_id
+            WHERE cr.candidate_revision_id=?1 AND cr.candidate_id=?2 AND c.session_id=?3",
+            params![rev,candidate,case.session_id],|r|Ok(DecisionHistoricalZone{revision_number:r.get(0)?,directional_intent:r.get(1)?,
+            price_mode:r.get(2)?,price_from:r.get(3)?,price_to:r.get(4)?,reference_price:r.get(5)?,notes:r.get(6)?,level_sources:vec![]})).optional()?;
+        if let Some(ref mut zone)=case.historical_zone{
+            zone.level_sources=trade_level_sources(conn,&case.based_on_candidate_revision_id)?.into_iter()
+                .map(|(source_type_id,label)|JournalLevelSourceRef{source_type_id,label}).collect();
+        }
+    }
+    if let Some(ref candidate)=case.candidate_id{
+        let mut stmt=conn.prepare("SELECT eo.evidence_id,eo.evidence_type_id,COALESCE(eo.label_at_selection,et.original_label,et.label),eo.role,eo.occurred_at,eo.present,eo.note
+            FROM evidence_observations eo JOIN evidence_types et ON et.evidence_type_id=eo.evidence_type_id
+            WHERE eo.session_id=?1 AND eo.candidate_id=?2 AND eo.trade_id IS NULL ORDER BY eo.rowid")?;
+        case.candidate_evidence=stmt.query_map(params![case.session_id,candidate],|r|{
+            let at:Option<String>=r.get(4)?;
+            Ok(DecisionHistoricalEvidence{evidence_id:r.get(0)?,evidence_type_id:r.get(1)?,label:r.get(2)?,role:r.get(3)?,
+                timing:evidence_timing(at.as_deref(),case.occurred_at.as_deref()).to_string(),occurred_at:at,present:r.get::<_,i64>(5)?==1,note:r.get(6)?})
+        })?.collect::<Result<Vec<_>,_>>()?;
+    }
+    Ok(())
 }
 
 /// Read-only descriptive aggregation. Never infer missed validity from a reason.
@@ -2112,6 +2633,8 @@ pub fn list_decision_reason_analytics(
     conn: &Connection,
     filter: JournalFilterInput,
 )->Result<Vec<DecisionReasonAnalyticsDto>,AppError>{
+    // Derive the count and contributing records from the same saved events.
+    // No hypothetical return, inferred validity, or free-text classification.
     let mut stmt=conn.prepare(
         "SELECT s.session_date, COALESCE(s.instrument_symbol_snapshot,i.symbol),
                 cd.decision_type,
@@ -2120,7 +2643,11 @@ pub fn list_decision_reason_analytics(
                   WHEN TRIM(COALESCE(cd.reason_note,''))<>'' THEN '[FREE_TEXT_ONLY]'
                   ELSE '[NO_REASON]'
                 END AS reason_group,
-                COUNT(*)
+                cd.decision_id,cd.session_id,cd.candidate_id,cd.occurred_at,cd.decision_quality,
+                cd.plan_alignment,cd.reason_note,cd.based_on_candidate_revision_id,cd.based_on_plan_revision_id,
+                (SELECT validity FROM decision_review_events e WHERE e.decision_id=cd.decision_id AND e.validity IS NOT NULL ORDER BY e.rowid DESC LIMIT 1),
+                (SELECT observed_context FROM decision_review_events e WHERE e.decision_id=cd.decision_id AND e.observed_context IS NOT NULL ORDER BY e.rowid DESC LIMIT 1),
+                (SELECT observed_at FROM decision_review_events e WHERE e.decision_id=cd.decision_id AND e.observed_context IS NOT NULL ORDER BY e.rowid DESC LIMIT 1)
          FROM candidate_decisions cd
          JOIN sessions s ON s.session_id=cd.session_id
          JOIN instruments i ON i.instrument_id=s.instrument_id
@@ -2128,18 +2655,28 @@ pub fn list_decision_reason_analytics(
            AND (?1 IS NULL OR s.session_date>=?1)
            AND (?2 IS NULL OR s.session_date<=?2)
            AND (?3 IS NULL OR COALESCE(s.instrument_symbol_snapshot,i.symbol)=?3)
-         GROUP BY s.session_date,COALESCE(s.instrument_symbol_snapshot,i.symbol),
-                  cd.decision_type,reason_group
-         ORDER BY s.session_date DESC,COUNT(*) DESC,cd.decision_type,reason_group"
+         ORDER BY s.session_date DESC,cd.rowid"
     )?;
-    let rows=stmt.query_map(
-        params![filter.date_from,filter.date_to,filter.instrument_symbol],
-        |row|Ok(DecisionReasonAnalyticsDto{
-            session_date:row.get(0)?,instrument_symbol:row.get(1)?,
-            decision_type:row.get(2)?,reason_code:row.get(3)?,
-            decision_count:row.get(4)?,
-        })
-    )?.collect::<Result<Vec<_>,_>>()?;
+    let events=stmt.query_map(params![filter.date_from,filter.date_to,filter.instrument_symbol],
+        |row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,
+                 row.get::<_,String>(2)?,row.get::<_,String>(3)?,
+                 row.get::<_,String>(4)?,row.get::<_,String>(5)?,
+                 row.get::<_,Option<String>>(6)?,row.get::<_,Option<String>>(7)?,row.get::<_,Option<String>>(8)?,
+                 row.get::<_,Option<String>>(9)?,row.get::<_,Option<String>>(10)?,row.get::<_,Option<String>>(11)?,row.get::<_,Option<String>>(12)?,row.get::<_,Option<String>>(13)?,row.get::<_,Option<String>>(14)?,row.get::<_,Option<String>>(15)?)))?;
+    let mut groups=std::collections::BTreeMap::<(String,String,String,String),Vec<DecisionReasonCaseRef>>::new();
+    for event in events{
+        let (date,symbol,kind,reason,decision_id,session_id,candidate_id,occurred_at,decision_quality,plan_alignment,reason_note,based_on_candidate_revision_id,based_on_plan_revision_id,latest_validity,latest_observed_context,latest_observed_at)=event?;
+        let observed_market_context=crate::market_context::at_decision(conn,&session_id,occurred_at.as_deref())?;
+        let mut case=DecisionReasonCaseRef{observed_market_context,decision_id,session_id,candidate_id,occurred_at,decision_quality,plan_alignment,reason_note,based_on_candidate_revision_id,based_on_plan_revision_id,historical_plan:None,historical_zone:None,candidate_evidence:vec![],latest_validity,latest_observed_context,latest_observed_at};
+        populate_decision_history(conn,&mut case)?;
+        groups.entry((date,symbol,kind,reason)).or_default().push(case);
+    }
+    let mut rows:Vec<_>=groups.into_iter().map(|((session_date,instrument_symbol,decision_type,reason_code),cases)|
+        DecisionReasonAnalyticsDto{session_date,instrument_symbol,decision_type,reason_code,
+            decision_count:cases.len() as i64,cases}).collect();
+    rows.sort_by(|a,b|b.session_date.cmp(&a.session_date).then_with(||b.decision_count.cmp(&a.decision_count))
+        .then_with(||a.decision_type.cmp(&b.decision_type)).then_with(||a.reason_code.cmp(&b.reason_code))
+        .then_with(||a.instrument_symbol.cmp(&b.instrument_symbol)));
     Ok(rows)
 }
 
@@ -2175,12 +2712,136 @@ pub fn list_decision_only_analytics(
     Ok(rows)
 }
 
+/// Derive ordinals from all persisted Trades and their actual ENTRY fills.
+/// A missing or unzoned entry timestamp or tied first entries makes that
+/// Session's chronology unknown. Never break ties with UUID or insertion order.
+fn session_trade_numbers(conn:&Connection)->Result<std::collections::BTreeMap<String,i64>,AppError>{
+    use std::collections::BTreeMap;
+    use chrono::{DateTime,Utc};
+    let mut stmt=conn.prepare(
+        "SELECT t.session_id,t.trade_id,f.occurred_at
+         FROM trades t LEFT JOIN execution_fills f
+         ON f.trade_id=t.trade_id AND f.action='ENTRY'")?;
+    let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?)))?;
+    let mut sessions:BTreeMap<String,BTreeMap<String,Option<DateTime<Utc>>>>=BTreeMap::new();
+    for row in rows {
+        let (session,trade,raw)=row?;
+        let parsed=raw.as_deref().and_then(|v|DateTime::parse_from_rfc3339(v).ok()).map(|v|v.with_timezone(&Utc));
+        let slot=sessions.entry(session).or_default().entry(trade).or_insert(parsed);
+        *slot=match (*slot,parsed){(Some(a),Some(b))=>Some(a.min(b)),_=>None};
+    }
+    let mut result=BTreeMap::new();
+    for (_,trades) in sessions {
+        let mut ordered=Vec::new();
+        let mut complete=true;
+        for (id,at) in trades {
+            match at {Some(at)=>ordered.push((at,id)),None=>{complete=false;break;}}
+        }
+        if !complete{continue;}
+        ordered.sort_by_key(|(at,_)|*at);
+        if ordered.windows(2).any(|w|w[0].0==w[1].0){continue;}
+        for (index,(_,id)) in ordered.into_iter().enumerate(){result.insert(id,index as i64+1);}
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod session_trade_number_tests {
+    use super::*;
+    #[test]
+    fn complete_session_order_uses_entry_instants_not_display_order(){
+        let conn=Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE trades(trade_id TEXT,session_id TEXT);
+            CREATE TABLE execution_fills(trade_id TEXT,action TEXT,occurred_at TEXT);
+            INSERT INTO trades VALUES ('b','s'),('a','s'),('c','other'),('d','bad'),('e','bad'),('f','tie'),('g','tie'),('h','missing');
+            INSERT INTO execution_fills VALUES
+            ('b','ENTRY','2026-11-09T02:00:00Z'),('a','ENTRY','2026-11-09T11:00:00+10:00'),
+            ('a','ENTRY','2026-11-09T03:00:00Z'),('a','EXIT','2026-11-09T04:00:00Z'),
+            ('c','ENTRY','2026-11-09T02:00:00Z'),('d','ENTRY','2026-11-09T01:00:00'),
+            ('e','ENTRY','2026-11-09T02:00:00Z'),('f','ENTRY','2026-11-09T01:00:00Z'),
+            ('g','ENTRY','2026-11-09T11:00:00+10:00');").unwrap();
+        let result=session_trade_numbers(&conn).unwrap();
+        assert_eq!(result.len(),3);
+        assert_eq!(result.get("a"),Some(&1));
+        assert_eq!(result.get("b"),Some(&2));
+        assert_eq!(result.get("c"),Some(&1));
+        for id in ["d","e","f","g","h"]{assert!(!result.contains_key(id));}
+    }
+}
+
+// Unknown event clocks cannot establish absence at the Decision. A later
+// known observation does not count as a contemporaneous observation.
+fn matches_evidence_presence(refs:&[JournalEvidenceRef],kind:&str,at_decision:bool,presence:&str)->bool{
+    let matching=refs.iter().filter(|e|e.evidence_type_id==kind).collect::<Vec<_>>();
+    let scoped=matching.iter().filter(|e|!at_decision||e.timing=="AT_DECISION");
+    match presence{
+        "PRESENT"=>scoped.clone().any(|e|e.present),
+        "ABSENT"=>scoped.clone().any(|e|!e.present),
+        "NOT_RECORDED"=>scoped.count()==0&&(!at_decision||!matching.iter().any(|e|e.timing=="UNKNOWN")),
+        _=>false
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct JournalFilterCatalogRow {
+    pub session_id: String,
+    pub session_date: String,
+    pub instrument_symbol: String,
+    pub setup_version_id: Option<String>,
+    pub setup_version_name: Option<String>,
+    pub mistake_refs: Vec<JournalMistakeRef>,
+    pub observed_market_context: Option<crate::market_context::ContextEvent>,
+}
+
+/// Unfiltered historical choices only. Preserve the Journal's original membership,
+/// label precedence and ordering, without reading monetary metrics or correction ledgers.
+pub fn list_journal_filter_catalog(conn: &Connection) -> Result<Vec<JournalFilterCatalogRow>, AppError> {
+    let mut stmt = conn.prepare(
+        "SELECT t.trade_id,t.session_id,s.session_date,COALESCE(s.instrument_symbol_snapshot,i.symbol),
+                COALESCE(t.setup_version_id,stl.version_id),d.name_snapshot,cd.occurred_at
+         FROM trades t
+         JOIN sessions s ON s.session_id=t.session_id
+         JOIN instruments i ON i.instrument_id=s.instrument_id
+         JOIN candidate_decisions cd ON cd.decision_id=t.decision_id
+         LEFT JOIN setup_trade_links stl ON stl.trade_id=t.trade_id
+         LEFT JOIN setup_playbook_details d ON d.version_id=COALESCE(t.setup_version_id,stl.version_id)
+         ORDER BY s.session_date DESC, COALESCE((SELECT MIN(occurred_at) FROM execution_fills ef WHERE ef.trade_id=t.trade_id),'') DESC"
+    )?;
+    let base = stmt.query_map([], |r| Ok((
+        r.get::<_,String>(0)?, r.get::<_,String>(1)?, r.get::<_,String>(2)?,
+        r.get::<_,String>(3)?, r.get::<_,Option<String>>(4)?,
+        r.get::<_,Option<String>>(5)?, r.get::<_,Option<String>>(6)?
+    )))?.collect::<Result<Vec<_>,_>>()?;
+    let mut out = Vec::with_capacity(base.len());
+    for (trade_id,session_id,session_date,instrument_symbol,setup_version_id,setup_version_name,decision_at) in base {
+        let mistake_refs = trade_mistake_refs(conn,&trade_id)?;
+        let observed_market_context = crate::market_context::at_decision(conn,&session_id,decision_at.as_deref())?;
+        out.push(JournalFilterCatalogRow {
+            session_id,session_date,instrument_symbol,setup_version_id,setup_version_name,
+            mistake_refs,observed_market_context,
+        });
+    }
+    Ok(out)
+}
+
 pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<Vec<JournalTradeRowDto>,AppError>{
     if !matches!(filter.evidence_timing.as_deref(),None|Some("ANY_RECORDED")|Some("AT_DECISION")){
         return Err(AppError::Validation("unknown evidence timing filter".into()));
     }
+    if !matches!(filter.evidence_presence.as_deref(),None|Some("PRESENT")|Some("ABSENT")|Some("NOT_RECORDED")){
+        return Err(AppError::Validation("unknown evidence presence filter".into()));
+    }
+    if filter.evidence_presence.is_some() && filter.evidence_type_id.is_none(){
+        return Err(AppError::Validation("evidence presence requires a selected evidence type".into()));
+    }
+    if let Some(hour)=&filter.decision_hour{
+        if hour.len()!=2||!hour.bytes().all(|b|b.is_ascii_digit())||hour.parse::<u32>().unwrap_or(24)>23{return Err(AppError::Validation("invalid decision hour".into()));}
+    }
+    if let Some(number)=&filter.session_trade_number{
+        if number!="UNKNOWN"&&number.parse::<i64>().ok().filter(|n|*n>0).is_none(){return Err(AppError::Validation("invalid Session trade number".into()));}
+    }
     let mut stmt=conn.prepare(
-        "SELECT t.trade_id,t.session_id,s.session_date,COALESCE(s.instrument_symbol_snapshot,i.symbol),t.direction,t.status,t.candidate_id,c.label,COALESCE(tr.decision_quality,t.decision_quality,cd.decision_quality),COALESCE(trc.any_violation,-1),cd.based_on_candidate_revision_id,cd.occurred_at
+        "SELECT t.trade_id,t.session_id,s.session_date,COALESCE(s.instrument_symbol_snapshot,i.symbol),t.direction,t.status,t.candidate_id,c.label,COALESCE(tr.decision_quality,t.decision_quality,cd.decision_quality),COALESCE(trc.any_violation,-1),cd.based_on_candidate_revision_id,cd.occurred_at,tr.execution_quality,tr.management_quality,tr.status
          FROM trades t
          JOIN sessions s ON s.session_id=t.session_id
          JOIN instruments i ON i.instrument_id=s.instrument_id
@@ -2192,32 +2853,50 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
     )?;
     let base=stmt.query_map([],|r|Ok((
         r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,
-        r.get::<_,Option<String>>(6)?,r.get::<_,Option<String>>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,i64>(9)?,r.get::<_,Option<String>>(10)?,r.get::<_,Option<String>>(11)?
+        r.get::<_,Option<String>>(6)?,r.get::<_,Option<String>>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,i64>(9)?,r.get::<_,Option<String>>(10)?,r.get::<_,Option<String>>(11)?,r.get::<_,Option<String>>(12)?,r.get::<_,Option<String>>(13)?,r.get::<_,Option<String>>(14)?
     )))?.collect::<Result<Vec<_>,_>>()?;
+    let numbers=session_trade_numbers(conn)?;
     let mut out=Vec::new();
-    for (trade_id,session_id,session_date,instrument,direction,status,candidate_id,candidate_label,decision_quality,rule_flag,decision_candidate_revision_id,decision_at) in base {
+    for (trade_id,session_id,session_date,instrument,direction,status,candidate_id,candidate_label,decision_quality,rule_flag,decision_candidate_revision_id,decision_at,execution_quality,management_quality,trade_review_status) in base {
         if let Some(v)=&filter.date_from {if session_date.as_str() < v.as_str() {continue;}}
         if let Some(v)=&filter.date_to {if session_date.as_str() > v.as_str() {continue;}}
         if let Some(v)=&filter.instrument_symbol {if instrument.as_str() != v.as_str() {continue;}}
         if let Some(v)=&filter.direction {if direction.as_str() != v.as_str() {continue;}}
+        if filter.session_id.as_ref().is_some_and(|v|v!=&session_id){continue;}
+        if let Some(v)=&filter.session_trade_number{if v=="UNKNOWN"{if numbers.contains_key(&trade_id){continue;}}else if numbers.get(&trade_id).copied()!=v.parse::<i64>().ok(){continue;}}
         if let Some(v)=&filter.decision_quality {if decision_quality.as_deref()!=Some(v.as_str()) {continue;}}
         let rule_status=match rule_flag {1=>"VIOLATED",0=>"FOLLOWED",_=>"UNCHECKED"}.to_string();
         if let Some(v)=&filter.rule_status {if rule_status.as_str() != v.as_str() {continue;}}
         let sources=trade_level_sources(conn,&decision_candidate_revision_id)?;
         if let Some(v)=&filter.level_source_type_id {if !sources.iter().any(|(id,_)|id==v){continue;}}
-        if let Some(v)=&filter.evidence_type_id {
+        if let Some(v)=filter.evidence_type_id.as_ref().filter(|_|filter.evidence_presence.is_none()) {
             let at_decision=matches!(filter.evidence_timing.as_deref(),Some("AT_DECISION"));
             if !trade_has_evidence(conn,&trade_id,&candidate_id,v,decision_at.as_deref(),at_decision)?{continue;}
         }
         let evidence_temporal=trade_evidence_temporal_snapshot(
             conn,&trade_id,&candidate_id,decision_at.as_deref()
         )?;
+        let (session_timezone_id,pnl_currency):(Option<String>,Option<String>)=conn.query_row(
+            "SELECT timezone_id,instrument_currency_snapshot FROM sessions WHERE session_id=?1",
+            [&session_id],|r|Ok((r.get(0)?,r.get(1)?))
+        )?;
+        let pnl_currency=pnl_currency.filter(|code|code.len()==3&&code.bytes().all(|ch|ch.is_ascii_uppercase()));
         let metrics=trade_metrics(conn,&trade_id)?;
         let audited_correction_count:i64=conn.query_row(
           "SELECT COUNT(*) FROM fill_correction_events ce
            JOIN execution_fills f ON f.execution_id=ce.execution_id
            WHERE f.trade_id=?1",
           [&trade_id],|r|r.get(0))?;
+        // Reuse the existing trade-scoped audit readouts. Do not count unrelated
+        // Zone revisions or other trades, and never infer corrections from
+        // changed effective values alone. A shared source may affect each
+        // independently saved Decision/Trade referencing that exact revision.
+        let audited_initial_risk_correction_count=
+            crate::initial_risk_corrections::list_initial_risk_corrections(conn,&trade_id)?.len() as i64;
+        let audited_source_type_correction_count=
+            crate::source_type_corrections::list_source_corrections_for_trade(conn,&trade_id)?.len() as i64;
+        let audited_source_price_correction_count=
+            crate::source_price_corrections::list_for_trade(conn,&trade_id)?.len() as i64;
         // This read-only attribution uses the saved version ID snapshotted at
         // the original entry. Historical closed-trade links are labelled
         // RETROSPECTIVE, never misrepresented as known at decision time.
@@ -2239,13 +2918,37 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
             r.get::<_,Option<String>>(4)?
           ))
         )?;
-        out.push(JournalTradeRowDto{
-            trade_id,session_id,session_date,instrument_symbol:instrument,direction,status,candidate_label,decision_quality,rule_status,
-            level_sources:sources.into_iter().map(|(_,label)|label).collect(),
+        let mistake_refs=trade_mistake_refs(conn,&metrics.trade_id)?;
+        let evidence_refs=trade_evidence_refs(conn,&trade_id,&candidate_id,decision_at.as_deref())?;
+        let final_exit_utc=if status=="CLOSED"{complete_exit_instant(conn,&trade_id)?.map(|at|at.to_rfc3339_opts(chrono::SecondsFormat::Nanos,true))}else{None};
+        let observed_market_context=crate::market_context::at_decision(conn,&session_id,decision_at.as_deref())?;
+        if filter.setup_version_id.as_ref().is_some_and(|v|setup.0.as_ref()!=Some(v)){continue;}
+        if filter.setup_attribution.as_ref().is_some_and(|v|v!=&setup.3){continue;}
+        if filter.mistake_type_id.as_ref().is_some_and(|v|!mistake_refs.iter().any(|m|&m.mistake_type_id==v)){continue;}
+        if let Some(hour)=&filter.decision_hour{
+            let local=decision_at.as_deref().and_then(|at|chrono::DateTime::parse_from_rfc3339(at).ok()).zip(session_timezone_id.as_deref().and_then(|tz|tz.parse::<chrono_tz::Tz>().ok())).map(|(at,tz)|at.with_timezone(&tz).format("%H").to_string());
+            if local.as_ref()!=Some(hour){continue;}
+        }
+        if let Some(presence)=&filter.evidence_presence{
+            if !matches_evidence_presence(&evidence_refs,filter.evidence_type_id.as_deref().unwrap_or(""),filter.evidence_timing.as_deref()==Some("AT_DECISION"),presence){continue;}
+        }
+        let context=observed_market_context.as_ref();
+        if [(filter.context_structure.as_ref(),context.and_then(|c|c.structure.as_ref())),(filter.context_volatility.as_ref(),context.and_then(|c|c.volatility.as_ref())),(filter.context_phase.as_ref(),context.and_then(|c|c.phase.as_ref())),(filter.context_news.as_ref(),context.and_then(|c|c.news.as_ref()))].iter().any(|(wanted,actual)|wanted.is_some()&&wanted!=actual){continue;}
+        out.push(JournalTradeRowDto{observed_market_context,
+            session_trade_number:numbers.get(&trade_id).copied(),
+            trade_id,session_id,session_date,
+            decision_occurred_at:decision_at,final_exit_utc,session_timezone_id,
+            instrument_symbol:instrument,direction,status,candidate_label,decision_quality,execution_quality,management_quality,trade_review_status,rule_status,
+            level_sources:sources.iter().map(|(_,label)|label.clone()).collect(),
+            level_source_refs:sources.into_iter().map(|(source_type_id,label)|JournalLevelSourceRef{source_type_id,label}).collect(),
+            evidence_refs,
             level_source_snapshot_missing:candidate_id.is_some()&&decision_candidate_revision_id.is_none(),
-            mistakes:trade_mistake_labels(conn,&metrics.trade_id)?,
-            realized_r:metrics.realized_r,net_realized_pnl:metrics.net_realized_pnl,
+            mistakes:mistake_refs.iter().map(|m|m.label.clone()).collect(),
+            mistake_refs,
+            realized_r:metrics.realized_r,gross_realized_pnl:metrics.gross_realized_pnl,net_realized_pnl:metrics.net_realized_pnl,pnl_currency,
             open_quantity:metrics.open_quantity,audited_correction_count,
+            audited_initial_risk_correction_count,audited_source_type_correction_count,
+            audited_source_price_correction_count,
             setup_version_id:setup.0,setup_version_name:setup.1,
             setup_version_number:setup.2,setup_attribution:setup.3,
             setup_defined_market_context:setup.4,
@@ -2257,11 +2960,138 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
     Ok(out)
 }
 
+/// Descriptive R payoff only when both winning and losing closed samples exist.
+fn closed_r_payoff(avg_winner_r:Option<f64>,avg_loser_r:Option<f64>)->Option<f64>{
+    match (avg_winner_r,avg_loser_r){
+        (Some(win),Some(loss)) if win.is_finite() && loss.is_finite() && win>0.0 && loss<0.0
+            =>Some(win/loss.abs()),
+        _=>None,
+    }
+}
+
+/// Currency-denominated expectancy uses ONLY closed Trades with known net P&L;
+/// missing-cost outcomes never enter this denominator, even when R is unknown.
+fn known_pnl_expectancy(pnls:&[f64])->Option<f64>{
+    if pnls.is_empty() || pnls.iter().any(|p|!p.is_finite()){return None;}
+    Some(pnls.iter().sum::<f64>()/pnls.len() as f64)
+}
+
+#[cfg(test)]
+mod extra_analytics_metric_tests {
+    use super::{closed_r_payoff,known_pnl_expectancy};
+    #[test]
+    fn win_loss_payoff_requires_both_signed_closed_r_samples(){
+        assert_eq!(closed_r_payoff(Some(2.0),Some(-0.5)),Some(4.0));
+        assert_eq!(closed_r_payoff(Some(1.0),None),None);
+        assert_eq!(closed_r_payoff(None,Some(-1.0)),None);
+        assert_eq!(closed_r_payoff(Some(0.0),Some(-1.0)),None);
+        assert_eq!(closed_r_payoff(Some(2.0),Some(0.0)),None);
+        assert_eq!(closed_r_payoff(Some(f64::NAN),Some(-1.0)),None);
+    }
+    #[test]
+    fn net_pnl_expectancy_uses_known_denominator_not_all_trades(){
+        assert_eq!(known_pnl_expectancy(&[292.0,-104.0]),Some(94.0));
+        assert_eq!(known_pnl_expectancy(&[0.0]),Some(0.0));
+        assert_eq!(known_pnl_expectancy(&[]),None);
+        assert_eq!(known_pnl_expectancy(&[292.0,f64::NAN]),None);
+    }
+}
+
+/// All actual exit timestamps must be known; never substitute Session or Decision time.
+fn complete_exit_instant(conn:&Connection,trade_id:&str)->Result<Option<chrono::DateTime<chrono::Utc>>,AppError>{
+    let mut query=conn.prepare("SELECT occurred_at FROM execution_fills WHERE trade_id=?1 AND action='EXIT' ORDER BY rowid")?;
+    let events=query.query_map([trade_id],|item|item.get::<_,Option<String>>(0))?;
+    let mut last:Option<chrono::DateTime<chrono::Utc>>=None;
+    for event in events{
+        let Some(raw)=event? else{return Ok(None);};
+        let Ok(stamp)=chrono::DateTime::parse_from_rfc3339(&raw) else{return Ok(None);};
+        let instant=stamp.with_timezone(&chrono::Utc);
+        last=Some(last.map_or(instant,|old|old.max(instant)));
+    }
+    Ok(last)
+}
+
+/// Sequence analytics are available only for an entirely date-ordered,
+/// R-eligible CLOSED sample. Do not collapse missing-R Trades into zero or
+/// invent the order of simultaneous/unknown exits.
+fn complete_realized_r_sequence(
+    mut points:Vec<(chrono::DateTime<chrono::Utc>,f64)>
+)->Option<(i64,i64,f64)>{
+    if points.is_empty()||points.iter().any(|(_,r)|!r.is_finite()){return None;}
+    points.sort_by_key(|(at,_)|*at);
+    if points.windows(2).any(|w|w[0].0==w[1].0){return None;}
+    let mut run_win=0;let mut run_loss=0;
+    let mut best_win=0;let mut best_loss=0;
+    let mut cumulative=0.0_f64;let mut peak=0.0_f64;let mut drawdown=0.0_f64;
+    for (_,r) in points{
+        if r>1e-9{run_win+=1;run_loss=0;}
+        else if r< -1e-9{run_loss+=1;run_win=0;}
+        else{run_win=0;run_loss=0;}
+        best_win=best_win.max(run_win);
+        best_loss=best_loss.max(run_loss);
+        cumulative+=r;peak=peak.max(cumulative);
+        drawdown=drawdown.max(peak-cumulative);
+    }
+    Some((best_win,best_loss,drawdown))
+}
+
+#[cfg(test)]
+mod chronological_realized_r_tests {
+    use super::complete_realized_r_sequence;
+    use chrono::{DateTime,Utc};
+    fn at(s:&str)->DateTime<Utc>{
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+    #[test]
+    fn ordered_realized_r_peak_drawdown_and_streaks(){
+        let dates=["2026-11-09T01:00:00Z","2026-11-09T02:00:00Z",
+          "2026-11-09T03:00:00Z","2026-11-09T04:00:00Z",
+          "2026-11-09T05:00:00Z","2026-11-09T06:00:00Z"];
+        // Out-of-order input must be sorted by actual close time.
+        let points=vec![(at(dates[5]),0.0),(at(dates[3]),-1.0),
+          (at(dates[0]),2.0),(at(dates[4]),1.0),(at(dates[2]),-2.0),
+          (at(dates[1]),1.0)];
+        // R equity: 0,2,3,1,0,1,1; peak-to-trough is 3 R.
+        assert_eq!(complete_realized_r_sequence(points),Some((2,2,3.0)));
+    }
+    #[test]
+    fn unknown_duplicate_or_unordered_identity_is_not_a_zero_drawdown(){
+        let t=at("2026-11-09T00:00:00Z");
+        assert_eq!(complete_realized_r_sequence(Vec::new()),None);
+        assert_eq!(complete_realized_r_sequence(vec![(t,1.0),(t,-1.0)]),None);
+        assert_eq!(complete_realized_r_sequence(vec![(t,f64::NAN)]),None);
+        assert_eq!(complete_realized_r_sequence(vec![(t,-0.5)]),Some((0,1,0.5)));
+    }
+}
+
 pub fn get_analytics_summary(conn:&Connection,filter:JournalFilterInput)->Result<AnalyticsSummaryDto,AppError>{
     let rows=list_journal_trades(conn,filter)?;
     let closed:Vec<&JournalTradeRowDto>=rows.iter().filter(|x|x.status=="CLOSED").collect();
     let mut rs:Vec<f64>=closed.iter().filter_map(|x|x.realized_r).collect();
     let pnls:Vec<f64>=closed.iter().filter_map(|x|x.net_realized_pnl).collect();
+    // R is unitless, but currency totals cannot combine USD/AUD/etc or
+    // fill a missing historical Session currency from today's instrument
+    // settings (which may have changed after the original execution).
+    let mut currencies=std::collections::BTreeSet::new();
+    let mut missing_currency=false;
+    for row in closed.iter().filter(|row|row.net_realized_pnl.is_some()){
+        let saved:Option<String>=conn.query_row(
+            "SELECT instrument_currency_snapshot FROM sessions WHERE session_id=?1",
+            [&row.session_id],|record|record.get(0)
+        )?;
+        match saved{
+            Some(code) if code.len()==3 && code.bytes().all(|ch|ch.is_ascii_uppercase())
+                =>{currencies.insert(code);},
+            _=>missing_currency=true,
+        }
+    }
+    let pnl_currency_status=if pnls.is_empty(){"NO_ELIGIBLE"}
+        else if currencies.len()>1{"MIXED_CURRENCIES"}
+        else if missing_currency||currencies.is_empty(){"UNKNOWN_CURRENCY"}
+        else{"SINGLE_CURRENCY"}.to_string();
+    let pnl_currency=if pnl_currency_status=="SINGLE_CURRENCY"{
+        currencies.into_iter().next()
+    }else{None};
     let wins=rs.iter().filter(|x|**x>1e-9).count() as i64;
     let losses=rs.iter().filter(|x|**x< -1e-9).count() as i64;
     let breakeven=rs.iter().filter(|x|x.abs()<=1e-9).count() as i64;
@@ -2277,24 +3107,63 @@ pub fn get_analytics_summary(conn:&Connection,filter:JournalFilterInput)->Result
     let average_loser_r=if losers.is_empty(){None}else{Some(losers.iter().sum::<f64>()/losers.len() as f64)};
     let gross_win:f64=winners.iter().sum(); let gross_loss:f64=losers.iter().map(|x|x.abs()).sum();
     let profit_factor_r=if gross_loss>0.0{Some(gross_win/gross_loss)}else{None};
+    // Keep both operands from the same verified closed-R sample; missing one
+    // side is not evidence of a zero win/loss payoff.
+    let win_loss_payoff_r=closed_r_payoff(average_winner_r,average_loser_r);
+    // Initial risk is NOT required for trustworthy net P&L. Missing costs
+    // result in NULL net P&L and those Trades cannot dilute this denominator.
+    let expectancy_pnl=if pnl_currency.is_some(){
+        known_pnl_expectancy(&pnls)
+    }else{None};
+    // Each CLOSED trade must have a finite R and a complete, unambiguous
+    // timestamp for EVERY exit Fill. The final exit defines realized outcome
+    // order, never Session date or a guessed Trade-ID ordering.
+    let mut sequence=Vec::new();
+    let mut sequence_complete=!closed.is_empty();
+    for row in &closed{
+        let Some(r)=row.realized_r.filter(|v|v.is_finite()) else{
+            sequence_complete=false;break;
+        };
+        let Some(at)=row.final_exit_utc.as_deref().and_then(|v|chrono::DateTime::parse_from_rfc3339(v).ok()) else{
+            sequence_complete=false;break;
+        };
+        sequence.push((at.with_timezone(&chrono::Utc),r));
+    }
+    let chronological=if sequence_complete{
+        complete_realized_r_sequence(sequence)
+    }else{None};
     let rule_violation_trades=rows.iter().filter(|x|x.rule_status=="VIOLATED").count() as i64;
-    let bad_decision_win_count=closed.iter().filter(|x|matches!(x.decision_quality.as_deref(),Some("C")|Some("INVALID")) && x.realized_r.unwrap_or(0.0)>0.0).count() as i64;
+    // A known profitable result does not require a known initial risk.
+    // Unknown costs -> UNKNOWN net result and are never counted as wins.
+    let bad_decision_win_count=closed.iter().filter(|x|
+        matches!(x.decision_quality.as_deref(),Some("C")|Some("INVALID")) &&
+        x.net_realized_pnl.is_some_and(|net|net>1e-9)
+    ).count() as i64;
+    let currency_safe_net_pnl=if pnl_currency_status=="SINGLE_CURRENCY"{
+        Some(pnls.iter().sum::<f64>())
+    }else{None};
     Ok(AnalyticsSummaryDto{
-        trade_count:rows.len() as i64,eligible_r_count:eligible,wins,losses,breakeven,win_rate,average_r,median_r,net_r,
-        average_winner_r,average_loser_r,profit_factor_r,expectancy_r:average_r,
-        net_pnl:if pnls.is_empty(){None}else{Some(pnls.iter().sum())},rule_violation_trades,bad_decision_win_count,small_sample:eligible<20
+        trade_count:rows.len() as i64,closed_trade_count:closed.len() as i64,
+        eligible_net_pnl_count:pnls.len() as i64,eligible_r_count:eligible,
+        wins,losses,breakeven,win_rate,average_r,median_r,net_r,
+        average_winner_r,average_loser_r,largest_winner_r:winners.last().copied(),largest_loser_r:losers.first().copied(),profit_factor_r,expectancy_r:average_r,
+        win_loss_payoff_r,expectancy_pnl,pnl_currency,pnl_currency_status,
+        max_winning_streak:chronological.map(|v|v.0),
+        max_losing_streak:chronological.map(|v|v.1),
+        max_realized_r_drawdown:chronological.map(|v|v.2),
+        net_pnl:currency_safe_net_pnl,rule_violation_trades,bad_decision_win_count,small_sample:eligible<20
     })
 }
 
 pub fn list_mistake_summary(conn:&Connection,filter:JournalFilterInput)->Result<Vec<MistakeSummaryDto>,AppError>{
     let rows=list_journal_trades(conn,filter)?;
     let ids:std::collections::HashSet<String>=rows.into_iter().map(|r|r.trade_id).collect();
-    let mut counts:std::collections::HashMap<(String,String),i64>=std::collections::HashMap::new();
-    let mut stmt=conn.prepare("SELECT tm.trade_id,mt.mistake_type_id,mt.label FROM trade_mistakes tm JOIN mistake_types mt ON mt.mistake_type_id=tm.mistake_type_id")?;
+    let mut counts:std::collections::HashMap<String,(String,i64)>=std::collections::HashMap::new();
+    let mut stmt=conn.prepare("SELECT tm.trade_id,mt.mistake_type_id,COALESCE(tm.label_at_selection,mt.original_label,mt.label) FROM trade_mistakes tm JOIN mistake_types mt ON mt.mistake_type_id=tm.mistake_type_id ORDER BY tm.occurred_at DESC,tm.rowid DESC")?;
     for row in stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))? {
-        let (tid,id,label)=row?; if ids.contains(&tid){*counts.entry((id,label)).or_insert(0)+=1;}
+        let (tid,id,label)=row?; if ids.contains(&tid){counts.entry(id).or_insert((label,0)).1+=1;}
     }
-    let mut out=counts.into_iter().map(|((mistake_type_id,label),count)|MistakeSummaryDto{mistake_type_id,label,count}).collect::<Vec<_>>();
+    let mut out=counts.into_iter().map(|(mistake_type_id,(label,count))|MistakeSummaryDto{mistake_type_id,label,count}).collect::<Vec<_>>();
     out.sort_by(|a,b|b.count.cmp(&a.count).then(a.label.cmp(&b.label))); Ok(out)
 }
 
@@ -2308,13 +3177,13 @@ mod evidence_atomic_batch_tests {
         let conn=Connection::open_in_memory().expect("memory database");
         conn.execute_batch("
             CREATE TABLE sessions(session_id TEXT PRIMARY KEY,status TEXT NOT NULL);
-            CREATE TABLE evidence_types(evidence_type_id TEXT PRIMARY KEY,active INTEGER NOT NULL);
+            CREATE TABLE evidence_types(evidence_type_id TEXT PRIMARY KEY,active INTEGER NOT NULL, label TEXT NOT NULL DEFAULT 'Fixture', original_label TEXT);
             CREATE TABLE evidence_observations(
                 evidence_id TEXT PRIMARY KEY, session_id TEXT NOT NULL,candidate_id TEXT,
                 evidence_type_id TEXT NOT NULL,role TEXT NOT NULL,occurred_at TEXT NOT NULL,
                 direction TEXT,price REAL,numeric_value REAL,strength REAL,
                 present INTEGER NOT NULL,note TEXT,provenance TEXT NOT NULL
-            );
+            , label_at_selection TEXT);
             INSERT INTO sessions(session_id,status) VALUES('s1','ACTIVE');
             INSERT INTO evidence_types(evidence_type_id,active) VALUES('valid',1);
         ").expect("test schema");
@@ -2323,10 +3192,34 @@ mod evidence_atomic_batch_tests {
 
     fn observation(evidence_type_id:&str)->EvidenceObservationInput {
         EvidenceObservationInput {
-            session_id:"s1".into(),candidate_id:None,
+            session_id:"s1".into(),candidate_id:None,present:None,
             evidence_type_id:evidence_type_id.into(),role:"GENERAL_OBSERVATION".into(),
             direction:None,price:None,numeric_value:None,strength:None,note:None
         }
+    }
+
+    #[test]
+    fn scoped_evidence_requirements_preserve_atomicity_zero_and_explicit_absence() {
+        let mut db=memory_db();
+        db.execute_batch("CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+          CREATE TABLE candidates(candidate_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);
+          INSERT INTO candidates VALUES('z','s1');
+          INSERT INTO app_settings VALUES('field_requirement_overrides_v1','{\"evidence.direction\":true,\"evidence.price\":true,\"evidence.note\":true}');").unwrap();
+        let make=|note:Option<&str>| {
+            let mut item=observation("valid");
+            item.candidate_id=Some("z".into());
+            item.direction=Some("NEUTRAL".into());
+            item.price=Some(0.0);
+            item.present=Some(false);
+            item.note=note.map(str::to_string);
+            item
+        };
+        assert!(add_evidence_observations_atomic(&mut db,vec![make(Some("Observed")),make(Some(" "))]).is_err());
+        assert_eq!(db.query_row("SELECT count(*) FROM evidence_observations",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert!(add_evidence_observations_atomic(&mut db,vec![make(Some("Explicit absence"))]).is_ok());
+        let persisted:(f64,i64)=db.query_row("SELECT price,present FROM evidence_observations",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        assert_eq!(persisted,(0.0,0));
+        assert!(add_evidence_observations_atomic(&mut db,vec![observation("valid")]).is_ok());
     }
 
     #[test]
@@ -2339,6 +3232,13 @@ mod evidence_atomic_batch_tests {
         assert_eq!(count,2);
     }
 
+    #[test]
+    fn explicit_absence_is_persisted_without_reclassifying_legacy_present() {
+        let mut db=memory_db();let mut absent=observation("valid");absent.present=Some(false);
+        let ids=add_evidence_observations_atomic(&mut db,vec![observation("valid"),absent]).unwrap();
+        let values:Vec<i64>=ids.iter().map(|id|db.query_row("SELECT present FROM evidence_observations WHERE evidence_id=?1",[id],|r|r.get(0)).unwrap()).collect();
+        assert_eq!(values,vec![1,0]);
+    }
     #[test]
     fn atomic_evidence_batch_rolls_back_all_rows_if_later_item_fails() {
         let mut db=memory_db();
@@ -2412,7 +3312,10 @@ mod decision_mismatch_persistence_tests {
     fn memory_db() -> Connection {
         let db=Connection::open_in_memory().expect("isolated SQLite test database");
         db.execute_batch("
+            CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
             CREATE TABLE sessions(session_id TEXT PRIMARY KEY, status TEXT NOT NULL);
+            CREATE TABLE custom_field_definitions(field_id TEXT PRIMARY KEY,stage TEXT NOT NULL,field_type TEXT NOT NULL,label TEXT NOT NULL,help_text TEXT NOT NULL DEFAULT '',is_required INTEGER NOT NULL DEFAULT 0,is_active INTEGER NOT NULL DEFAULT 1,display_order INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE custom_field_value_events(event_id TEXT PRIMARY KEY,field_id TEXT,owner_stage TEXT,owner_id TEXT,value_type TEXT,text_value TEXT,number_value REAL,boolean_value INTEGER,date_value TEXT,recorded_at TEXT DEFAULT CURRENT_TIMESTAMP);
             CREATE TABLE candidates(candidate_id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
             CREATE TABLE session_plan_revisions(session_id TEXT,revision_id TEXT,revision_number INTEGER);
             CREATE TABLE candidate_revisions(candidate_id TEXT,candidate_revision_id TEXT,revision_number INTEGER,directional_intent TEXT,trend_relationship TEXT);
@@ -2420,7 +3323,7 @@ mod decision_mismatch_persistence_tests {
                 decision_id TEXT PRIMARY KEY,candidate_id TEXT,session_id TEXT,occurred_at TEXT,
                 decision_type TEXT,reason_code TEXT,reason_note TEXT,decision_quality TEXT,
                 decision_quality_note TEXT,based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT,
-                provenance TEXT,intended_direction TEXT,plan_alignment TEXT,plan_mismatch_reason TEXT
+                provenance TEXT,intended_direction TEXT,plan_alignment TEXT,plan_mismatch_reason TEXT,capture_evidence_count INTEGER,reentry_from_trade_id TEXT
             );
             INSERT INTO sessions VALUES('s1','ACTIVE');
             INSERT INTO candidates VALUES('zone1','s1');
@@ -2431,12 +3334,79 @@ mod decision_mismatch_persistence_tests {
 
     fn input(kind:&str,direction:Option<&str>,reason:Option<&str>) -> CreateCandidateDecisionInput {
         CreateCandidateDecisionInput{
+            reentry_from_trade_id:None,
+            evidence_ids:vec![],
             session_id:"s1".into(),candidate_id:Some("zone1".into()),
             decision_type:kind.into(),intended_direction:direction.map(str::to_string),
             reason_code:if kind=="TRADE"{None}else{Some("MISSING_CONFIRMATION".into())},
             reason_note:None,decision_quality:None,decision_quality_note:None,
             plan_mismatch_reason:reason.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn decision_evidence_selection_is_scoped_independent_and_atomic() {
+        let db=memory_db();
+        db.execute_batch("CREATE TABLE evidence_observations(evidence_id TEXT PRIMARY KEY,session_id TEXT,candidate_id TEXT,trade_id TEXT,occurred_at TEXT);
+          CREATE TABLE decision_capture_evidence(decision_id TEXT,evidence_id TEXT,ordinal INTEGER,UNIQUE(decision_id,evidence_id));
+          INSERT INTO evidence_observations VALUES
+            ('support','s1','zone1',NULL,'2026-01-01T09:00:00+11:00'),
+            ('contrary','s1','zone1',NULL,'2026-01-01T09:02:00+11:00'),
+            ('other-zone','s1','zone2',NULL,'2026-01-01T09:00:00Z'),
+            ('other-session','s2','zone1',NULL,'2026-01-01T09:00:00Z'),
+            ('future','s1','zone1',NULL,'9999-01-01T09:00:00Z'),
+            ('unknown','s1','zone1',NULL,NULL),
+            ('trade','s1','zone1','existing','2026-01-01T09:00:00Z');").unwrap();
+        let make=|kind:&str, ids:&[&str]| {
+            let mut decision=input(kind,if kind=="TRADE" {Some("LONG")} else {None},None);
+            decision.evidence_ids=ids.iter().map(|id| (*id).into()).collect();
+            decision
+        };
+        let first=create_candidate_decision(&db,make("TRADE",&["support"])).unwrap();
+        let second=create_candidate_decision(&db,make("NO_TRADE",&["contrary"])).unwrap();
+        let third=create_candidate_decision(&db,make("MISSED",&["contrary","support"])).unwrap();
+        let rows=list_candidate_decisions(&db,"zone1").unwrap();
+        for (decision, expected) in [(&first,vec!["support"]),(&second,vec!["contrary"]),(&third,vec!["contrary","support"])] {
+            assert_eq!(rows.iter().find(|row| row.decision_id==decision.decision_id).unwrap().capture_evidence_ids.as_ref().unwrap(),&expected);
+        }
+        for bad in ["other-zone","other-session","future","unknown","trade","missing"] {
+            assert!(create_candidate_decision(&db,make("MISSED",&[bad])).is_err());
+        }
+        assert!(create_candidate_decision(&db,make("MISSED",&["support","support"])).is_err());
+        db.execute_batch("CREATE TRIGGER test_link_fail BEFORE INSERT ON decision_capture_evidence
+          WHEN NEW.ordinal=1 BEGIN SELECT RAISE(ABORT,'synthetic second-link failure'); END;").unwrap();
+        assert!(create_candidate_decision(&db,make("MISSED",&["support","contrary"])).is_err());
+        assert_eq!(list_candidate_decisions(&db,"zone1").unwrap().len(),3);
+        assert_eq!(db.query_row("SELECT count(*) FROM decision_capture_evidence",[],|row|row.get::<_,i64>(0)).unwrap(),4);
+    }
+
+    #[test]
+    fn candidate_decision_standard_requirements_block_insert_but_not_independent_decision() {
+        let db=memory_db();
+        db.execute("INSERT INTO app_settings VALUES('field_requirement_overrides_v1',?1)",[r#"{"decision.note":true,"decision.quality":true}"#]).unwrap();
+        let mut candidate=input("NO_TRADE",None,None);
+        assert!(create_candidate_decision(&db,input("NO_TRADE",None,None)).is_err());
+        let mut blank=input("NO_TRADE",None,None);
+        blank.decision_quality=Some("UNCLEAR".into());
+        blank.reason_note=Some("  ".into());
+        assert!(create_candidate_decision(&db,blank).is_err());
+        candidate.decision_quality=Some("UNCLEAR".into());
+        assert_eq!(db.query_row("SELECT count(*) FROM candidate_decisions",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        candidate.reason_note=Some("No confirmation".into());
+        assert!(create_candidate_decision(&db,candidate).is_ok());
+        let mut independent=input("NO_TRADE",None,None);
+        independent.candidate_id=None;
+        assert!(create_candidate_decision(&db,independent).is_ok());
+    }
+
+    #[test]
+    fn candidate_decision_requires_saved_custom_value_before_insert() {
+        let db=memory_db();
+        db.execute("INSERT INTO custom_field_definitions(field_id,stage,field_type,label,is_required) VALUES('context','zone','TEXT','Context',1)",[]).unwrap();
+        assert!(create_candidate_decision(&db,input("NO_TRADE",None,None)).is_err());
+        assert_eq!(db.query_row("SELECT count(*) FROM candidate_decisions",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        db.execute("INSERT INTO custom_field_value_events(event_id,field_id,owner_stage,owner_id,value_type,text_value) VALUES('answer','context','zone','zone1','TEXT','Observed context')",[]).unwrap();
+        assert!(create_candidate_decision(&db,input("NO_TRADE",None,None)).is_ok());
     }
 
     #[test]
@@ -2486,16 +3456,16 @@ mod decision_mismatch_persistence_tests {
         db.execute_batch("
             CREATE TABLE evidence_types(
                 evidence_type_id TEXT PRIMARY KEY,label TEXT NOT NULL,active INTEGER NOT NULL
-            );
+            , original_label TEXT);
             CREATE TABLE evidence_observations(
-                evidence_id TEXT PRIMARY KEY,session_id TEXT NOT NULL,candidate_id TEXT,
+                evidence_id TEXT PRIMARY KEY,session_id TEXT NOT NULL,candidate_id TEXT,trade_id TEXT,
                 evidence_type_id TEXT NOT NULL,role TEXT NOT NULL,occurred_at TEXT NOT NULL,
                 direction TEXT,price REAL,numeric_value REAL,strength REAL,
                 present INTEGER NOT NULL,note TEXT,provenance TEXT NOT NULL
-            );
+            , label_at_selection TEXT);
             CREATE TABLE trades(trade_id TEXT PRIMARY KEY,decision_id TEXT);
             CREATE TABLE execution_fills(fill_id TEXT PRIMARY KEY,trade_id TEXT);
-            INSERT INTO evidence_types VALUES('delta','Delta',1),('absorption','Absorption',1);
+            INSERT INTO evidence_types(evidence_type_id,label,active) VALUES('delta','Delta',1),('absorption','Absorption',1);
             INSERT INTO candidates VALUES('zone2','s1');
             INSERT INTO candidate_revisions VALUES('zone2','rev2',1,'SHORT','WITH_TREND');
             INSERT INTO sessions VALUES('s2','ACTIVE');
@@ -2504,7 +3474,7 @@ mod decision_mismatch_persistence_tests {
         ").expect("two-Zone isolated fixture");
 
         let observation=|zone:&str,kind:&str,role:&str| EvidenceObservationInput {
-            session_id:"s1".into(),candidate_id:Some(zone.into()),
+            session_id:"s1".into(),candidate_id:Some(zone.into()),present:None,
             evidence_type_id:kind.into(),role:role.into(),
             direction:None,price:None,numeric_value:None,strength:None,note:None,
         };
@@ -2827,6 +3797,324 @@ mod chronological_trade_accounting_tests {
 }
 
 #[cfg(test)]
+mod gc_persisted_contract_acceptance_tests {
+    use super::*;
+
+    fn gc_closed_fixture(unknown_entry_fee:bool)->(Connection,String) {
+        let conn=Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        let session=create_draft_session(&conn,CreateSessionInput{
+            session_date:"2026-11-23".into(),instrument_symbol:"GC".into(),
+            environment:"DEMO".into(),session_label:Some("GC isolated cost acceptance".into()),
+        }).unwrap();
+        conn.execute("INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction)
+          VALUES('gc-decision',?1,'2026-11-23T08:00:00Z','TRADE','LONG')",[&session.session_id]).unwrap();
+        conn.execute("INSERT INTO trades(trade_id,decision_id,session_id,direction,status)
+          VALUES('gc-closed','gc-decision',?1,'LONG','CLOSED')",[&session.session_id]).unwrap();
+        let fees=if unknown_entry_fee{"NULL"}else{"1.0"};
+        conn.execute_batch(&format!(
+          "INSERT INTO execution_fills(execution_id,trade_id,occurred_at,action,side,price,quantity,commission,fees)
+           VALUES ('gc-entry','gc-closed','2026-11-23T08:00:01Z','ENTRY','BUY',4100.0,2,4.0,{fees}),
+                  ('gc-exit-1','gc-closed','2026-11-23T08:01:00Z','EXIT','SELL',4100.7,1,2.0,1.0),
+                  ('gc-exit-2','gc-closed','2026-11-23T08:02:00Z','EXIT','SELL',4099.8,1,2.0,1.0);
+           INSERT INTO risk_snapshots(risk_snapshot_id,trade_id,occurred_at,snapshot_type,stop_price,quantity,risk_dollars)
+           VALUES('gc-risk','gc-closed','2026-11-23T08:00:01Z','INITIAL',4099.5,2,100.0);"
+        )).unwrap();
+        (conn,session.session_id)
+    }
+
+
+    #[test]
+    fn lightweight_filter_catalog_matches_historical_journal_choices() {
+        let (conn,_) = gc_closed_fixture(false);
+        let full = list_journal_trades(&conn,JournalFilterInput::default()).unwrap();
+        let catalog = list_journal_filter_catalog(&conn).unwrap();
+        assert_eq!(full.len(),catalog.len());
+        for (old,new) in full.iter().zip(catalog.iter()) {
+            assert_eq!(old.session_id,new.session_id);
+            assert_eq!(old.session_date,new.session_date);
+            assert_eq!(old.instrument_symbol,new.instrument_symbol);
+            assert_eq!(old.setup_version_id,new.setup_version_id);
+            assert_eq!(old.setup_version_name,new.setup_version_name);
+            assert_eq!(serde_json::to_value(&old.mistake_refs).unwrap(),serde_json::to_value(&new.mistake_refs).unwrap());
+            assert_eq!(serde_json::to_value(&old.observed_market_context).unwrap(),serde_json::to_value(&new.observed_market_context).unwrap());
+        }
+        // The lightweight route does not depend on financial correction tables.
+        conn.execute_batch("DROP TABLE fill_correction_events").unwrap();
+        assert_eq!(list_journal_filter_catalog(&conn).unwrap().len(),1);
+    }
+
+    #[test]
+    fn filter_catalog_preserves_inactive_context_and_excludes_late_observations() {
+        let (conn,session_id)=gc_closed_fixture(false);
+        let option=crate::market_context::add_option(&conn,"structure","Historical compression").unwrap();
+        conn.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure)
+            VALUES('catalog-old',?1,'2026-11-23T07:00:00Z','2026-11-23T07:01:00Z',?2)",
+            params![session_id,option.option_key]).unwrap();
+        crate::market_context::set_option_active(&conn,"structure",&option.option_key,false).unwrap();
+        conn.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,previous_event_id)
+            VALUES('catalog-late',?1,'2026-11-23T07:30:00Z','2026-11-23T09:00:00Z','RANGE','catalog-old')",
+            [&session_id]).unwrap();
+        let catalog=list_journal_filter_catalog(&conn).unwrap();
+        assert_eq!(catalog.len(),1);
+        let context=catalog[0].observed_market_context.as_ref().unwrap();
+        assert_eq!(context.structure.as_deref(),Some(option.option_key.as_str()));
+        assert_eq!(context.labels.get("structure").map(String::as_str),Some("Historical compression"));
+        let matched=list_journal_trades(&conn,JournalFilterInput{
+            context_structure:Some(option.option_key),..JournalFilterInput::default()
+        }).unwrap();
+        assert_eq!(matched.len(),1);
+        assert_eq!(matched[0].trade_id,"gc-closed");
+        assert!(list_journal_trades(&conn,JournalFilterInput{
+            context_structure:Some("RANGE".into()),..JournalFilterInput::default()
+        }).unwrap().is_empty());
+    }
+
+    #[test]
+    fn filter_catalog_large_history_fixture_preserves_membership_without_financial_reads() {
+        let (conn,session_id)=gc_closed_fixture(false);
+        conn.execute_batch("BEGIN").unwrap();
+        for n in 0..1000 {
+            let d=format!("catalog-d-{n}");
+            let t=format!("catalog-t-{n}");
+            conn.execute("INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction)
+                VALUES(?1,?2,'2026-11-23T08:00:00Z','TRADE','LONG')",params![d,session_id]).unwrap();
+            conn.execute("INSERT INTO trades(trade_id,decision_id,session_id,direction,status)
+                VALUES(?1,?2,?3,'LONG','OPEN')",params![t,d,session_id]).unwrap();
+        }
+        conn.execute_batch("COMMIT").unwrap();
+        let before=std::time::Instant::now();
+        let catalog=list_journal_filter_catalog(&conn).unwrap();
+        let elapsed=before.elapsed();
+        assert_eq!(catalog.len(),1001);
+        assert!(catalog.iter().all(|r|r.session_id==session_id && r.instrument_symbol=="GC"));
+        eprintln!("C12 synthetic catalog: {} rows in {:?}",catalog.len(),elapsed);
+    }
+
+    #[test]
+    fn filter_catalog_comparative_closed_history_benchmark() {
+        let (conn,session_id)=gc_closed_fixture(false);
+        conn.execute_batch("
+            INSERT INTO setups(setup_id,workspace_id,name,active,user_defined)
+                SELECT 'catalog-setup',workspace_id,'Current setup name',0,1 FROM sessions;
+            INSERT INTO setup_versions(setup_version_id,setup_id,version_label,status)
+                VALUES('catalog-v1','catalog-setup','v1','ACTIVE'),
+                      ('catalog-v2','catalog-setup','v2','ACTIVE');
+            INSERT INTO setup_playbook_details(version_id,version_number,created_at,name_snapshot,is_approved)
+                VALUES('catalog-v1',1,'2026-01-01T00:00:00Z','Original setup',1),
+                      ('catalog-v2',2,'2026-01-02T00:00:00Z','Later setup',1);
+            INSERT INTO mistake_types(mistake_type_id,code,label,mistake_group,active,user_defined,original_label)
+                VALUES('catalog-mistake','CATALOG_MISTAKE','Renamed mistake','TEST',0,1,'Original mistake');
+        ").unwrap();
+        conn.execute_batch("BEGIN").unwrap();
+        // 500 synthetic trading days, two closed trades each, with full fills and initial risk.
+        // Preserve the original fixture, and use distinct original entry times within each day.
+        let start=chrono::NaiveDate::from_ymd_opt(2024,1,1).unwrap();
+        for day in 0..500 {
+            let date=(start+chrono::Duration::days(day)).format("%Y-%m-%d").to_string();
+            let sid=format!("benchmark-session-{day}");
+            let opened=format!("{date}T07:00:00Z");
+            conn.execute("INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at,instrument_currency_snapshot)
+                SELECT ?1,workspace_id,instrument_id,?2,'DEMO',?3,'CLOSED',?3,?3,instrument_currency_snapshot FROM sessions WHERE session_id=?4",
+                params![sid,date,opened,session_id]).unwrap();
+            conn.execute("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure)
+                VALUES(?1,?2,?3,?3,'TREND')",params![format!("benchmark-context-{day}"),sid,opened]).unwrap();
+            for slot in 0..2 {
+                let n=day*2+slot;
+                let d=format!("benchmark-d-{n}");
+                let t=format!("benchmark-t-{n}");
+                let hour=8+slot;
+                let at=format!("{date}T{hour:02}:00:00Z");
+                let entry=format!("{date}T{hour:02}:00:01Z");
+                let exit=format!("{date}T{hour:02}:02:00Z");
+                conn.execute("INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction)
+                    VALUES(?1,?2,?3,'TRADE','LONG')",params![d,sid,at]).unwrap();
+                let setup=if slot==0{Some("catalog-v1")}else{None};
+                conn.execute("INSERT INTO trades(trade_id,decision_id,session_id,direction,status,setup_version_id)
+                    VALUES(?1,?2,?3,'LONG','CLOSED',?4)",params![t,d,sid,setup]).unwrap();
+                if slot==1 {
+                    conn.execute("INSERT INTO setup_trade_links(trade_id,version_id,linked_at) VALUES(?1,'catalog-v2',?2)",params![t,exit]).unwrap();
+                }
+                conn.execute("INSERT INTO execution_fills(execution_id,trade_id,occurred_at,action,side,price,quantity,commission,fees)
+                    VALUES(?1,?2,?3,'ENTRY','BUY',4100.0,1,2.0,1.0),
+                          (?4,?2,?5,'EXIT','SELL',4100.5,1,2.0,1.0)",
+                    params![format!("benchmark-entry-{n}"),t,entry,format!("benchmark-exit-{n}"),exit]).unwrap();
+                conn.execute("INSERT INTO risk_snapshots(risk_snapshot_id,trade_id,occurred_at,snapshot_type,stop_price,quantity,risk_dollars)
+                    VALUES(?1,?2,?3,'INITIAL',4099.5,1,50.0)",params![format!("benchmark-risk-{n}"),t,entry]).unwrap();
+                conn.execute("INSERT INTO trade_mistakes(trade_mistake_id,trade_id,mistake_type_id,occurred_at,label_at_selection)
+                    VALUES(?1,?2,'catalog-mistake',?3,'Recorded mistake')",params![format!("benchmark-mistake-{n}"),t,exit]).unwrap();
+            }
+        }
+        conn.execute_batch("COMMIT").unwrap();
+        let start=std::time::Instant::now();
+        let full=list_journal_trades(&conn,JournalFilterInput::default()).unwrap();
+        let old_elapsed=start.elapsed();
+        let start=std::time::Instant::now();
+        let catalog=list_journal_filter_catalog(&conn).unwrap();
+        let new_elapsed=start.elapsed();
+        assert_eq!(full.len(),1001);
+        assert_eq!(full.len(),catalog.len());
+        for (old,new) in full.iter().zip(catalog.iter()) {
+            assert_eq!(old.session_id,new.session_id);
+            assert_eq!(old.session_date,new.session_date);
+            assert_eq!(old.instrument_symbol,new.instrument_symbol);
+            assert_eq!(old.setup_version_id,new.setup_version_id);
+            assert_eq!(old.setup_version_name,new.setup_version_name);
+            assert_eq!(serde_json::to_value(&old.mistake_refs).unwrap(),serde_json::to_value(&new.mistake_refs).unwrap());
+            assert_eq!(serde_json::to_value(&old.observed_market_context).unwrap(),serde_json::to_value(&new.observed_market_context).unwrap());
+        }
+        assert_eq!(catalog.iter().filter(|r|r.setup_version_id.as_deref()==Some("catalog-v1") && r.setup_version_name.as_deref()==Some("Original setup")).count(),500);
+        assert_eq!(catalog.iter().filter(|r|r.setup_version_id.as_deref()==Some("catalog-v2") && r.setup_version_name.as_deref()==Some("Later setup")).count(),500);
+        assert_eq!(catalog.iter().filter(|r|r.mistake_refs.iter().any(|m|m.mistake_type_id=="catalog-mistake"&&m.label=="Recorded mistake")).count(),1000);
+        assert_eq!(full.iter().filter(|r|r.realized_r.is_some()).count(),1001);
+        println!("C12 BENCHMARK rows={} old_ms={:.3} new_ms={:.3} old_payload_bytes={} new_payload_bytes={}",
+            full.len(),old_elapsed.as_secs_f64()*1000.0,new_elapsed.as_secs_f64()*1000.0,
+            serde_json::to_vec(&full).unwrap().len(),serde_json::to_vec(&catalog).unwrap().len());
+        // Timing is diagnostic, not a brittle CI threshold.
+    }
+
+    #[test]
+    fn gc_persisted_partial_exits_have_correct_contract_ticks_net_cost_and_r(){
+        let (conn,session_id)=gc_closed_fixture(false);
+        let spec=instrument_spec_for_session(&conn,&session_id).unwrap();
+        assert_eq!(spec,(0.1,100.0));
+        let metrics=trade_metrics(&conn,"gc-closed").unwrap();
+        assert_eq!(metrics.status,"CLOSED");
+        assert_eq!(metrics.open_quantity,0.0);
+        assert_eq!(metrics.total_entry_quantity,2.0);
+        assert_eq!(metrics.total_exit_quantity,2.0);
+        assert!((metrics.gross_realized_pnl.unwrap()-50.0).abs()<1e-8);
+        // Total known commissions: 4+2+2 = 8; fees: 1+1+1 = 3.
+        assert!((metrics.net_realized_pnl.unwrap()-39.0).abs()<1e-8);
+        assert!((metrics.realized_r.unwrap()-0.39).abs()<1e-8);
+        let summary=get_analytics_summary(&conn,JournalFilterInput{
+            instrument_symbol:Some("GC".into()),..JournalFilterInput::default()
+        }).unwrap();
+        assert_eq!(summary.closed_trade_count,1);
+        assert_eq!(summary.eligible_net_pnl_count,1);
+        assert_eq!(summary.eligible_r_count,1);
+        assert!((summary.net_pnl.unwrap()-39.0).abs()<1e-8);
+        assert!((summary.net_r.unwrap()-0.39).abs()<1e-8);
+        assert_eq!(summary.max_winning_streak,Some(1));
+        assert_eq!(summary.max_losing_streak,Some(0));
+        assert_eq!(summary.max_realized_r_drawdown,Some(0.0));
+        // The C9 clock belongs to the original saved Decision, not to a
+        // later Fill or the user's current machine timezone.
+        let journal=list_journal_trades(&conn,JournalFilterInput{
+            instrument_symbol:Some("GC".into()),..JournalFilterInput::default()
+        }).unwrap();
+        assert_eq!(journal.len(),1);
+        assert_eq!(journal[0].decision_occurred_at.as_deref(),
+          Some("2026-11-23T08:00:00Z"));
+        assert_eq!(journal[0].session_timezone_id.as_deref(),
+          Some("Australia/Sydney"));
+        assert_eq!(crate::db::integrity_check(&conn).unwrap(),"ok");
+    }
+
+    #[test]
+    fn gc_unknown_fee_remains_unknown_in_net_pnl_r_and_chronological_analytics(){
+        let (conn,_)=gc_closed_fixture(true);
+        let metrics=trade_metrics(&conn,"gc-closed").unwrap();
+        assert!((metrics.gross_realized_pnl.unwrap()-50.0).abs()<1e-8);
+        assert_eq!(metrics.net_realized_pnl,None);
+        assert_eq!(metrics.realized_r,None);
+        let summary=get_analytics_summary(&conn,JournalFilterInput::default()).unwrap();
+        assert_eq!(summary.closed_trade_count,1);
+        assert_eq!(summary.eligible_net_pnl_count,0);
+        assert_eq!(summary.eligible_r_count,0);
+        assert_eq!(summary.net_pnl,None);
+        assert_eq!(summary.net_r,None);
+        assert_eq!(summary.max_winning_streak,None);
+        assert_eq!(summary.max_losing_streak,None);
+        assert_eq!(summary.max_realized_r_drawdown,None);
+        let stored_fees:Option<f64>=conn.query_row(
+          "SELECT fees FROM execution_fills WHERE execution_id='gc-entry'",[],|r|r.get(0)
+        ).unwrap();
+        assert_eq!(stored_fees,None,"UNKNOWN fee was not silently stored as zero");
+    }
+
+    #[test]
+    fn mixed_or_missing_original_currency_never_produces_a_false_money_total(){
+        let (conn,_)=gc_closed_fixture(false);
+        let initial=get_analytics_summary(&conn,JournalFilterInput::default()).unwrap();
+        assert_eq!(initial.pnl_currency_status,"SINGLE_CURRENCY");
+        assert_eq!(initial.pnl_currency.as_deref(),Some("USD"));
+        assert!((initial.net_pnl.unwrap()-39.0).abs()<1e-8);
+
+        let other=create_draft_session(&conn,CreateSessionInput{
+            session_date:"2026-11-24".into(),instrument_symbol:"GC".into(),
+            environment:"DEMO".into(),session_label:Some("Isolated synthetic currency test".into()),
+        }).unwrap();
+        conn.execute(
+          "UPDATE sessions SET instrument_currency_snapshot='AUD' WHERE session_id=?1",
+          [&other.session_id]
+        ).unwrap();
+        conn.execute(
+          "INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction)
+           VALUES('second-decision',?1,'2026-11-24T08:00:00Z','TRADE','LONG')",
+          [&other.session_id]
+        ).unwrap();
+        conn.execute(
+          "INSERT INTO trades(trade_id,decision_id,session_id,direction,status)
+           VALUES('second-trade','second-decision',?1,'LONG','CLOSED')",
+          [&other.session_id]
+        ).unwrap();
+        conn.execute_batch(
+          "INSERT INTO execution_fills(execution_id,trade_id,occurred_at,action,side,price,quantity,commission,fees)
+             VALUES('second-entry','second-trade','2026-11-24T08:01:00Z','ENTRY','BUY',4100,1,0,0),
+                   ('second-exit','second-trade','2026-11-24T08:02:00Z','EXIT','SELL',4101,1,0,0);
+           INSERT INTO risk_snapshots(risk_snapshot_id,trade_id,occurred_at,snapshot_type,risk_dollars)
+             VALUES('second-risk','second-trade','2026-11-24T08:01:00Z','INITIAL',100);"
+        ).unwrap();
+        let mixed=get_analytics_summary(&conn,JournalFilterInput::default()).unwrap();
+        assert_eq!(mixed.closed_trade_count,2);
+        assert_eq!(mixed.eligible_net_pnl_count,2);
+        assert_eq!(mixed.pnl_currency_status,"MIXED_CURRENCIES");
+        assert_eq!(mixed.pnl_currency,None);
+        assert_eq!(mixed.net_pnl,None);
+        assert_eq!(mixed.expectancy_pnl,None);
+        assert!(mixed.net_r.is_some(),
+          "unitless eligible net R must remain usable when monetary units differ");
+
+        // A legacy NULL snapshot cannot be silently replaced with the mutable
+        // current instrument currency even if remaining trades are all USD.
+        conn.execute(
+          "UPDATE sessions SET instrument_currency_snapshot=NULL WHERE session_id=?1",
+          [&other.session_id]
+        ).unwrap();
+        let unknown=get_analytics_summary(&conn,JournalFilterInput::default()).unwrap();
+        assert_eq!(unknown.pnl_currency_status,"UNKNOWN_CURRENCY");
+        assert_eq!(unknown.net_pnl,None);
+        assert_eq!(unknown.expectancy_pnl,None);
+        assert_eq!(crate::db::integrity_check(&conn).unwrap(),"ok");
+    }
+
+    #[test]
+    fn gc_persisted_invalid_over_exit_fails_without_mutating_immutable_events(){
+        let (conn,_)=gc_closed_fixture(false);
+        // Import/legacy corruption is modeled by an extra persisted EXIT;
+        // original Fill history stays immutable and is never UPDATEd.
+        let original_count:i64=conn.query_row(
+          "SELECT COUNT(*) FROM execution_fills WHERE trade_id='gc-closed'",[],|r|r.get(0)
+        ).unwrap();
+        conn.execute("INSERT INTO execution_fills(
+          execution_id,trade_id,occurred_at,action,side,price,quantity,commission,fees
+        ) VALUES('gc-corrupt-exit','gc-closed','2026-11-23T08:03:00Z','EXIT','SELL',4099.5,3,0,0)",[]).unwrap();
+        assert!(trade_metrics(&conn,"gc-closed").is_err(),
+          "over-exit in legacy journal must fail closed instead of calculating false R");
+        let count:i64=conn.query_row(
+          "SELECT COUNT(*) FROM execution_fills WHERE trade_id='gc-closed'",[],|r|r.get(0)
+        ).unwrap();
+        assert_eq!(count,original_count+1,
+          "failed read must neither erase corrupt source events nor change originals");
+        let original_exit_qty:f64=conn.query_row(
+          "SELECT quantity FROM execution_fills WHERE execution_id='gc-exit-2'",[],|r|r.get(0)
+        ).unwrap();
+        assert_eq!(original_exit_qty,1.0);
+    }
+}
+
+#[cfg(test)]
 mod execution_sqlite_reconciliation_tests {
     use super::*;
 
@@ -2964,6 +4252,63 @@ mod unknown_cost_accounting_integrity_tests {
         assert_eq!(summary.eligible_r_count,1);
         assert_eq!(summary.net_r,Some(1.0));
         assert_eq!(summary.net_pnl,Some(20.0));
+        assert_eq!(summary.max_winning_streak,Some(1));
+        assert_eq!(summary.max_losing_streak,Some(0));
+        assert_eq!(summary.max_realized_r_drawdown,Some(0.0));
+    }
+}
+
+#[cfg(test)]
+mod analytics_coverage_truth_tests {
+    use super::*;
+    #[test]
+    fn known_profit_bad_decision_without_initial_risk_is_counted_but_not_invented_r(){
+        let db=Connection::open_in_memory().unwrap();
+        crate::db::migrate(&db).unwrap();
+        db.execute_batch("
+            INSERT INTO workspaces(workspace_id,name,created_at) VALUES('w','Synthetic','now');
+            INSERT INTO instruments(instrument_id,workspace_id,symbol,tick_size,point_value)
+                VALUES('i','w','ES',0.25,50);
+            INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at)
+                VALUES('s','w','i','2026-11-23','DEMO','now','CLOSED','now','now');
+            INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction)
+                VALUES ('d1','s','2026-11-23T08:00:00Z','TRADE','LONG'),
+                       ('d2','s','2026-11-23T09:00:00Z','TRADE','LONG'),
+                       ('d3','s','2026-11-23T10:00:00Z','TRADE','LONG');
+            INSERT INTO trades(trade_id,decision_id,session_id,direction,status,decision_quality)
+                VALUES('t1','d1','s','LONG','CLOSED','A'),
+                      ('t2','d2','s','LONG','CLOSED','C'),
+                      ('t3','d3','s','LONG','CLOSED','INVALID');
+            INSERT INTO execution_fills(execution_id,trade_id,occurred_at,action,side,price,quantity,commission,fees)
+                VALUES('f11','t1','2026-11-23T08:01:00Z','ENTRY','BUY',7000,1,1,0),
+                      ('f12','t1','2026-11-23T08:02:00Z','EXIT','SELL',7001,1,1,0),
+                      ('f21','t2','2026-11-23T09:01:00Z','ENTRY','BUY',7000,1,1,0),
+                      ('f22','t2','2026-11-23T09:02:00Z','EXIT','SELL',7001,1,1,0),
+                      ('f31','t3','2026-11-23T10:01:00Z','ENTRY','BUY',7000,1,NULL,0),
+                      ('f32','t3','2026-11-23T10:02:00Z','EXIT','SELL',7001,1,1,0);
+            INSERT INTO risk_snapshots(risk_snapshot_id,trade_id,occurred_at,snapshot_type,risk_dollars)
+                VALUES('r1','t1','2026-11-23T08:01:00Z','INITIAL',100);").unwrap();
+        // Explicit historical currency snapshot: P&L is in original USD,
+        // never inferred from a mutable current instrument registry.
+        db.execute("UPDATE sessions SET instrument_currency_snapshot='USD' WHERE session_id='s'",[]).unwrap();
+        let summary=get_analytics_summary(&db,JournalFilterInput::default()).unwrap();
+        assert_eq!(summary.trade_count,3);
+        assert_eq!(summary.closed_trade_count,3);
+        assert_eq!(summary.eligible_net_pnl_count,2);
+        assert_eq!(summary.eligible_r_count,1);
+        assert_eq!(summary.net_pnl,Some(96.0));
+        assert_eq!(summary.pnl_currency.as_deref(),Some("USD"));
+        assert_eq!(summary.pnl_currency_status,"SINGLE_CURRENCY");
+        assert_eq!(summary.net_r,Some(0.48));
+        // Two of three CLOSED Trades have unknown initial risk/cost. Their
+        // sequence cannot be skipped as if the filtered sample were complete.
+        assert_eq!(summary.max_winning_streak,None);
+        assert_eq!(summary.max_losing_streak,None);
+        assert_eq!(summary.max_realized_r_drawdown,None);
+        assert_eq!(summary.bad_decision_win_count,1,
+          "C trade with known net profit belongs in process-quality warning even with unknown risk");
+        assert!(summary.small_sample);
+        assert_eq!(crate::db::integrity_check(&db).unwrap(),"ok");
     }
 }
 
@@ -3023,6 +4368,19 @@ mod decision_only_analytics_tests {
                 ('d6','s1','TRADE','MISSING_CONFIRMATION',NULL),
                 ('d7','s3','NO_TRADE','PRIOR_WEEK',NULL);
         ").unwrap();
+        db.execute_batch("ALTER TABLE candidate_decisions ADD COLUMN candidate_id TEXT; ALTER TABLE candidate_decisions ADD COLUMN occurred_at TEXT; ALTER TABLE candidate_decisions ADD COLUMN decision_quality TEXT; ALTER TABLE candidate_decisions ADD COLUMN plan_alignment TEXT; ALTER TABLE candidate_decisions ADD COLUMN based_on_candidate_revision_id TEXT; ALTER TABLE candidate_decisions ADD COLUMN based_on_plan_revision_id TEXT; UPDATE candidate_decisions SET candidate_id='zone-a', occurred_at='2026-11-09T10:00:00Z',decision_quality='A',plan_alignment='ALIGNED',based_on_candidate_revision_id='rev-a' WHERE decision_id='d1';").unwrap();
+        db.execute_batch("CREATE TABLE candidates(candidate_id TEXT,session_id TEXT);
+          CREATE TABLE candidate_revisions(candidate_revision_id TEXT,candidate_id TEXT,revision_number INTEGER,directional_intent TEXT,price_mode TEXT,price_from REAL,price_to REAL,reference_price REAL,notes TEXT);
+          CREATE TABLE candidate_sources(candidate_source_id TEXT,source_type_id TEXT,candidate_revision_id TEXT,is_primary INTEGER);
+          CREATE TABLE evidence_types(evidence_type_id TEXT,label TEXT, original_label TEXT);
+          CREATE TABLE evidence_observations(evidence_id TEXT,evidence_type_id TEXT,role TEXT,occurred_at TEXT,present INTEGER,note TEXT,session_id TEXT,candidate_id TEXT,trade_id TEXT, label_at_selection TEXT);
+          INSERT INTO candidates VALUES ('zone-a','s1');
+          INSERT INTO candidate_revisions VALUES ('rev-a','zone-a',1,'LONG','SINGLE',NULL,NULL,100,'Original'),('rev-later','zone-a',2,'SHORT','SINGLE',NULL,NULL,200,'Later');
+          INSERT INTO evidence_types(evidence_type_id,label) VALUES ('delta','Delta');
+          INSERT INTO evidence_observations(evidence_id,evidence_type_id,role,occurred_at,present,note,session_id,candidate_id,trade_id) VALUES ('before','delta','SETUP_SUPPORT','2026-11-09T09:00:00Z',1,NULL,'s1','zone-a',NULL),('after','delta','ENTRY_CONFIRMATION','2026-11-09T11:00:00Z',1,NULL,'s1','zone-a',NULL),('private','delta','ENTRY_CONFIRMATION','2026-11-09T09:00:00Z',1,NULL,'s1','zone-a','other-trade');").unwrap();
+        db.execute_batch("CREATE TABLE decision_review_events(decision_id TEXT,validity TEXT,observed_context TEXT,observed_at TEXT); INSERT INTO decision_review_events VALUES('d1','VALID',NULL,NULL),('d1',NULL,'Observed rejection','2026-11-09T10:00:00Z'),('d2','VALID',NULL,NULL),('d2','UNKNOWN',NULL,NULL),('d3','INVALID','Observed sweep',NULL),('d3',NULL,'Later observation',NULL);").unwrap();
+        db.execute_batch(include_str!("../migrations/017_market_context_events.sql")).unwrap();
+        db.execute_batch("INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure) VALUES ('ctx','s1','2026-11-09T08:00:00Z','2026-11-09T09:00:00Z','TREND'); INSERT INTO market_context_events(event_id,session_id,observed_at,recorded_at,structure,previous_event_id) VALUES ('late','s1','2026-11-09T09:30:00Z','2026-11-09T11:00:00Z','RANGE','ctx');").unwrap();
         let rows=list_decision_reason_analytics(&db,JournalFilterInput{
             date_from:Some("2026-11-09".into()),date_to:Some("2026-11-15".into()),
             instrument_symbol:Some("ES".into()),..JournalFilterInput::default()
@@ -3033,6 +4391,28 @@ mod decision_only_analytics_tests {
         assert!(rows.iter().any(|x|x.decision_type=="MISSED"&&x.reason_code=="[NO_REASON]"&&x.decision_count==1));
         assert!(rows.iter().all(|x|x.instrument_symbol=="ES"&&x.session_date=="2026-11-09"));
         assert!(rows.iter().all(|x|!x.reason_code.contains("Discretionary note")));
+        let group=rows.iter().find(|x|x.reason_code=="MISSING_CONFIRMATION").unwrap();
+        assert_eq!(group.cases.iter().map(|c|c.decision_id.as_str()).collect::<Vec<_>>(),vec!["d1","d2"]);
+        assert!(group.cases.iter().all(|c|c.session_id=="s1"));
+        assert!(rows.iter().all(|x|x.decision_count==x.cases.len() as i64));
+        assert_eq!(group.cases[0].observed_market_context.as_ref().unwrap().event_id,"ctx");assert!(group.cases[1].observed_market_context.is_none());
+        assert_eq!(group.cases[0].candidate_id.as_deref(),Some("zone-a"));
+        assert_eq!(group.cases[0].decision_quality.as_deref(),Some("A"));
+        assert_eq!(group.cases[0].based_on_candidate_revision_id.as_deref(),Some("rev-a"));
+        assert!(group.cases[1].decision_quality.is_none());
+        assert_eq!(group.cases[0].latest_validity.as_deref(),Some("VALID"));
+        assert_eq!(group.cases[0].latest_observed_context.as_deref(),Some("Observed rejection"));
+        assert_eq!(group.cases[1].latest_validity.as_deref(),Some("UNKNOWN"));
+        let missed=&rows.iter().find(|x|x.reason_code=="[FREE_TEXT_ONLY]").unwrap().cases[0];
+        assert_eq!(missed.latest_validity.as_deref(),Some("INVALID"));
+        assert_eq!(missed.latest_observed_context.as_deref(),Some("Later observation"));
+        assert!(missed.latest_observed_at.is_none());
+        assert!(rows.iter().find(|x|x.reason_code=="[NO_REASON]").unwrap().cases[0].latest_validity.is_none());
+        assert_eq!(rows.iter().find(|x|x.reason_code=="[FREE_TEXT_ONLY]").unwrap().cases[0].reason_note.as_deref(),Some("Discretionary note retained in source only"));
+        assert_eq!(group.cases[0].historical_zone.as_ref().unwrap().reference_price,Some(100.0));
+        assert_eq!(group.cases[0].candidate_evidence.len(),2);
+        assert_eq!(group.cases[0].candidate_evidence[0].timing,"AT_DECISION");
+        assert_eq!(group.cases[0].candidate_evidence[1].timing,"AFTER_DECISION");
     }
 
     #[test]
@@ -3128,13 +4508,14 @@ mod decision_time_evidence_filter_tests {
             CREATE TABLE evidence_observations (
                 evidence_type_id TEXT, present INTEGER, trade_id TEXT,
                 candidate_id TEXT, occurred_at TEXT
-            );
-            INSERT INTO evidence_observations VALUES
+            , label_at_selection TEXT);
+            INSERT INTO evidence_observations(evidence_type_id,present,trade_id,candidate_id,occurred_at) VALUES
                 ('DELTA',1,NULL,'zone-one','2026-11-12T09:59:59+00:00'),
                 ('ABSORPTION',1,NULL,'zone-one','2026-11-12T10:00:01+00:00'),
                 ('LATE',1,'trade-one',NULL,'2026-11-12T10:01:00+00:00'),
                 ('CONTRARY',1,NULL,'zone-one','2026-11-12T11:00:00+11:00'),
                 ('BAD_DATE',1,NULL,'zone-one','unknown'),
+                ('UNZONED',1,NULL,'zone-one','2026-11-12T09:00:00'),
                 ('ABSENT',0,NULL,'zone-one','2026-11-12T09:00:00Z');
         ").unwrap();
         let zone=Some("zone-one".to_string());
@@ -3146,6 +4527,8 @@ mod decision_time_evidence_filter_tests {
         assert!(trade_has_evidence(&conn,"trade-one",&zone,"LATE",Some(decision),false).unwrap());
         assert!(trade_has_evidence(&conn,"trade-one",&zone,"CONTRARY",Some(decision),true).unwrap());
         assert!(!trade_has_evidence(&conn,"trade-one",&zone,"BAD_DATE",Some(decision),true).unwrap());
+        assert!(!trade_has_evidence(&conn,"trade-one",&zone,"UNZONED",Some(decision),true).unwrap());
+        assert!(trade_has_evidence(&conn,"trade-one",&zone,"UNZONED",Some(decision),false).unwrap());
         assert!(!trade_has_evidence(&conn,"trade-one",&zone,"ABSENT",Some(decision),false).unwrap());
         assert!(!trade_has_evidence(&conn,"trade-one",&zone,"DELTA",None,true).unwrap());
     }
@@ -3193,10 +4576,10 @@ mod pending_trade_decision_recovery_tests {
               decision_id TEXT,candidate_id TEXT,session_id TEXT,occurred_at TEXT,
               decision_type TEXT,intended_direction TEXT,reason_code TEXT,reason_note TEXT,
               decision_quality TEXT,plan_alignment TEXT,plan_mismatch_reason TEXT,
-              based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT
+              based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT,capture_evidence_count INTEGER,reentry_from_trade_id TEXT
             );
             CREATE TABLE trades (trade_id TEXT,decision_id TEXT);
-            INSERT INTO candidate_decisions VALUES
+            INSERT INTO candidate_decisions(decision_id,candidate_id,session_id,occurred_at,decision_type,intended_direction,reason_code,reason_note,decision_quality,plan_alignment,plan_mismatch_reason,based_on_plan_revision_id,based_on_candidate_revision_id) VALUES
               ('d-executed','zone-1','session-a','2026-11-12T09:00:00Z','TRADE','LONG',NULL,NULL,NULL,NULL,NULL,NULL,'rev-1'),
               ('d-pending','zone-1','session-a','2026-11-12T09:05:00Z','TRADE','LONG',NULL,NULL,NULL,NULL,NULL,NULL,'rev-1'),
               ('d-pending-2','zone-1','session-a','2026-11-12T09:07:00Z','TRADE','SHORT',NULL,NULL,NULL,NULL,NULL,NULL,'rev-2'),
@@ -3261,7 +4644,7 @@ mod decision_absolute_time_order_tests {
                 occurred_at TEXT,decision_type TEXT,intended_direction TEXT,
                 reason_code TEXT,reason_note TEXT,decision_quality TEXT,
                 plan_alignment TEXT,plan_mismatch_reason TEXT,
-                based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT
+                based_on_plan_revision_id TEXT,based_on_candidate_revision_id TEXT,capture_evidence_count INTEGER,reentry_from_trade_id TEXT
             );
             CREATE TABLE trades(trade_id TEXT PRIMARY KEY,decision_id TEXT);
             INSERT INTO candidate_decisions(decision_id,candidate_id,session_id,occurred_at,decision_type)
@@ -3291,13 +4674,13 @@ mod observed_evidence_at_decision_tests {
     fn event_time_and_ownership_exclude_later_unknown_and_other_zone_observations(){
         let conn=Connection::open_in_memory().unwrap();
         conn.execute_batch("
-          CREATE TABLE evidence_types(evidence_type_id TEXT PRIMARY KEY,label TEXT NOT NULL);
+          CREATE TABLE evidence_types(evidence_type_id TEXT PRIMARY KEY,label TEXT NOT NULL, original_label TEXT);
           CREATE TABLE evidence_observations(
             evidence_id TEXT PRIMARY KEY,evidence_type_id TEXT,trade_id TEXT,candidate_id TEXT,
             occurred_at TEXT,role TEXT,present INTEGER
-          );
-          INSERT INTO evidence_types VALUES('dom','DOM'),('delta','Delta');
-          INSERT INTO evidence_observations VALUES
+          , label_at_selection TEXT);
+          INSERT INTO evidence_types(evidence_type_id,label) VALUES('dom','DOM'),('delta','Delta');
+          INSERT INTO evidence_observations(evidence_id,evidence_type_id,trade_id,candidate_id,occurred_at,role,present) VALUES
            ('old','dom',NULL,'zone-a','2026-11-22T20:00:00+11:00','ENTRY_CONFIRMATION',1),
            ('old-duplicate','dom',NULL,'zone-a','2026-11-22T09:10:00Z','ENTRY_CONFIRMATION',1),
            ('after','delta',NULL,'zone-a','2026-11-22T09:30:01Z','SETUP_SUPPORT',1),
@@ -3317,5 +4700,315 @@ mod observed_evidence_at_decision_tests {
         assert!(legacy.is_empty());
         assert_eq!(post,0);
         assert_eq!(unknown,4);
+    }
+}
+
+#[cfg(test)]
+mod scoped_session_review_required_tests {
+    use super::*;
+    #[test]
+    fn final_review_required_fields_reject_blank_and_accept_explicit_unknown() {
+        let conn=Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+          INSERT INTO app_settings(key,value) VALUES('field_requirement_overrides_v1',
+          '{\"sessionReview.wentWell\":true,\"sessionReview.overall\":true,\"sessionReview.discipline\":false}');").unwrap();
+        let mut input=SaveSessionReviewInput{
+            session_id:"demo".into(),what_went_well:None,what_went_poorly:None,
+            best_decision:None,biggest_mistake:None,market_learning:None,
+            next_improvement:None,plan_quality:None,setup_selection:None,
+            execution:None,risk_management:None,discipline:None,
+            trade_management:None,overall_assessment:None,notes:None,
+            finalize:Some(true),
+        };
+        assert!(ensure_required_session_review_fields(&conn,&input).is_err());
+        input.what_went_well=Some("  ".into());
+        input.overall_assessment=Some("NA".into());
+        assert!(ensure_required_session_review_fields(&conn,&input).is_err());
+        input.what_went_well=Some("UNKNOWN".into());
+        assert!(ensure_required_session_review_fields(&conn,&input).is_ok());
+        input.what_went_well=None;
+        input.finalize=Some(false);
+        // Draft persistence never invokes the finalization guard.
+        assert_ne!(input.finalize,Some(true));
+    }
+}
+
+#[cfg(test)]
+mod scoped_trade_review_required_tests {
+    use super::*;
+    #[test]
+    fn required_review_respects_exception_scope_and_false_answer(){
+        let conn=Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+          CREATE TABLE trade_rule_checks(trade_rule_check_id TEXT,trade_id TEXT,checked_at TEXT,any_violation INTEGER,note TEXT);
+          CREATE TABLE rule_assessments(rule_version_id TEXT,trade_id TEXT,result TEXT,label_at_selection TEXT);
+          CREATE TABLE rules(rule_id TEXT,label TEXT,original_label TEXT);
+          CREATE TABLE rule_versions(rule_version_id TEXT,rule_id TEXT,version_label TEXT);
+          INSERT INTO rules VALUES('r','Rule',NULL);
+          INSERT INTO rule_versions VALUES('v','r','1.0');
+          INSERT INTO app_settings VALUES('field_requirement_overrides_v1','{\"review.note\":true,\"psychology.emotionAffected\":true,\"psychology.intensity\":true,\"rule.note\":true}');").unwrap();
+        let mut input=SaveTradeReviewInput{trade_id:"t".into(),decision_quality:None,execution_quality:None,management_quality:None,exit_reason_code:None,exit_reason_note:None,emotion_affected:None,psychology_state:None,psychology_intensity:None,psychology_stage:None,mistake_type_ids:vec![],note:Some(" ".into()),finalize:Some(true)};
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_err());
+        input.note=Some("Reviewed".into());
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_err());
+        input.emotion_affected=Some(false);
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_ok());
+        input.emotion_affected=Some(true);
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_err());
+        input.psychology_intensity=Some(3);
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_ok());
+        conn.execute_batch("INSERT INTO trade_rule_checks VALUES('r','t','now',1,NULL);").unwrap();
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_err());
+        conn.execute_batch("INSERT INTO rule_assessments VALUES('v','t','VIOLATED',NULL);").unwrap();
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_err());
+        conn.execute_batch("UPDATE trade_rule_checks SET note='Reason';").unwrap();
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_ok());
+        conn.execute_batch("UPDATE trade_rule_checks SET any_violation=0,note=NULL;").unwrap();
+        assert!(ensure_required_trade_review_fields(&conn,&input).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod scoped_plan_zone_decision_standard_tests {
+    use super::*;
+    #[test]
+    fn required_fields_are_scoped_and_blank_text_is_missing(){
+        let conn=Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+          INSERT INTO app_settings VALUES('field_requirement_overrides_v1','{\"plan.mainScenario\":true,\"candidate.requiredConditions\":true,\"decision.note\":true}');").unwrap();
+        assert!(ensure_scoped_standard_fields(&conn,&[("plan.mainScenario",required_text_present(Some("  "))) ]).is_err());
+        assert!(ensure_scoped_standard_fields(&conn,&[("plan.mainScenario",required_text_present(Some("UNKNOWN"))) ]).is_ok());
+        assert!(ensure_scoped_standard_fields(&conn,&[("decision.note",false)]).is_err());
+        assert!(ensure_scoped_standard_fields(&conn,&[("decision.quality",false)]).is_ok());
+        let mut c=CandidateDraftInput{label:None,directional_intent:"WATCH".into(),trend_relationship:None,price_mode:"UNSPECIFIED".into(),price_from:None,price_to:None,reference_price:None,identified_when:"PRE_SESSION".into(),required_conditions:vec![" ".into()],invalidation_conditions:vec![],notes:None,sources:vec![]};
+        assert!(ensure_new_zone_standard_fields(&conn,&c).is_err());
+        c.required_conditions=vec!["Wait for reclaim".into()];
+        assert!(ensure_new_zone_standard_fields(&conn,&c).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod custom_lifecycle_completion_tests {
+    use super::*;
+    use crate::custom_fields::{create_custom_field,record_typed_value,CustomFieldDefinitionInput,TypedValueInput};
+
+    fn db_and_session()->(Connection,String){
+        let db=Connection::open_in_memory().unwrap();
+        crate::db::migrate(&db).unwrap();
+        let session=create_draft_session(&db,CreateSessionInput{
+            session_date:"2026-11-09".into(),instrument_symbol:"ES".into(),
+            environment:"DEMO".into(),session_label:None,
+        }).unwrap();
+        (db,session.session_id)
+    }
+    fn required(db:&mut Connection,stage:&str,kind:&str){
+        create_custom_field(db,&CustomFieldDefinitionInput{
+            field_id:format!("test-{stage}"),stage:stage.into(),field_type:kind.into(),
+            label:format!("Required {stage}"),help_text:String::new(),required:true,display_order:1,
+        }).unwrap();
+    }
+    fn answer(db:&mut Connection,stage:&str,owner:&str,kind:&str){
+        record_typed_value(db,&TypedValueInput{
+            event_id:format!("answer-{stage}"),field_id:format!("test-{stage}"),
+            owner_stage:stage.into(),owner_id:owner.into(),
+            text_value:if kind=="TEXT"{Some("UNKNOWN".into())}else{None},
+            number_value:if kind=="NUMBER"{Some(0.0)}else{None},
+            boolean_value:if kind=="BOOLEAN"{Some(false)}else{None},date_value:None,
+        }).unwrap();
+    }
+    fn plan(session:&str)->ConfirmInitialPlanInput{
+        ConfirmInitialPlanInput{
+            session_id:session.into(),initial_bias:"UNKNOWN".into(),market_posture:None,
+            main_scenario:None,alternative_scenario:None,expected_context:vec![],
+            scenario_invalidation:None,things_not_to_do:vec![],max_daily_risk:None,
+            max_daily_risk_unit:None,max_trades:None,pre_session_state:None,
+            pre_session_state_intensity:None,candidates:vec![CandidateDraftInput{
+                label:None,directional_intent:"WATCH".into(),trend_relationship:None,
+                price_mode:"UNSPECIFIED".into(),price_from:None,price_to:None,reference_price:None,
+                identified_when:"PRE_SESSION".into(),required_conditions:vec![],
+                invalidation_conditions:vec![],notes:None,sources:vec![],
+            }],
+        }
+    }
+    fn count(db:&Connection,sql:&str)->i64{db.query_row(sql,[],|r|r.get(0)).unwrap()}
+    #[test]
+    fn initial_plan_custom_fields_gate_all_writes_and_accept_zero_false(){
+        let (mut db,session)=db_and_session();
+        required(&mut db,"session","NUMBER");
+        required(&mut db,"premarket-plan","BOOLEAN");
+        assert!(confirm_initial_plan(&mut db,plan(&session)).is_err());
+        assert_eq!(count(&db,"SELECT count(*) FROM session_plan_revisions"),0);
+        answer(&mut db,"session",&session,"NUMBER");
+        assert!(confirm_initial_plan(&mut db,plan(&session)).is_err());
+        assert_eq!(count(&db,"SELECT count(*) FROM candidates"),0);
+        answer(&mut db,"premarket-plan",&session,"BOOLEAN");
+        assert!(confirm_initial_plan(&mut db,plan(&session)).is_ok());
+        assert_eq!(count(&db,"SELECT count(*) FROM session_plan_revisions"),1);
+        assert_eq!(count(&db,"SELECT count(*) FROM candidates"),1);
+    }
+    fn trade_review(trade:&str,finalize:bool)->SaveTradeReviewInput{
+        SaveTradeReviewInput{trade_id:trade.into(),decision_quality:None,execution_quality:None,
+            management_quality:None,exit_reason_code:None,exit_reason_note:None,
+            emotion_affected:None,psychology_state:None,psychology_intensity:None,
+            psychology_stage:None,mistake_type_ids:vec![],note:None,finalize:Some(finalize)}
+    }
+    #[test]
+    fn evidence_and_mistake_labels_survive_catalog_rename_and_deactivation() {
+        use crate::standard_options::{edit, Catalog, Edit};
+        let (mut db, session) = db_and_session();
+        db.execute("UPDATE sessions SET status='ACTIVE' WHERE session_id=?1",[&session]).unwrap();
+        let observe=|| EvidenceObservationInput {
+            session_id:session.clone(),candidate_id:None,evidence_type_id:"evidence-ATS".into(),
+            role:"GENERAL_OBSERVATION".into(),direction:None,price:None,numeric_value:None,
+            strength:None,present:None,note:None,
+        };
+        let before=add_evidence_observation(&db,observe()).unwrap();
+        edit(&mut db,Catalog::Evidence,Edit::Rename {id:"evidence-ATS".into(),label:"Renamed ATS".into()}).unwrap();
+        let after=add_evidence_observation(&db,observe()).unwrap();
+        edit(&mut db,Catalog::Evidence,Edit::SetActive {id:"evidence-ATS".into(),active:false}).unwrap();
+        assert!(add_evidence_observation(&db,observe()).is_err());
+        assert!(!list_evidence_types(&db).unwrap().iter().any(|item| item.evidence_type_id=="evidence-ATS"));
+        assert!(query_evidence_types(&db,true).unwrap().iter().any(|item| item.evidence_type_id=="evidence-ATS" && !item.active));
+        let label=|id:&str| db.query_row(
+            "SELECT label_at_selection FROM evidence_observations WHERE evidence_id=?1",[id],|row|row.get::<_,String>(0)
+        ).unwrap();
+        assert_eq!(label(&before),"ATS");
+        assert_eq!(label(&after),"Renamed ATS");
+
+        db.execute("INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction)
+            VALUES('standard-options-test',?1,'2026-11-09T08:00:00Z','TRADE','LONG')",[&session]).unwrap();
+        let trade=create_trade_with_entry(&mut db,CreateTradeExecutionInput {
+            decision_id:"standard-options-test".into(),entry_price:100.0,stop_price:95.0,quantity:1.0,
+            order_type:None,planned_target_price:None,commission:Some(0.0),fees:Some(0.0),
+        }).unwrap().metrics.trade_id;
+        let mistake=list_mistake_types(&db).unwrap().into_iter().next().unwrap();
+        let id=mistake.mistake_type_id.clone();
+        let draft=|| {
+            let mut input=trade_review(&trade,false);
+            input.mistake_type_ids=vec![id.clone()];
+            input
+        };
+        save_trade_review(&mut db,draft()).unwrap();
+        edit(&mut db,Catalog::Mistake,Edit::Rename {id:id.clone(),label:"Renamed mistake".into()}).unwrap();
+        edit(&mut db,Catalog::Mistake,Edit::SetActive {id:id.clone(),active:false}).unwrap();
+        let saved=save_trade_review(&mut db,draft()).unwrap();
+        assert_eq!(saved.mistake_labels[&id],mistake.label);
+        assert_eq!(trade_mistake_refs(&db,&trade).unwrap()[0].label,mistake.label);
+        save_trade_review(&mut db,trade_review(&trade,false)).unwrap();
+        assert!(save_trade_review(&mut db,draft()).is_err());
+    }
+
+    #[test]
+    fn trade_review_custom_fields_allow_draft_then_gate_completion(){
+        let (mut db,session)=db_and_session();
+        db.execute("INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction) VALUES('test-decision',?1,'2026-11-09T08:00:00Z','TRADE','LONG')",[&session]).unwrap();
+        let trade=create_trade_with_entry(&mut db,CreateTradeExecutionInput{
+            decision_id:"test-decision".into(),entry_price:100.0,stop_price:95.0,quantity:1.0,
+            order_type:None,planned_target_price:None,commission:Some(0.0),fees:Some(0.0),
+        }).unwrap().metrics.trade_id;
+        add_trade_fill(&mut db,AddTradeFillInput{trade_id:trade.clone(),action:"EXIT".into(),
+            price:110.0,quantity:1.0,order_type:None,commission:Some(0.0),fees:Some(0.0),note:None}).unwrap();
+        required(&mut db,"trade","NUMBER");
+        required(&mut db,"post-trade-review","BOOLEAN");
+        assert!(save_trade_review(&mut db,trade_review(&trade,true)).is_err());
+        assert_eq!(count(&db,"SELECT count(*) FROM trade_reviews"),0);
+        let draft=save_trade_review(&mut db,trade_review(&trade,false)).unwrap();
+        assert_eq!(draft.status,"DRAFT");
+        answer(&mut db,"trade",&trade,"NUMBER");
+        assert!(save_trade_review(&mut db,trade_review(&trade,true)).is_err());
+        assert_eq!(get_trade_review(&db,&trade).unwrap().unwrap().status,"DRAFT");
+        answer(&mut db,"post-trade-review",&trade,"BOOLEAN");
+        let done=save_trade_review(&mut db,trade_review(&trade,true)).unwrap();
+        assert_eq!(done.status,"COMPLETED");
+        assert_eq!(done.review_id,draft.review_id);
+        assert!(save_trade_review(&mut db,trade_review(&trade,false)).is_err());
+    }
+    fn session_review(session:&str,finalize:bool)->SaveSessionReviewInput{
+        SaveSessionReviewInput{session_id:session.into(),what_went_well:None,what_went_poorly:None,
+            best_decision:None,biggest_mistake:None,market_learning:None,next_improvement:None,
+            plan_quality:None,setup_selection:None,execution:None,risk_management:None,discipline:None,
+            trade_management:None,overall_assessment:None,notes:None,finalize:Some(finalize)}
+    }
+    #[test]
+    fn session_review_custom_fields_require_canonical_draft_owner_before_close(){
+        let (mut db,session)=db_and_session();
+        confirm_initial_plan(&mut db,plan(&session)).unwrap();
+        required(&mut db,"session-review","TEXT");
+        assert!(save_session_review(&mut db,session_review(&session,true)).is_err());
+        assert_eq!(count(&db,"SELECT count(*) FROM session_reviews"),0);
+        let draft=save_session_review(&mut db,session_review(&session,false)).unwrap();
+        assert_eq!(draft.status,"DRAFT");
+        assert!(save_session_review(&mut db,session_review(&session,true)).is_err());
+        assert_eq!(count(&db,"SELECT count(*) FROM sessions WHERE status='ACTIVE'"),1);
+        answer(&mut db,"session-review",&draft.review_id,"TEXT");
+        let done=save_session_review(&mut db,session_review(&session,true)).unwrap();
+        assert_eq!(done.review_id,draft.review_id);
+        assert_eq!(done.status,"COMPLETED");
+        assert_eq!(count(&db,"SELECT count(*) FROM sessions WHERE status='CLOSED'"),1);
+        assert!(save_session_review(&mut db,session_review(&session,false)).is_err());
+        assert_eq!(crate::db::integrity_check(&db).unwrap(),"ok");
+    }
+}
+
+#[cfg(test)]
+mod active_rule_catalog_guard_tests {
+    use super::*;
+    #[test]
+    fn inactive_rule_rejected_without_replacing_saved_check() {
+        let mut db=Connection::open_in_memory().unwrap();
+        crate::db::migrate(&db).unwrap();
+        let session=create_draft_session(&db,CreateSessionInput{
+            session_date:"2026-11-09".into(),instrument_symbol:"ES".into(),
+            environment:"DEMO".into(),session_label:None,
+        }).unwrap();
+        db.execute("INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction) VALUES('rule-test-decision',?1,'2026-11-09T08:00:00Z','TRADE','LONG')",[&session.session_id]).unwrap();
+        let trade=create_trade_with_entry(&mut db,CreateTradeExecutionInput{
+            decision_id:"rule-test-decision".into(),entry_price:100.0,stop_price:95.0,quantity:1.0,
+            order_type:None,planned_target_price:None,commission:Some(0.0),fees:Some(0.0),
+        }).unwrap().metrics.trade_id;
+        let rule=list_rules(&db).unwrap().into_iter().next().unwrap();
+        let input=||SaveTradeRuleCheckInput{trade_id:trade.clone(),any_violation:true,
+            violated_rule_version_ids:vec![rule.rule_version_id.clone()],note:Some("Original".into())};
+        save_trade_rule_check(&mut db,input()).unwrap();
+        db.execute("UPDATE rules SET active=0 WHERE rule_id=?1",[&rule.rule_id]).unwrap();
+        assert!(!list_rules(&db).unwrap().iter().any(|r|r.rule_id==rule.rule_id));
+        let retained=save_trade_rule_check(&mut db,input()).unwrap();
+        assert_eq!(retained.violated_rule_labels[&rule.rule_version_id],rule.label);
+        save_trade_rule_check(&mut db,SaveTradeRuleCheckInput {
+            trade_id:trade.clone(),any_violation:false,violated_rule_version_ids:vec![],note:Some("Original".into()),
+        }).unwrap();
+        let mut rejected=input();
+        rejected.note=Some("Rejected".into());
+        assert!(save_trade_rule_check(&mut db,rejected).is_err());
+        let stored=get_trade_rule_check(&db,&trade).unwrap().unwrap();
+        assert_eq!(stored.note.as_deref(),Some("Original"));
+        assert!(stored.violated_rule_version_ids.is_empty());
+        db.execute("UPDATE rules SET active=1 WHERE rule_id=?1",[&rule.rule_id]).unwrap();
+        assert!(save_trade_rule_check(&mut db,input()).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod maximum_stop_exposure_tests {
+    use super::*;
+
+    #[test]
+    fn peak_downside_excludes_profit_stops_and_rejects_unverified_history() {
+        let make_fill=|occurs:&str,price|ExecutionFillDto {
+            execution_id:occurs.into(),occurred_at:Some(occurs.into()),action:"ENTRY".into(),side:"BUY".into(),
+            price,quantity:1.0,order_type:None,commission:None,fees:None,note:None,
+        };
+        let stop=|occurs:&str,kind:&str,price|RiskSnapshotDto {
+            risk_snapshot_id:occurs.into(),occurred_at:occurs.into(),snapshot_type:kind.into(),
+            stop_price:Some(price),quantity:None,risk_dollars:None,change_reason:None,was_rule_compliant:None,provenance:None,
+        };
+        let first=make_fill("2026-01-01T09:00:00Z",100.0);
+        let second=make_fill("2026-01-01T09:01:00Z",101.0);
+        let planned=stop("2026-01-01T08:59:00Z","PLANNED",1.0);
+        let initial=stop("2026-01-01T20:00:00+11:00","INITIAL",99.0);
+        let profit=stop("2026-01-01T09:02:00Z","MODIFIED",110.0);
+        assert_eq!(maximum_stop_exposure(&[first,second],&[planned,initial,profit],"LONG",50.0),Some(150.0));
+        let bad=make_fill("unverified",100.0);
+        assert_eq!(maximum_stop_exposure(&[bad],&[stop("2026-01-01T09:00:00Z","INITIAL",99.0)],"LONG",50.0),None);
     }
 }

@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {directionFromZoneIntent,missingTradeDirection,hasUnsavedDecisionCapture,requiresDecisionLeaveGate,confirmedEvidenceZoneDestination,quickDecisionSwitchDisposition,type ExplicitTradeDirection} from './quickDecisionSafety';
+import {directionFromZoneIntent,missingTradeDirection,hasUnsavedDecisionCapture,requiresDecisionLeaveGate,confirmedEvidenceZoneDestination,quickDecisionSwitchDisposition,attemptEvidenceTiming,type ExplicitTradeDirection} from './quickDecisionSafety';
 
 describe('Quick Decision explicit direction and edit preservation',()=>{
   it('prefills ONLY a clearly directional Zone and never copies a previous direction',()=>{
@@ -96,4 +96,33 @@ describe('Quick Capture Zone and Decision type switches cannot silently erase an
     expect(quickDecisionSwitchDisposition('zone-A','TRADE','zone-A','MISSED',false)).toBe('SWITCH');
     expect(quickDecisionSwitchDisposition(null,null,'zone-B','NO_TRADE',false)).toBe('SWITCH');
   });
+});
+
+describe('Repeated Zone decision evidence timing',()=>{
+  const p='2026-12-03T00:10:00Z',d='2026-12-03T00:20:00Z';
+  it('separates observations from earlier, current and later attempts without changing history',()=>{
+    expect(attemptEvidenceTiming('2026-12-03T00:05:00Z',d,p)).toBe('BEFORE_PREVIOUS');
+    expect(attemptEvidenceTiming('2026-12-03T00:15:00Z',d,p)).toBe('BETWEEN_DECISIONS');
+    expect(attemptEvidenceTiming('2026-12-03T00:25:00Z',d,p)).toBe('AFTER_DECISION');
+    expect(attemptEvidenceTiming('2026-12-03T00:05:00Z',d)).toBe('BETWEEN_DECISIONS');
+  });
+  it('never attributes exact ties, invalid clocks or ambiguous prior decision order to an attempt',()=>{
+    expect(attemptEvidenceTiming(d,d,p)).toBe('AMBIGUOUS');
+    expect(attemptEvidenceTiming(p,d,p)).toBe('AMBIGUOUS');
+    expect(attemptEvidenceTiming('2026-12-03T11:15:00',d,p)).toBe('AMBIGUOUS');
+    expect(attemptEvidenceTiming('invalid',d,p)).toBe('AMBIGUOUS');
+    expect(attemptEvidenceTiming('2026-12-03T00:15:00Z',d,d)).toBe('AMBIGUOUS');
+  });
+  it('compares absolute instants across time zones',()=>{
+    expect(attemptEvidenceTiming('2026-12-03T11:15:00+11:00',d,p)).toBe('BETWEEN_DECISIONS');
+    expect(attemptEvidenceTiming('2026-12-03T11:20:00+11:00',d,p)).toBe('AMBIGUOUS');
+  });
+});
+
+it('offers only timestamp-verified saved Zone observations and protects a links-only draft', async ()=>{
+  const {selectableDecisionEvidence,hasUnsavedDecisionCapture}=await import('./quickDecisionSafety');
+  const row={evidence_id:'e',candidate_id:'z',occurred_at:'2026-11-12T10:00:00+11:00',evidence_type_id:'x',evidence_label:'E',role:'INVALIDATION',present:false};
+  const available=selectableDecisionEvidence([row,{...row,evidence_id:'future',occurred_at:'2099-01-01T00:00:00Z'},{...row,evidence_id:'trade',trade_id:'t'},{...row,evidence_id:'foreign',candidate_id:'other'},{...row,evidence_id:'unknown',occurred_at:'2026-11-12T10:00:00'}],'z',Date.parse('2026-11-12T10:30:00+11:00'));
+  expect(available).toEqual([row]);
+  expect(hasUnsavedDecisionCapture({note:'',reason:'',quality:'',mismatchReason:'',direction:'LONG',defaultDirection:'LONG',decisionType:'TRADE',initialType:'TRADE',evidenceIds:['e']})).toBe(true);
 });

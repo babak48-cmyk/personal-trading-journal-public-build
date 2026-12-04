@@ -165,8 +165,44 @@ pub struct ManagedOption {
     pub active: bool,
     pub display_order: i64,
 }
-fn valid_label(label:&str)->bool {
-    !label.trim().is_empty() && label.len()<=240 && !label.chars().any(char::is_control)
+pub(crate) fn label_whitespace(c: char) -> bool {
+    // ECMAScript trim()/\s includes BOM and excludes U+0085.
+    matches!(c, '\t'..='\r' | ' ' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
+        | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+}
+
+pub(crate) fn valid_label(label:&str)->bool {
+    label.len() <= 240
+        && !label.chars().any(char::is_control)
+        && !label.trim_matches(label_whitespace).is_empty()
+}
+
+pub(crate) fn normalized_label(label: &str) -> String {
+    let normalizer = icu_normalizer::ComposingNormalizerBorrowed::new_nfkc();
+    normalizer.normalize(label)
+        .split(label_whitespace)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+fn ensure_unique_option_label(conn:&Connection,field_id:&str,except_id:&str,label:&str)->Result<(),AppError>{
+    let mut stmt=conn.prepare("SELECT label FROM custom_field_options WHERE field_id=?1 AND option_id<>?2 AND is_active=1")?;
+    let labels=stmt.query_map(params![field_id,except_id],|r|r.get::<_,String>(0))?;
+    let requested=normalized_label(label);
+    for existing in labels {
+        if normalized_label(&existing?)==requested{return Err(invalid("another active option already uses this label"));}
+    }
+    Ok(())
+}
+fn ensure_unique_field_label(conn:&Connection,stage:&str,except_id:&str,label:&str)->Result<(),AppError>{
+    let mut stmt=conn.prepare("SELECT label FROM custom_field_definitions WHERE stage=?1 AND field_id<>?2 AND is_active=1")?;
+    let labels=stmt.query_map(params![stage,except_id],|r|r.get::<_,String>(0))?;
+    let requested=normalized_label(label);
+    for existing in labels {
+        if normalized_label(&existing?)==requested{return Err(invalid("another active field in this stage already uses this label"));}
+    }
+    Ok(())
 }
 /// Explicit create; never repurpose an existing historical option ID.
 pub fn create_option(conn:&mut Connection,input:&OptionDefinitionInput)->Result<(),AppError>{
@@ -182,8 +218,9 @@ pub fn create_option(conn:&mut Connection,input:&OptionDefinitionInput)->Result<
         Some((kind,1)) if matches!(kind.as_str(),"SINGLE_SELECT"|"MULTI_SELECT")=>{},
         _=>return Err(invalid("options require an active select field")),
     };
+    ensure_unique_option_label(&tx,&input.field_id,&input.option_id,&input.label)?;
     tx.execute("INSERT INTO custom_field_options(option_id,field_id,label,display_order) VALUES(?1,?2,?3,?4)",
-        params![input.option_id,input.field_id,input.label.trim(),input.display_order])?;
+        params![input.option_id,input.field_id,input.label.trim_matches(label_whitespace),input.display_order])?;
     tx.commit()?;
     Ok(())
 }
@@ -192,12 +229,14 @@ pub fn edit_option(conn:&mut Connection,field_id:&str,option_id:&str,label:&str,
     if !valid_key(field_id)||!valid_key(option_id)||!valid_label(label)||order<0 {
         return Err(invalid("invalid option edit"));
     }
+    let tx=conn.transaction()?;
+    if active {ensure_unique_option_label(&tx,field_id,option_id,label)?;}
     if !active {
-        let must_keep:i64=conn.query_row(
+        let must_keep:i64=tx.query_row(
             "SELECT count(*) FROM custom_field_definitions WHERE field_id=?1 AND is_active=1 AND is_required=1",
             [field_id],|r|r.get(0)
         )?;
-        let other_active:i64=conn.query_row(
+        let other_active:i64=tx.query_row(
             "SELECT count(*) FROM custom_field_options WHERE field_id=?1 AND option_id<>?2 AND is_active=1",
             params![field_id,option_id],|r|r.get(0)
         )?;
@@ -205,10 +244,11 @@ pub fn edit_option(conn:&mut Connection,field_id:&str,option_id:&str,label:&str,
             return Err(invalid("cannot remove final active option from a required field"));
         }
     }
-    let changed=conn.execute(
+    let changed=tx.execute(
         "UPDATE custom_field_options SET label=?1,is_active=?2,display_order=?3 WHERE field_id=?4 AND option_id=?5",
-        params![label.trim(),if active {1} else {0},order,field_id,option_id])?;
+        params![label.trim_matches(label_whitespace),if active {1} else {0},order,field_id,option_id])?;
     if changed!=1 {return Err(invalid("unknown option or field"));}
+    tx.commit()?;
     Ok(())
 }
 pub fn list_options(conn:&Connection,field_id:&str)->Result<Vec<ManagedOption>,AppError>{
@@ -242,7 +282,7 @@ pub struct ManagedField {
     pub active: bool,
     pub display_order: i64,
 }
-fn supported_stage(stage:&str)->bool {
+pub(crate) fn supported_stage(stage:&str)->bool {
     matches!(stage,"session"|"premarket-plan"|"candidate"|"zone"|"trade"|"post-trade-review"|"execution"|"session-review")
 }
 fn supported_type(kind:&str)->bool {
@@ -270,8 +310,10 @@ pub fn create_custom_field(conn:&mut Connection,input:&CustomFieldDefinitionInpu
         return Err(invalid("custom field display order must not be negative"));
     }
     let tx=conn.transaction()?;
+    if input.required && matches!(input.field_type.as_str(),"SINGLE_SELECT"|"MULTI_SELECT"){return Err(invalid("create select field as optional, add choices, then require it"));}
+    ensure_unique_field_label(&tx,&input.stage,&input.field_id,&input.label)?;
     tx.execute("INSERT INTO custom_field_definitions(field_id,stage,field_type,label,help_text,is_required,display_order) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-        params![input.field_id,input.stage,input.field_type,input.label.trim(),input.help_text,if input.required {1} else {0},input.display_order])?;
+        params![input.field_id,input.stage,input.field_type,input.label.trim_matches(label_whitespace),input.help_text,if input.required {1} else {0},input.display_order])?;
     tx.commit()?;
     Ok(())
 }
@@ -280,21 +322,25 @@ pub fn edit_custom_field(conn:&mut Connection,field_id:&str,label:&str,help_text
     if !valid_key(field_id)||!valid_label(label)||help_text.len()>240||help_text.chars().any(char::is_control)||order<0{
         return Err(invalid("invalid field edit"));
     }
+    let tx=conn.transaction()?;
+    let stage:String=tx.query_row("SELECT stage FROM custom_field_definitions WHERE field_id=?1",[field_id],|r|r.get(0))?;
+    if active {ensure_unique_field_label(&tx,&stage,field_id,label)?;}
     // A required select field must have an active choice, or Quick could never be completed.
     if required && active {
-        let choice_count:i64=conn.query_row(
+        let choice_count:i64=tx.query_row(
             "SELECT count(*) FROM custom_field_options WHERE field_id=?1 AND is_active=1",
             [field_id],|r|r.get(0)
         )?;
-        let kind:String=conn.query_row("SELECT field_type FROM custom_field_definitions WHERE field_id=?1",
+        let kind:String=tx.query_row("SELECT field_type FROM custom_field_definitions WHERE field_id=?1",
             [field_id],|r|r.get(0)).map_err(|_|invalid("unknown custom field"))?;
         if matches!(kind.as_str(),"SINGLE_SELECT"|"MULTI_SELECT") && choice_count==0 {
             return Err(invalid("required select field needs at least one active option"));
         }
     }
-    let changed=conn.execute("UPDATE custom_field_definitions SET label=?1,help_text=?2,is_required=?3,is_active=?4,display_order=?5 WHERE field_id=?6",
-        params![label.trim(),help_text,if required {1} else {0},if active {1} else {0},order,field_id])?;
+    let changed=tx.execute("UPDATE custom_field_definitions SET label=?1,help_text=?2,is_required=?3,is_active=?4,display_order=?5 WHERE field_id=?6",
+        params![label.trim_matches(label_whitespace),help_text,if required {1} else {0},if active {1} else {0},order,field_id])?;
     if changed!=1 {return Err(invalid("unknown custom field"));}
+    tx.commit()?;
     Ok(())
 }
 /// Atomically move one custom field within its own stage. Reordering changes
@@ -415,7 +461,7 @@ fn canonical_owner_query(stage:&str)->Option<&'static str> {
         _ => None,
     }
 }
-fn valid_calendar_date(value:&str)->bool {
+pub(crate) fn valid_calendar_date(value:&str)->bool {
     let b=value.as_bytes();
     if b.len()!=10 || b[4]!=b'-' || b[7]!=b'-'
         || !b.iter().enumerate().all(|(i,c)|i==4||i==7||c.is_ascii_digit()) {return false;}
@@ -446,6 +492,34 @@ pub fn read_current_typed_value(conn:&Connection,owner_stage:&str,owner_id:&str,
         })
     ).optional()?;
     Ok(found)
+}
+/// Read-only immutable typed-value history, with the same scoped/bounded contract
+/// as selection history. The current field definition is not a historical label snapshot.
+#[derive(Serialize,PartialEq,Debug)]
+pub struct HistoricalTypedValue {
+    pub recorded_at:String,
+    #[serde(flatten)]
+    pub value:CurrentTypedValue,
+}
+pub fn read_typed_history(conn:&Connection,owner_stage:&str,owner_id:&str,field_id:&str)->Result<Vec<HistoricalTypedValue>,AppError>{
+    if ![owner_stage,owner_id,field_id].iter().all(|v|valid_key(v)) {
+        return Err(invalid("invalid typed history lookup key"));
+    }
+    let mut stmt=conn.prepare(
+        "SELECT event_id,value_type,text_value,number_value,boolean_value,date_value,recorded_at
+         FROM custom_field_value_events
+         WHERE owner_stage=?1 AND owner_id=?2 AND field_id=?3
+           AND value_type IN ('TEXT','NUMBER','BOOLEAN','DATE')
+         ORDER BY recorded_at DESC,rowid DESC LIMIT 100"
+    )?;
+    let rows=stmt.query_map(params![owner_stage,owner_id,field_id],|r|Ok(HistoricalTypedValue{
+        recorded_at:r.get(6)?,
+        value:CurrentTypedValue{
+            event_id:r.get(0)?,value_type:r.get(1)?,text_value:r.get(2)?,
+            number_value:r.get(3)?,boolean_value:r.get::<_,Option<i64>>(4)?.map(|v|v==1),date_value:r.get(5)?
+        }
+    }))?;
+    Ok(rows.collect::<Result<Vec<_>,_>>()?)
 }
 pub fn record_typed_value(conn:&mut Connection,input:&TypedValueInput)->Result<(),AppError>{
     if ![&input.event_id,&input.field_id,&input.owner_stage,&input.owner_id].iter().all(|v|valid_key(v)) {
@@ -661,6 +735,48 @@ mod tests {
 
         let count:i64=c.query_row("SELECT count(*) FROM custom_field_value_events",[],|r|r.get(0)).unwrap();
         assert_eq!(count,1);
+    }
+    #[test]
+    fn typed_history_is_scoped_bounded_and_keeps_retired_values() {
+        let mut db=Connection::open_in_memory().unwrap();
+        crate::db::migrate(&db).unwrap();
+        db.execute_batch("
+            INSERT INTO workspaces(workspace_id,name,created_at) VALUES('h-w','TEST','2026-11-20');
+            INSERT INTO instruments(instrument_id,workspace_id,symbol,tick_size,point_value)
+              VALUES('h-i','h-w','ES',0.25,50);
+            INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at)
+              VALUES('h-s','h-w','h-i','2026-11-20','DEMO','2026-11-20','DRAFT','2026-11-20','2026-11-20'),
+                    ('h-other','h-w','h-i','2026-11-21','DEMO','2026-11-21','DRAFT','2026-11-21','2026-11-21');
+            INSERT INTO custom_field_definitions(field_id,stage,field_type,label)
+              VALUES('h-number','session','NUMBER','Score'),('h-bool','session','BOOLEAN','Ready');
+        ").unwrap();
+        let mut input=TypedValueInput{event_id:"".into(),field_id:"h-number".into(),
+            owner_stage:"session".into(),owner_id:"h-s".into(),text_value:None,
+            number_value:Some(0.0),boolean_value:None,date_value:None};
+        for index in 0..101 {
+            input.event_id=format!("hist-{index}");
+            input.number_value=Some(index as f64);
+            record_typed_value(&mut db,&input).unwrap();
+        }
+        input.event_id="other-owner".into();input.owner_id="h-other".into();
+        record_typed_value(&mut db,&input).unwrap();
+        let boolean=TypedValueInput{event_id:"bool-false".into(),field_id:"h-bool".into(),
+            owner_stage:"session".into(),owner_id:"h-s".into(),text_value:None,
+            number_value:None,boolean_value:Some(false),date_value:None};
+        record_typed_value(&mut db,&boolean).unwrap();
+        edit_custom_field(&mut db,"h-number","Renamed score","",false,false,0).unwrap();
+        let events=read_typed_history(&db,"session","h-s","h-number").unwrap();
+        assert_eq!(events.len(),100);
+        assert_eq!(events[0].value.event_id,"hist-100");
+        assert_eq!(events[99].value.event_id,"hist-1");
+        assert_eq!(events[0].value.number_value,Some(100.0));
+        assert!(!events[0].recorded_at.is_empty());
+        assert_eq!(read_typed_history(&db,"session","h-other","h-number").unwrap().len(),1);
+        assert!(read_typed_history(&db,"premarket-plan","h-s","h-number").unwrap().is_empty());
+        assert_eq!(read_typed_history(&db,"session","h-s","h-bool").unwrap()[0].value.boolean_value,Some(false));
+        assert!(read_typed_history(&db,"session","","h-number").is_err());
+        let total:i64=db.query_row("SELECT count(*) FROM custom_field_value_events",[],|r|r.get(0)).unwrap();
+        assert_eq!(total,103);
     }
     #[test]
     fn package_a_native_text_required_guard_matches_quick_detailed_on_real_schema() {
@@ -991,5 +1107,128 @@ mod custom_order_transaction_tests {
         assert!(move_custom_field_option(&mut db,"two","a",1).is_err());
         let label:String=db.query_row("SELECT label_at_selection FROM custom_field_selection_snapshots WHERE event_id='evt'",[],|r|r.get(0)).unwrap();
         assert_eq!(label,"Original historical label");
+    }
+}
+
+/// Validate persisted required answers at the lifecycle boundary, not draft inputs.
+pub fn ensure_required_values(conn:&Connection,stage:&str,owner:Option<&str>)->Result<(),AppError>{
+    let fields=list_custom_fields(conn)?;
+    for f in fields.into_iter().filter(|f|f.active&&f.required&&f.stage==stage){
+        let id=owner.ok_or_else(||invalid("save a session review draft before completing required custom fields"))?;
+        let present=match f.field_type.as_str(){
+            "SINGLE_SELECT"|"MULTI_SELECT"=>read_current_selection(conn,stage,id,&f.field_id)?.is_some_and(|v|{
+                !v.event_id.is_empty()&&!v.options.is_empty()&&v.options.len()<=100
+                &&(f.field_type!="SINGLE_SELECT"||v.options.len()==1)
+                &&v.options.iter().enumerate().all(|(i,o)|!o.option_id.trim().is_empty()&&!o.label_at_selection.trim().is_empty()&&o.ordinal==i as i64)
+                &&v.options.iter().map(|o|&o.option_id).collect::<std::collections::HashSet<_>>().len()==v.options.len()
+            }),
+            "TEXT"|"NUMBER"|"BOOLEAN"|"DATE"=>read_current_typed_value(conn,stage,id,&f.field_id)?.is_some_and(|v|{
+                !v.event_id.is_empty()&&v.value_type==f.field_type&&match f.field_type.as_str(){
+                    "TEXT"=>v.text_value.is_some_and(|s|!s.trim().is_empty()&&s.len()<=4000&&!s.chars().any(char::is_control)),
+                    "NUMBER"=>v.number_value.is_some_and(|n|n.is_finite()),
+                    "BOOLEAN"=>v.boolean_value.is_some(),
+                    "DATE"=>v.date_value.is_some_and(|s|valid_calendar_date(&s)),
+                    _=>false
+                }
+            }),
+            _=>false
+        };
+        if !present{return Err(AppError::Validation(format!("required {stage} custom field missing: {}",f.label)));}
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod required_boundary_tests {
+    use super::*;
+    #[test]
+    fn required_values_are_stage_and_owner_scoped_and_preserve_zero_false(){
+        let db=Connection::open_in_memory().unwrap();
+        crate::db::migrate(&db).unwrap();
+        for stage in ["session","premarket-plan","candidate","zone","trade","post-trade-review","session-review"]{
+            db.execute("INSERT INTO custom_field_definitions(field_id,stage,field_type,label,is_required) VALUES(?1,?1,'NUMBER',?1,1)",[stage]).unwrap();
+            assert!(ensure_required_values(&db,stage,Some("owner")).is_err());
+            db.execute("INSERT INTO custom_field_value_events(event_id,field_id,owner_stage,owner_id,value_type,number_value) VALUES(?1,?1,?1,'owner','NUMBER',0)",[stage]).unwrap();
+            assert!(ensure_required_values(&db,stage,Some("owner")).is_ok());
+            assert!(ensure_required_values(&db,stage,Some("other")).is_err());
+        }
+        db.execute("INSERT INTO custom_field_definitions(field_id,stage,field_type,label,is_required) VALUES('bool','session','BOOLEAN','Boolean',1)",[]).unwrap();
+        db.execute("INSERT INTO custom_field_value_events(event_id,field_id,owner_stage,owner_id,value_type,boolean_value) VALUES('bool-event','bool','session','owner','BOOLEAN',0)",[]).unwrap();
+        assert!(ensure_required_values(&db,"session",Some("owner")).is_ok());
+        assert!(ensure_required_values(&db,"session-review",None).is_err());
+    }
+}
+
+#[cfg(test)]
+mod native_catalog_label_tests{
+    use super::*;
+    fn field(id:&str,stage:&str,label:&str,required:bool)->CustomFieldDefinitionInput{
+        CustomFieldDefinitionInput{field_id:id.into(),stage:stage.into(),field_type:"SINGLE_SELECT".into(),label:label.into(),help_text:String::new(),required,display_order:0}
+    }
+    fn option(id:&str,field:&str,label:&str)->OptionDefinitionInput{
+        OptionDefinitionInput{option_id:id.into(),field_id:field.into(),label:label.into(),display_order:0}
+    }
+    #[test]
+    fn custom_label_unicode_normalization_matches_frontend_cases() {
+        for (input, expected) in [
+            ("\u{feff}ＣＡＦÉ\u{2003}Ⅰ ", "café i"),
+            ("Cafe\u{0301}\u{00a0}\u{00a0}i", "café i"),
+            ("Oﬃce ①", "office 1"),
+            ("ΟΣ I İ", "ος i i\u{0307}"),
+            ("\u{feff}\u{3000}", ""),
+        ] {
+            assert_eq!(normalized_label(input), expected, "{input:?}");
+        }
+        assert!(!valid_label("\u{feff}\u{3000}"));
+    }
+
+    #[test]
+    fn native_catalog_rejects_duplicate_active_labels_and_impossible_required_select(){
+        let mut db=Connection::open_in_memory().unwrap();
+        crate::db::migrate(&db).unwrap();
+        assert!(create_custom_field(&mut db,&field("bad","session","Bad",true)).is_err());
+        create_custom_field(&mut db,&field("one","session","Market State",false)).unwrap();
+        assert!(create_custom_field(&mut db,&field("dup","session"," market   STATE ",false)).is_err());
+        assert!(create_custom_field(&mut db,&field("dup","session","Ｍａｒｋｅｔ\u{feff}Ｓｔａｔｅ",false)).is_err());
+        create_custom_field(&mut db,&field("two","zone","Market State",false)).unwrap();
+        create_custom_field(&mut db,&field("three","session","Other",false)).unwrap();
+        assert!(edit_custom_field(&mut db,"three","market state","",false,true,0).is_err());
+        create_option(&mut db,&option("a","one","Strong Buy")).unwrap();
+        assert!(create_option(&mut db,&option("dup-a","one","Ｓｔｒｏｎｇ\u{3000}Ｂｕｙ")).is_err());
+        assert!(create_option(&mut db,&option("dup-a","one"," strong  BUY ")).is_err());
+        create_option(&mut db,&option("b","one","Other")).unwrap();
+        assert!(edit_option(&mut db,"one","b","strong buy",true,0).is_err());
+        edit_option(&mut db,"one","b","Strong Buy",false,0).unwrap();
+        assert!(edit_option(&mut db,"one","b","Ｓｔｒｏｎｇ Ｂｕｙ",true,0).is_err());
+        create_option(&mut db,&option("c","two","Strong Buy")).unwrap();
+        edit_custom_field(&mut db,"one","Market State","",true,true,0).unwrap();
+        assert!(edit_option(&mut db,"one","a","Strong Buy",false,0).is_err());
+        assert_eq!(list_options(&db,"one").unwrap().len(),2);
+        assert_eq!(crate::db::integrity_check(&db).unwrap(),"ok");
+    }
+}
+
+#[cfg(test)]
+mod custom_requirement_switch_tests {
+    use super::*;
+    #[test]
+    fn custom_required_optional_switch_preserves_existing_answers_and_scopes(){
+        let mut db=Connection::open_in_memory().unwrap();
+        crate::db::migrate(&db).unwrap();
+        db.execute_batch("INSERT INTO workspaces(workspace_id,name,created_at) VALUES('switch-w','Synthetic','now'); INSERT INTO instruments(instrument_id,workspace_id,symbol,tick_size,point_value) VALUES('switch-i','switch-w','ES',0.25,50); INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at) VALUES('switch-s','switch-w','switch-i','2026-11-23','DEMO','now','DRAFT','now','now');").unwrap();
+        create_custom_field(&mut db,&CustomFieldDefinitionInput{field_id:"switch-number".into(),stage:"session".into(),field_type:"NUMBER".into(),label:"Number".into(),help_text:String::new(),required:false,display_order:0}).unwrap();
+        assert!(ensure_required_values(&db,"session",Some("switch-s")).is_ok());
+        edit_custom_field(&mut db,"switch-number","Number","",true,true,0).unwrap();
+        assert!(ensure_required_values(&db,"session",Some("switch-s")).is_err());
+        assert!(ensure_required_values(&db,"premarket-plan",Some("switch-s")).is_ok());
+        edit_custom_field(&mut db,"switch-number","Number","",false,true,0).unwrap();
+        assert!(ensure_required_values(&db,"session",Some("switch-s")).is_ok());
+        record_typed_value(&mut db,&TypedValueInput{event_id:"switch-answer".into(),field_id:"switch-number".into(),owner_stage:"session".into(),owner_id:"switch-s".into(),text_value:None,number_value:Some(0.0),boolean_value:None,date_value:None}).unwrap();
+        let before=read_typed_history(&db,"session","switch-s","switch-number").unwrap();
+        edit_custom_field(&mut db,"switch-number","Number","",true,true,0).unwrap();
+        assert!(ensure_required_values(&db,"session",Some("switch-s")).is_ok());
+        edit_custom_field(&mut db,"switch-number","Number","",false,true,0).unwrap();
+        assert_eq!(read_typed_history(&db,"session","switch-s","switch-number").unwrap(),before);
+        assert_eq!(crate::db::integrity_check(&db).unwrap(),"ok");
     }
 }

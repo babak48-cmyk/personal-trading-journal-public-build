@@ -14,11 +14,11 @@ export function missingTradeDirection(direction:ExplicitTradeDirection,decisionT
 /** Pending editor values are not a saved Decision.
  * Switching Zones or canceling requires consent only when the user actually entered content. */
 export function hasUnsavedDecisionCapture(input:Readonly<{
-  note:string;reason:string;quality:string;mismatchReason:string;
+  note:string;reason:string;quality:string;mismatchReason:string;evidenceIds?:readonly string[];
   direction:ExplicitTradeDirection;defaultDirection:ExplicitTradeDirection;
   decisionType:'TRADE'|'NO_TRADE'|'MISSED';initialType:'TRADE'|'NO_TRADE'|'MISSED';
 }>):boolean{
-  return !!input.note.trim()||!!input.reason.trim()||!!input.quality.trim()
+  return !!input.evidenceIds?.length||!!input.note.trim()||!!input.reason.trim()||!!input.quality.trim()
     ||!!input.mismatchReason.trim()||input.direction!==input.defaultDirection
     ||input.decisionType!==input.initialType;
 }
@@ -59,4 +59,27 @@ export function quickDecisionSwitchDisposition(
   if(currentZoneId===requestedZoneId &&
      (requestedType===null || currentType===requestedType))return 'SAME';
   return currentZoneId!==null && dirty?'PROMPT':'SWITCH';
+}
+
+/** Read-only temporal context, NOT a persisted causal/explicit evidence link.
+ * Never assign a same-time or timezone-unknown observation to an attempt. */
+export type AttemptEvidenceTiming='BEFORE_PREVIOUS'|'BETWEEN_DECISIONS'|'AFTER_DECISION'|'AMBIGUOUS';
+export function attemptEvidenceTiming(observedAt:string,decisionAt:string,previousAt?:string):AttemptEvidenceTiming {
+  const parse=(s:string)=>/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(s)?Date.parse(s):NaN;
+  const e=parse(observedAt),d=parse(decisionAt),p=previousAt===undefined?undefined:parse(previousAt);
+  if(!Number.isFinite(e)||!Number.isFinite(d)||(p!==undefined&&(!Number.isFinite(p)||p>=d))||e===d||e===p)return 'AMBIGUOUS';
+  if(e>d)return 'AFTER_DECISION';
+  if(p!==undefined&&e<p)return 'BEFORE_PREVIOUS';
+  return 'BETWEEN_DECISIONS';
+}
+
+/** Eligible saved evidence is independent of the inferred attempt windows. */
+export function selectableDecisionEvidence(
+  rows: readonly import('./services/localApi').EvidenceObservation[],
+  zone: string,
+  now: number,
+) {
+  return rows.filter(row => row.candidate_id === zone && !row.trade_id
+    && /(?:Z|[+-][0-9]{2}:[0-9]{2})$/i.test(row.occurred_at)
+    && Date.parse(row.occurred_at) <= now);
 }

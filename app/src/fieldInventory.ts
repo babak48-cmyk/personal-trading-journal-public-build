@@ -18,7 +18,7 @@ export type InventoryStage =
   | 'session-setup' | 'premarket-plan' | 'zone'
   | 'setup-playbook' | 'plan-revision' | 'live-evidence' | 'decision'
   | 'execution' | 'post-trade-review' | 'session-review'
-  | 'analytics' | 'settings' | 'attachment';
+  | 'analytics' | 'settings' | 'attachment' | 'market-context' | 'weekly-learning' | 'independent-review' | 'audited-correction' | 'data-transfer';
 
 export type InventoryEntry = Readonly<{
   id: string;
@@ -40,14 +40,14 @@ export const FIELD_CONTROL_INVENTORY: readonly InventoryEntry[] = [
   entry('session.date','Session date','session-setup','journal-field',false,'session.date','Session identity'),
   entry('session.instrument','Instrument','session-setup','journal-field',false,'session.instrument','Instrument snapshot and calculations'),
   entry('session.environment','Environment','session-setup','journal-field',false,'session.environment','Real/demo data segregation'),
-  entry('plan.bias','Initial bias','premarket-plan','journal-field',false,'plan.bias','Canonical initial-plan record'),
+  entry('plan.bias','Market Outlook','premarket-plan','journal-field',false,'plan.bias','Canonical initial-plan record'),
   entry('plan.mainScenario','Main scenario','premarket-plan','journal-field',true,'plan.mainScenario'),
   entry('plan.alternativeScenario','Alternative scenario','premarket-plan','journal-field',true,'plan.alternativeScenario'),
   entry('plan.preSessionState','Pre-session state','premarket-plan','journal-field',true,'plan.preSessionState'),
   entry('plan.preSessionStateIntensity','Pre-session intensity','premarket-plan','journal-field',true,'plan.preSessionStateIntensity'),
-  entry('candidate.status','Zone lifecycle status','zone','conditional-journal-field',false,undefined,'Timestamped candidate status events; protected lifecycle codes'),
+  entry('candidate.status','Zone lifecycle status','zone','conditional-journal-field',false,'candidate.status','Timestamped candidate status events; protected lifecycle codes'),
   entry('candidate.label','Zone name','zone','journal-field',true,'candidate.label'),
-  entry('candidate.intent','Directional intent','zone','journal-field',false,'candidate.intent','Candidate intent integrity'),
+  entry('candidate.intent','Planned trade direction','zone','journal-field',false,'candidate.intent','Candidate intent integrity'),
   entry('candidate.trendRelationship','Trend relationship','zone','journal-field',true,'candidate.trendRelationship'),
   entry('candidate.priceMode','Price mode','zone','conditional-journal-field',false,'candidate.priceMode','Controls price geometry requirements'),
   entry('candidate.price','Zone price or range','zone','conditional-journal-field',false,'candidate.price','Required when single or range price is selected'),
@@ -57,7 +57,7 @@ export const FIELD_CONTROL_INVENTORY: readonly InventoryEntry[] = [
   // Group10 Setup Playbook is a distinct versioned definition editor, not a
   // Plan/Zone observation. Inventory every input without pretending it already
   // has persisted Field Manager overrides or cross-version safe customization.
-  entry('setup.name','Setup name','setup-playbook','journal-field',false,undefined,'Immutable version identity; required by Setup save validation'),
+  entry('setup.name','Setup name','setup-playbook','journal-field',false,'setup.name','Immutable version identity; required by Setup save validation'),
   entry('setup.sourceTrade','Historical source trade','setup-playbook','journal-field',true,'setup.sourceTrade'),
   entry('setup.marketContext','Applicable market context','setup-playbook','journal-field',true,'setup.marketContext','Protected Setup version definition; never hide approval-relevant editor input'),
   entry('setup.zoneLocation','Zone/location criteria','setup-playbook','journal-field',true,'setup.zoneLocation','Protected Setup version definition; never hide approval-relevant editor input'),
@@ -67,33 +67,40 @@ export const FIELD_CONTROL_INVENTORY: readonly InventoryEntry[] = [
   entry('setup.contraryEvidence','Contrary evidence definition','setup-playbook','journal-field',true,'setup.contraryEvidence','Protected Setup version definition; never hide approval-relevant editor input'),
   entry('setup.invalidation','Thesis invalidation','setup-playbook','journal-field',true,'setup.invalidation','Protected Setup version definition; never hide approval-relevant editor input'),
   entry('setup.notes','Setup notes','setup-playbook','journal-field',true,'setup.notes'),
-  entry('setup.evidenceName','Evidence priority label','setup-playbook','journal-field',false,undefined,'Required for each new immutable evidence priority row'),
-  entry('setup.evidenceRole','Evidence priority role','setup-playbook','journal-field',false,undefined,'Protected semantic REQUIRED/SUPPORTING/CONTRADICTORY/NOT_RELEVANT role'),
+  entry('setup.evidenceName','Evidence priority label','setup-playbook','journal-field',false,'setup.evidenceName','Required for each new immutable evidence priority row'),
+  entry('setup.evidenceRole','Evidence priority role','setup-playbook','journal-field',false,'setup.evidenceRole','Protected semantic REQUIRED/SUPPORTING/CONTRADICTORY/NOT_RELEVANT role'),
   entry('setup.evidenceHelp','Evidence priority explanation','setup-playbook','journal-field',true,'setup.evidenceHelp'),
-  entry('planRevision.bias','Revised bias','plan-revision','journal-field',false,undefined,'Immutable timestamped plan revision'),
-  entry('planRevision.reason','Reason for revision','plan-revision','journal-field',false,undefined,'Plan revision audit integrity'),
+  entry('planRevision.bias','Revised bias','plan-revision','journal-field',false,'planRevision.bias','Immutable timestamped plan revision'),
+  entry('planRevision.reason','Reason for revision','plan-revision','journal-field',false,'planRevision.reason','Plan revision audit integrity'),
   entry('planRevision.evidence','Revision evidence summary','plan-revision','journal-field',true,'planRevision.evidence'),
-  entry('candidateRevision.reason','Zone revision reason','plan-revision','journal-field',false,undefined,'Zone history audit'),
-  entry('evidence.type','Observed evidence type','live-evidence','journal-field',false,undefined,'Evidence provenance'),
-  entry('evidence.role','Evidence role','live-evidence','journal-field',false,undefined,'Evidence classification semantics'),
+  entry('liveZone.reason','Why is this new zone being added?','plan-revision','journal-field',false,'liveZone.reason','Required audit explanation'),
+  entry('candidateRevision.reason','Zone revision reason','plan-revision','journal-field',false,'candidateRevision.reason','Zone history audit'),
+  entry('evidence.type','Observed evidence type','live-evidence','journal-field',false,'evidence.type','Evidence provenance'),
+  entry('evidence.role','Evidence role','live-evidence','journal-field',false,'evidence.role','Evidence classification semantics'),
   entry('evidence.direction','Evidence direction','live-evidence','journal-field',true,'evidence.direction'),
   entry('evidence.price','Evidence price','live-evidence','journal-field',true,'evidence.price'),
   entry('evidence.note','Evidence note','live-evidence','journal-field',true,'evidence.note'),
-  entry('decision.direction','Intended trade direction','decision','conditional-journal-field',false,undefined,'Protected trade direction semantics'),
+  entry('decision.direction','Intended trade direction','decision','conditional-journal-field',false,'decision.direction','Protected trade direction semantics'),
   entry('decision.type','Decision type','decision','journal-field',false,'decision.type','Decision/No-trade/Missed distinction'),
   entry('decision.reason','Decision reason','decision','conditional-journal-field',false,'decision.reason','Required for No-trade/Missed'),
   entry('decision.quality','Decision quality','decision','journal-field',true,'decision.quality'),
   entry('decision.note','Decision note','decision','journal-field',true,'decision.note'),
-  entry('decision.mismatchReason','Opposite-plan explanation','decision','conditional-journal-field',false,undefined,'Required only when relevant'),
+  entry('decision.mismatchReason','Opposite-plan explanation','decision','conditional-journal-field',false,'decision.mismatchReason','Required only when relevant'),
   entry('trade.entryPrice','Executed entry','execution','journal-field',false,'trade.entryPrice','Execution fill integrity'),
   entry('trade.stopPrice','Initial protective stop','execution','journal-field',false,'trade.stopPrice','Initial risk baseline'),
   entry('trade.quantity','Entry quantity','execution','journal-field',false,'trade.quantity','Contracts/shares and P&L'),
   entry('trade.plannedTarget','Planned target','execution','journal-field',true,'trade.plannedTarget'),
-  entry('fill.action','Fill action','execution','journal-field',false,undefined,'Immutable execution event type'),
-  entry('fill.price','Fill price','execution','journal-field',false,undefined,'Real execution price'),
-  entry('fill.quantity','Fill quantity','execution','journal-field',false,undefined,'Position accounting'),
+  entry('trade.entryCommission','Entry commission (total)','execution','journal-field',false,'trade.entryCommission','Execution cost integrity: blank is unknown; zero is explicit'),
+  entry('trade.entryFees','Entry other fees (total)','execution','journal-field',false,'trade.entryFees','Execution cost integrity: blank is unknown; zero is explicit'),
+  entry('trade.entryOrderType','Entry order type','execution','journal-field',false,undefined,'Optional actual order type with protected codes; blank is unknown'),
+  entry('fill.orderType','Fill order type','execution','journal-field',false,undefined,'Optional actual order type with protected codes; blank is unknown'),
+  entry('fill.action','Fill action','execution','journal-field',false,'fill.action','Immutable execution event type'),
+  entry('fill.price','Fill price','execution','journal-field',false,'fill.price','Real execution price'),
+  entry('fill.quantity','Fill quantity','execution','journal-field',false,'fill.quantity','Position accounting'),
   entry('fill.reason','Fill reason','execution','journal-field',true,'fill.reason'),
-  entry('management.newStop','Revised stop','execution','conditional-journal-field',false,undefined,'Stop event integrity'),
+  entry('fill.commission','Fill commission (total)','execution','journal-field',false,'fill.commission','Execution cost integrity: blank is unknown; zero is explicit'),
+  entry('fill.fees','Fill other fees (total)','execution','journal-field',false,'fill.fees','Execution cost integrity: blank is unknown; zero is explicit'),
+  entry('management.newStop','Revised stop','execution','conditional-journal-field',false,'management.newStop','Stop event integrity'),
   entry('management.reason','Management reason','execution','journal-field',true,'management.reason'),
   entry('review.decisionQuality','Reviewed decision quality','post-trade-review','journal-field',true,'review.decisionQuality'),
   entry('review.executionQuality','Execution quality','post-trade-review','journal-field',true,'review.executionQuality'),
@@ -105,8 +112,8 @@ export const FIELD_CONTROL_INVENTORY: readonly InventoryEntry[] = [
   entry('review.exitReason','Exit reason','post-trade-review','journal-field',true,'review.exitReason'),
   entry('review.exitNote','Exit reason detail','post-trade-review','journal-field',true,'review.exitNote'),
   entry('review.mistakes','Recorded mistakes','post-trade-review','journal-field',true,'review.mistakes'),
-  entry('rule.violationReported','Rule violation reported','post-trade-review','conditional-journal-field',false,undefined,'Affects rule adherence classification'),
-  entry('rule.violatedIds','Violated rules','post-trade-review','conditional-journal-field',false,undefined,'Mandatory when rule violation is reported'),
+  entry('rule.violationReported','Rule violation reported','post-trade-review','conditional-journal-field',false,'rule.violationReported','Affects rule adherence classification'),
+  entry('rule.violatedIds','Violated rules','post-trade-review','conditional-journal-field',false,'rule.violatedIds','Mandatory when rule violation is reported'),
   entry('rule.note','Rule violation note','post-trade-review','journal-field',true,'rule.note'),
   entry('review.note','Review note','post-trade-review','journal-field',true,'review.note'),
   entry('sessionReview.overall','Overall session assessment','session-review','journal-field',true,'sessionReview.overall'),
@@ -118,8 +125,46 @@ export const FIELD_CONTROL_INVENTORY: readonly InventoryEntry[] = [
   entry('sessionReview.nextImprovement','Next improvement','session-review','journal-field',true,'sessionReview.nextImprovement'),
   entry('sessionReview.planQuality','Plan quality','session-review','journal-field',true,'sessionReview.planQuality'),
   entry('sessionReview.discipline','Discipline','session-review','journal-field',true,'sessionReview.discipline'),
-  entry('attachment.stage','Attachment stage','attachment','attachment-metadata',false,undefined,'Evidence linkage'),
+  entry('attachment.stage','Attachment stage','attachment','attachment-metadata',false,'attachment.stage','Evidence linkage'),
   entry('attachment.caption','Attachment caption','attachment','attachment-metadata',true,'attachment.caption'),
+  // Newer independent snapshot and weekly workflows: inventory before granting any preference.
+  // Optional inputs stay PENDING until their actual presentation and validation contracts are wired.
+  entry('context.structure','Observed market structure','market-context','journal-field',true,'context.structure'),
+  entry('context.volatility','Observed volatility','market-context','journal-field',true,'context.volatility'),
+  entry('context.phase','Observed session phase','market-context','journal-field',true,'context.phase'),
+  entry('context.news','Observed news','market-context','journal-field',true,'context.news'),
+  entry('context.note','Other observed context','market-context','journal-field',true,'context.note'),
+  entry('context.clock','Observation date/time','market-context','conditional-journal-field',false,undefined,'Original observation clock; blank means capture now'),
+  entry('context.offset','Observation UTC offset','market-context','conditional-journal-field',false,undefined,'Required for unambiguous explicit observation clock'),
+  entry('context.optionDimension','Context option dimension','settings','registry-setting',false,undefined,'Catalog dimension identity'),
+  entry('context.optionName','New context option label','settings','registry-setting',false,undefined,'Catalog creation; historical labels retained'),
+  entry('weekly.commitment','Weekly improvement commitment','weekly-learning','journal-field',false,undefined,'Required content of new weekly commitment; exact filter scope retained'),
+  entry('weekly.followUp','Factual weekly follow-up','weekly-learning','journal-field',false,undefined,'Append-only follow-up content'),
+  entry('weekly.note','Optional factual observation','weekly-learning','journal-field',true,'weekly.note'),
+  entry('weekly.separateScope','Create separate commitment for current scope','weekly-learning','conditional-journal-field',false,undefined,'Explicit scope recovery safeguard'),
+  entry("independent.validity","Independent validity","independent-review","conditional-journal-field",false,undefined,"Protected assessment selector; blank means no new assessment"),
+  entry("independent.reason","Assessment reason","independent-review","conditional-journal-field",false,undefined,"Conditionally mandatory for VALID or INVALID"),
+  entry("independent.clock","Observation date and time (optional)","independent-review","conditional-journal-field",false,undefined,"Original observation clock"),
+  entry("independent.offset","UTC offset at observation (required if time entered)","independent-review","conditional-journal-field",false,undefined,"Conditional time interpretation"),
+  entry("independent.evidence","Link saved supporting or contrary evidence","independent-review","conditional-journal-field",false,undefined,"Original evidence identity and role"),
+  entry("independent.context","Actually observed market context","independent-review","journal-field",true,"independent.context",undefined),
+  entry("correction.fill.execution","Saved Fill","audited-correction","conditional-journal-field",false,undefined,"Immutable original execution identity"),
+  entry("correction.fill.field","Recorded field","audited-correction","conditional-journal-field",false,undefined,"Whitelisted correction field"),
+  entry("correction.fill.replacement","Correct replacement","audited-correction","conditional-journal-field",false,undefined,"Effective replacement value, verified by preflight"),
+  entry("correction.fill.unknown","Amount genuinely unknown (not zero)","audited-correction","conditional-journal-field",false,undefined,"Explicit unknown versus zero for costs"),
+  entry("correction.fill.reason","Mandatory correction reason","audited-correction","conditional-journal-field",false,undefined,"Mandatory audit explanation"),
+  entry("correction.risk.amount","Correct recorded initial risk (USD)","audited-correction","conditional-journal-field",false,undefined,"Effective initial risk denominator"),
+  entry("correction.risk.reason","Mandatory reason (historical mistake only)","audited-correction","conditional-journal-field",false,undefined,"Mandatory audit explanation"),
+  entry("correction.source.id","Historical Level Source","audited-correction","conditional-journal-field",false,undefined,"Original source identity"),
+  entry("correction.source.type","Correct source type","audited-correction","conditional-journal-field",false,undefined,"Historical classification correction"),
+  entry("correction.source.reason","Mandatory reason for mistaken recorded classification","audited-correction","conditional-journal-field",false,undefined,"Mandatory audit explanation"),
+  entry("correction.price.id","Historical source","audited-correction","conditional-journal-field",false,undefined,"Original source identity"),
+  entry("correction.price.value","Historically correct source price","audited-correction","conditional-journal-field",false,undefined,"Historical source price only"),
+  entry("correction.price.reason","Reason for original recording mistake","audited-correction","conditional-journal-field",false,undefined,"Mandatory audit explanation"),
+  entry("transfer.packageC.archive","Select verified Package B backup ZIP","data-transfer","conditional-journal-field",false,undefined,"Exact source archive identity"),
+  entry("transfer.packageC.confirm","Package C isolated import confirmation","data-transfer","conditional-journal-field",false,undefined,"Fixed informed consent; cannot customize or conceal"),
+  entry("transfer.demo.archive","Choose verified backup ZIP","data-transfer","conditional-journal-field",false,undefined,"Exact source archive identity"),
+  entry("transfer.demo.confirm","Confirm DEMO-only transfer","data-transfer","conditional-journal-field",false,undefined,"Fixed informed consent; cannot customize or conceal"),
   entry('analytics.from','From date','analytics','analytics-filter',false),
   entry('analytics.to','To date','analytics','analytics-filter',false),
   entry('analytics.instrument','Instrument filter','analytics','analytics-filter',false),
@@ -138,10 +183,17 @@ export const FIELD_CONTROL_INVENTORY: readonly InventoryEntry[] = [
   entry('source.name','Level source name','settings','registry-setting',false,undefined,'Historical source identity'),
   entry('source.category','Level source category','settings','registry-setting',false,undefined,'Source registry semantics'),
   entry('source.description','Level source description','settings','registry-setting',false),
+  entry('standardOption.catalog','Standard option list','settings','registry-setting',false,undefined,'Catalog selection; managed in Standard options'),
+  entry('standardOption.newLabel','New standard option label','settings','registry-setting',false,undefined,'Catalog creation; managed in Standard options'),
+  entry('standardOption.renameLabel','Rename standard option','settings','registry-setting',false,undefined,'Catalog label edit; historical selection snapshots retained'),
+  entry('standardOption.ruleScope','New Rule scope','settings','registry-setting',false,undefined,'Rule scope fixed after creation'),
+  entry('standardOption.ruleDefinition','New Rule definition','settings','registry-setting',false,undefined,'Rule definition and version fixed after creation'),
   entry('appearance.theme','Theme','settings','appearance-preference',false),
   entry('appearance.fontSize','Font size','settings','appearance-preference',false),
   entry('appearance.fontFamily','Font family','settings','appearance-preference',false),
   entry('appearance.backgroundTone','Background tone','settings','appearance-preference',false),
+  entry('appearance.accent','Accent color','settings','appearance-preference',false),
+  entry('appearance.visualMode','Visual display mode','settings','appearance-preference',false),
 ] as const;
 
 /** True when inventory references a canonical formal field identifier that does not exist. */
@@ -212,7 +264,10 @@ export function isEditableRequirementControl(id:string):boolean{
 }
 
 /** Controls with an actual form binding; inventory-only fields cannot be toggled yet. */
+export const WORKFLOW_OPTIONAL_FIELD_IDS = ['context.structure','context.volatility','context.phase','context.news','context.note','weekly.note','independent.context'] as const;
+export const WORKFLOW_TEXT_ONLY_FIELD_IDS = ['context.clock','context.offset','context.optionDimension','context.optionName','weekly.commitment','weekly.followUp','weekly.separateScope','independent.validity','independent.reason','independent.clock','independent.offset','independent.evidence','correction.fill.execution','correction.fill.field','correction.fill.replacement','correction.fill.unknown','correction.fill.reason','correction.risk.amount','correction.risk.reason','correction.source.id','correction.source.type','correction.source.reason','correction.price.id','correction.price.value','correction.price.reason'] as const;
 export const ACTIVE_VISIBILITY_FIELD_IDS = [
+  ...WORKFLOW_OPTIONAL_FIELD_IDS,
   'setup.sourceTrade', 'setup.notes', 'setup.evidenceHelp',
   'plan.mainScenario',
   'plan.alternativeScenario',
@@ -257,6 +312,13 @@ export const ACTIVE_VISIBILITY_FIELD_IDS = [
  * Restrict editable text settings to verifiably consumed UI controls.
  * Other inventoried controls remain visible for audit, without fake customization. */
 export const RENDERED_FIELD_TEXT_IDS = [
+  ...WORKFLOW_OPTIONAL_FIELD_IDS, ...WORKFLOW_TEXT_ONLY_FIELD_IDS,
+  'candidate.status','evidence.type','evidence.role','rule.violationReported','rule.violatedIds','attachment.stage','setup.name','setup.evidenceName','setup.evidenceRole',
+  "planRevision.bias","planRevision.reason","candidateRevision.reason","liveZone.reason","fill.action","fill.price","fill.quantity","management.newStop","decision.direction","decision.mismatchReason","trade.entryCommission","trade.entryFees","fill.commission","fill.fees",
+  'plan.bias','candidate.price','decision.type','decision.reason',
+  'session.date', 'session.instrument', 'session.environment', 'candidate.intent', 'candidate.priceMode', 'trade.entryPrice', 'trade.stopPrice', 'trade.quantity',
+  // Presentation only: preserve required/conditional and visibility protections.
+  'psychology.emotionAffected', 'psychology.state', 'psychology.stage', 'candidate.trendRelationship',
   // Protected Setup definitions accept label/help customization, NOT visibility toggles.
   'setup.marketContext', 'setup.zoneLocation', 'setup.prerequisites', 'setup.entryTriggers', 'setup.supportingEvidence', 'setup.contraryEvidence', 'setup.invalidation',
   'setup.sourceTrade', 'setup.notes', 'setup.evidenceHelp',
@@ -297,6 +359,17 @@ export const RENDERED_FIELD_TEXT_IDS = [
   'sessionReview.wentWell',
   'trade.plannedTarget',
 ] as const;
+
+/** A populated retained draft must never become invisible or silently saved as hidden input. */
+export function isWorkflowDraftFieldPresented(id:string,hasValue:boolean,quickMode:boolean,visibility:Readonly<Record<string,boolean>>,placements:Readonly<Record<string,FieldPlacement>>,overrides:RequirementOverrides={}):boolean{
+  return hasValue || isFieldPresented(id,quickMode,visibility,placements,overrides);
+}
+
+/** Required applies only to an explicitly requested save of its own workflow.
+ * UNKNOWN is an explicit selection; blank and whitespace are not answers. */
+export function workflowRequiredMissing(ids:readonly string[],answers:Readonly<Record<string,string>>,overrides:RequirementOverrides):string[]{
+  return ids.filter(id=>isUserRequired(id,overrides)&&!answers[id]?.trim());
+}
 
 /** Report stale or duplicated active setting IDs before enabling them in Settings. */
 export function activeVisibilityInventoryIssues():string[] {
@@ -398,10 +471,10 @@ export function fieldConnectionReport():FieldConnectionReport[] {
         reason:item.protectedReason??(def?.systemLocked?'Canonical system-locked field':'Not eligible for customization')};
     }
     if(isActiveVisibilityControl(item.id)){
-      if(!def)return {id:item.id,stage:item.stage,status:'VISIBILITY_ONLY' as const,
-        reason:'Visibility and placement connected; formal requirement definition missing'};
+      if(!isEditableRequirementControl(item.id))return {id:item.id,stage:item.stage,status:'VISIBILITY_ONLY' as const,
+        reason:'Visibility and Quick/Detailed placement connected; Required/Optional not editable under the current field policy'};
       return {id:item.id,stage:item.stage,status:'CONNECTED' as const,
-        reason:'Visibility and Quick/Detailed placement connected'};
+        reason:'Required/Optional, visibility and Quick/Detailed placement connected'};
     }
     return {id:item.id,stage:item.stage,status:'PENDING' as const,
       reason:'Inventoried; no active form binding verified'};
