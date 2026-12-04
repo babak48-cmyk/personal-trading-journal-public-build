@@ -122,7 +122,7 @@ const sydneyToday=()=>{const parts=new Intl.DateTimeFormat('en-AU',{timeZone:'Au
 type ValidationIssue={id:string;label:string};
 
 type RoadmapStatus = 'IMPLEMENTED'|'PARTIAL'|'NOT IMPLEMENTED'|'BLOCKED'|'WINDOWS-TESTED'|'ACCEPTED';
-const roadmapGroups:{title:string;status:RoadmapStatus;approval?:'PROPOSED'|'CONDITIONAL';purpose:string;remaining:string[]}[]=[
+const roadmapGroups:{title:string;status:RoadmapStatus;approval?:'PROPOSED'|'CONDITIONAL'|'APPROVED';purpose:string;remaining:string[]}[]=[
  {title:'1. Quick Workflow & Page Redesign (broad redesign cancelled)',status:'PARTIAL',purpose:'Retained original roadmap family: complete practical Quick capture and draft/Zone handling inside the user-accepted DEMO layout. Broad new page hierarchy and navigation redesign are cancelled by the latest user decision.',remaining:['Keep fast Draft Plan / Zone capture in the existing pages','Make required-field navigation and saved-event integrity reliable without a workflow hub','Verify practical Quick use in Windows before claiming acceptance']},
  {title:'2. Planning & Zones',status:'PARTIAL',purpose:'Capture session scenarios, Zone provenance and timestamped plan revisions separately from observed evidence.',remaining:['Simplify pre-session form','Validate lifecycle and Zone revisions end to end']},
  {title:'3. Full All-Inputs Field Manager',status:'PARTIAL',purpose:'Control field visibility, required/optional rules, order, Quick/Detailed placement, labels and help across ALL inputs.',remaining:['Close all-input coverage and ordering gaps','Safe conditional/system-required behavior','Windows acceptance without losing hidden history']},
