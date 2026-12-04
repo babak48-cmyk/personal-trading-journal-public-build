@@ -198,7 +198,7 @@ export function App(){
   const [plan,setPlan]=useState<CurrentPlan|null>(null);
   const [timeline,setTimeline]=useState<TimelineEvent[]>([]);
   const [consistency,setConsistency]=useState<PlanConsistency|null>(null);
-  const [message,setMessage]=useState('Local desktop build — planning core checkpoint');
+  const [message,setMessage]=useState('Local journal ready');
   const [backupBusy,setBackupBusy]=useState(false);
   const [backupResult,setBackupResult]=useState('');
   const [backupDestination,setBackupDestination]=useState<string|null>(null);
@@ -250,6 +250,8 @@ export function App(){
   const [showGuide,setShowGuide]=useState(false);
   const [showSettings,setShowSettings]=useState(false);
   const [showRoadmap,setShowRoadmap]=useState(false);
+  const [isPackageCDemo,setIsPackageCDemo]=useState(false);
+  useEffect(()=>{let alive=true;localApi.isPackageCDemo().then(v=>{if(alive)setIsPackageCDemo(v===true);}).catch(()=>{if(alive)setIsPackageCDemo(false);});return()=>{alive=false;};},[]);
   const [settingsSection,setSettingsSection]=useState<'APPEARANCE'|'INSTRUMENTS'|'SOURCES'|'REQUIREMENTS'>('APPEARANCE');
   const [appearance,setAppearance]=useState<AppearancePreferences>(DEFAULT_APPEARANCE);
   const [prefersDark,setPrefersDark]=useState(false);
@@ -2213,7 +2215,7 @@ export function App(){
           <button type="button" onClick={()=>void refreshQuickShortcutReport()}><JournalIcon name="help"/>Check shortcut status</button>
         </div>
 
-        <button className={showRoadmap?'activeMode':''} onClick={()=>{if(!allowCustomEditorTransition('opening Feature Roadmap'))return;setShowRoadmap(true);setShowSettings(false);setShowAnalysis(false);setShowSafety(false);window.scrollTo(0,0);}}><JournalIcon name="plan"/>Feature Roadmap</button>
+        {isPackageCDemo&&<button className={showRoadmap?'activeMode':''} onClick={()=>{if(!allowCustomEditorTransition('opening Feature Roadmap'))return;setShowRoadmap(true);setShowSettings(false);setShowAnalysis(false);setShowSafety(false);window.scrollTo(0,0);}}><JournalIcon name="plan"/>Feature Roadmap</button>}
         <div className="recent"><strong id="ptj-recent-heading">Recent</strong><div className="recentList" role="region" aria-labelledby="ptj-recent-heading" tabIndex={0}>{lastOpenedSessionId&&sessions.some(s=>s.session_id===lastOpenedSessionId)&&<button type="button" className="sessionLink" onClick={()=>{const previous=sessions.find(s=>s.session_id===lastOpenedSessionId);if(previous)void loadActive(previous);}}>{active?.session_id===lastOpenedSessionId?"Current session":"Resume last opened session"}<small>{sessions.find(s=>s.session_id===lastOpenedSessionId)?.session_date} · {sessions.find(s=>s.session_id===lastOpenedSessionId)?.instrument_symbol} · {lastOpenedSessionId.slice(-6)}</small></button>}{sessions.map(s=><button className={active?.session_id===s.session_id?'sessionLink activeMode':'sessionLink'} key={s.session_id} aria-current={active?.session_id===s.session_id?'true':undefined} onClick={()=>loadActive(s)}>{s.session_date} · {s.instrument_symbol}<small>{s.status} · {s.session_id.slice(-6)}{active?.session_id===s.session_id?' · OPEN NOW':lastOpenedSessionId===s.session_id?' · LAST OPENED':''}</small></button>)}</div></div>
         <details className="guidedMore" aria-label="Reviews pending across sessions">
           <summary><JournalIcon name="pending"/>Review backlog {crossSessionReviewQueue!==null?'· '+crossSessionReviewQueue.length+(crossSessionReviewQueue.length===250?'+':''):''}</summary>
@@ -3096,7 +3098,7 @@ function SafetyPanel({readiness,selfTest,selfTestBusy,onSelfTest,onRefresh,onBac
   }
   const fmtBytes=(n:number)=>n<1024?`${n} B`:n<1024*1024?`${(n/1024).toFixed(1)} KB`:`${(n/1024/1024).toFixed(1)} MB`;
   const backupAge=readiness.latest_backup_age_hours==null?'No backup':readiness.latest_backup_age_hours<1?'< 1 hour':`${readiness.latest_backup_age_hours.toFixed(1)} h ago`;
-  return <div className="panel safetyPanel"><div className="panelTitle"><div><h2><JournalIcon name="safety"/>Local Safety Check</h2><p className="subtle">Fast health check for the personal desktop journal. It does not add trading steps.</p></div><div className="headerActions"><button onClick={onRefresh}>Refresh</button><button disabled={selfTestBusy} onClick={onSelfTest}>{selfTestBusy?'Testing…':'Run beta self-test'}</button><button className="primary" onClick={onBackup} disabled={backupBusy}>{backupBusy?'Creating backup…':'Create backup'}</button></div></div>
+  return <div className="panel safetyPanel"><div className="panelTitle"><div><h2><JournalIcon name="safety"/>Local Safety Check</h2><p className="subtle">Fast health check for the personal desktop journal. It does not add trading steps.</p></div><div className="headerActions"><button onClick={onRefresh}>Refresh</button><button disabled={selfTestBusy} onClick={onSelfTest}>{selfTestBusy?'Testing…':'Run diagnostic self-test'}</button><button className="primary" onClick={onBackup} disabled={backupBusy}>{backupBusy?'Creating backup…':'Create backup'}</button></div></div>
     <div className="summaryStrip"><span className={readiness.integrity==='ok'?'okCell':'warningCell'}><b>Database</b>{readiness.integrity==='ok'?'OK':readiness.integrity}</span><span className={readiness.foreign_key_violations===0?'okCell':'warningCell'}><b>Relations</b>{readiness.foreign_key_violations===0?'OK':`${readiness.foreign_key_violations} issue(s)`}</span><span><b><JournalIcon name="backup"/>Schema</b>v{readiness.schema_version}</span><span><b><JournalIcon name="backup"/>DB size</b>{fmtBytes(readiness.database_size_bytes)}</span><span><b><JournalIcon name="screenshot"/>Attachments</b>{readiness.attachment_file_count}</span><span className={readiness.backup_count>0?'okCell':'warningCell'}><b>Backup</b>{backupAge}</span></div>
     <div className={readiness.ready_for_live_data?'okBox':'warningBox'}>{readiness.ready_for_live_data?'Ready for local journal data.':'Not yet cleared for real-money journal data. No trading action is blocked, but fix the items below first.'}</div>
     {readiness.warnings.length>0&&<ul className="safetyWarnings">{readiness.warnings.map(w=><li key={w}>{w}</li>)}</ul>}
@@ -3152,12 +3154,12 @@ function AppearanceManager({onClose,onInstruments,onSources,onRequirements,value
     {msg&&<p className="subtle">{msg}</p>}
     <section className="appearanceGroup visualModeSettings" aria-label="Visual display mode">
       <h3>Visual display mode</h3>
-      <p className="subtle">Choose across the entire journal. Basic retains the original Package B design; only presentation changes, never saved trading records or workflow.</p>
+      <p className="subtle">Choose across the entire journal. Basic uses the standard journal design; only presentation changes, never saved trading records or workflow.</p>
       <div className="visualModeChoices" role="group" aria-label="Visual display mode">
         {(['BASIC','HIGHLIGHT','COLORFUL'] as const).map(mode=><button key={mode} type="button" aria-pressed={draft.visualMode===mode} className={'visualModeChoice visualModeChoice-'+mode.toLowerCase()+(draft.visualMode===mode?' selectedButton':'')} onClick={()=>patch('visualMode',mode)}>
           <span className="visualModeChoiceIcon" aria-hidden="true">{mode==='BASIC'?'▤':mode==='HIGHLIGHT'?'◆':'✦'}</span>
           <strong>{mode==='BASIC'?'Basic':mode==='HIGHLIGHT'?'Highlight':'Colorful'}</strong>
-          <small>{mode==='BASIC'?'Original Package B':mode==='HIGHLIGHT'?'Balanced emphasis and clearer cards':'Vivid glass cards, colored information groups and luminous accents'}</small>
+          <small>{mode==='BASIC'?'Standard journal':mode==='HIGHLIGHT'?'Balanced emphasis and clearer cards':'Vivid glass cards, colored information groups and luminous accents'}</small>
         </button>)}
       </div>
     </section>
