@@ -2205,9 +2205,9 @@ export function App(){
         <button onClick={newSession}><JournalIcon name="session"/>New session</button>
         <button onClick={()=>{if(!allowDecisionReviewLeave())return;setShowAnalysis(false);refresh()}}><JournalIcon name="refresh"/>Refresh sessions</button>
         <button className={showAnalysis?'activeMode':''} onClick={openAnalysis}><JournalIcon name="analytics"/>Analyze</button>
-        <button className={showSafety?'activeMode':''} onClick={async()=>{if(!allowCustomEditorTransition('opening Safety'))return;setShowAnalysis(false);setShowSettings(false);setShowSafety(true);window.scrollTo(0,0);await refreshSafety();}}><JournalIcon name="safety"/>Safety</button>
+        
         <button className={showSettings?'activeMode':''} onClick={()=>{if(!allowCustomAdminLeave())return;setShowAnalysis(false);setShowSafety(false);setSettingsSection('APPEARANCE');setShowSettings(true);window.scrollTo(0,0)}}><JournalIcon name="settings"/>Settings</button>
-        <button onClick={async()=>{if(!allowCustomEditorTransition('opening Backup'))return;setShowAnalysis(false);setShowSettings(false);setShowSafety(true);window.scrollTo(0,0);await refreshSafety();}} disabled={backupBusy}><JournalIcon name="backup"/>Backup location &amp; create</button>
+        <button onClick={async()=>{if(!allowCustomEditorTransition('opening Backup'))return;setShowRoadmap(false);setShowAnalysis(false);setShowSettings(false);setShowSafety(true);window.scrollTo(0,0);await refreshSafety();}} disabled={backupBusy}><JournalIcon name="backup"/>Backup &amp; Safety</button>
         <div className="panel" aria-label="Windows quick shortcut diagnosis" style={{padding:9,overflowWrap:'anywhere'}}>
           <strong>Quick shortcut</strong>
           <p className="subtle">{quickShortcutReport===null?'Checking Windows registration…':quickShortcutReport.registered?'Ctrl+Alt+J: registered with Windows':'Ctrl+Alt+J: unavailable'}</p>
@@ -2246,25 +2246,7 @@ export function App(){
             :settingsSection==='SOURCES'
               ?<LevelSourceManager onClose={()=>setShowSettings(false)} onSwitch={()=>setSettingsSection('INSTRUMENTS')} onRequirements={()=>setSettingsSection('REQUIREMENTS')} onAppearance={()=>setSettingsSection('APPEARANCE')} onChanged={async()=>setSources(await localApi.listLevelSources())}/>
                :<FieldRequirementManager onStandardOptionsChanged={refreshStandardOptions} onCustomAdminLockChanged={locked=>{customAdminLockedRef.current=locked;}} onClose={()=>{if(allowCustomAdminLeave())setShowSettings(false)}} onInstruments={()=>{if(allowCustomAdminLeave())setSettingsSection('INSTRUMENTS')}} onSources={()=>{if(allowCustomAdminLeave())setSettingsSection('SOURCES')}} onAppearance={()=>{if(allowCustomAdminLeave())setSettingsSection('APPEARANCE')}} overrides={requirementOverrides} visibility={fieldVisibility} placements={fieldPlacements} order={fieldOrder} fieldText={fieldText} onFieldTextChanged={async()=>setFieldText(await localApi.getFieldTextPreferences())} onOrderChanged={async()=>setFieldOrder(await localApi.getFieldOrderPreferences())} onPlacementChanged={async()=>setFieldPlacements(await localApi.getFieldPlacementPreferences())} onVisibilityChanged={async()=>setFieldVisibility(await localApi.getFieldVisibilityPreferences())} customPresentation={customPresentation} customPresentationReady={customPresentationReady} customPresentationError={customPresentationError} customCatalogBlocked={customCatalogBlocked} onCustomPresentationChanged={async()=>{const p=await localApi.getCustomFieldPresentation();setCustomPresentation(p);setCustomPresentationReady(true);setCustomPresentationError('');if(!dirtyCustomEditorsRef.current.size)setCustomCatalogRevision(v=>v+1);}} onChanged={refreshRequirements}/>)}
-        {showSettings&&<div className="panel" aria-label="Backup location and drive selection">
-        <div className="panelTitle"><div><h2><JournalIcon name="backup"/>Backup folder and drive</h2>
-          <p className="subtle">Choose any existing accessible folder on C:, D:, E: or an external drive. Each backup also retains a separate internal recovery copy.</p></div></div>
-        <p style={{overflowWrap:'anywhere'}}><strong>Saved destination:</strong> {backupDestination??'App-managed default'}.</p>
-        <label>Choose a different folder / full Windows path
-          <input type="text" value={backupPathDraft} disabled={backupFolderBusy||backupBusy}
-            onChange={e=>{setBackupPathDraft(e.target.value);setBackupLocationFeedback('');}}
-            placeholder="e.g. D:\\Trading Journal Backups" style={{width:'100%'}}/>
-        </label>
-        <div className="rowActions">
-          <button type="button" onClick={chooseBackupFolder} disabled={backupFolderBusy||backupBusy}><JournalIcon name="backup"/>Browse drives / folders…</button>
-          <button type="button" onClick={()=>void saveBackupLocation(backupPathDraft)} disabled={backupFolderBusy||backupBusy||!backupPathDraft.trim()}>Save this folder</button>
-          <button type="button" onClick={resetBackupFolder} disabled={backupFolderBusy||backupBusy}>Use default</button>
-          <button type="button" className="primary" onClick={createBackupWithFeedback} disabled={backupFolderBusy||backupBusy}>{backupBusy?'Creating…':'Create backup now'}</button>
-        </div>
-        {backupLocationFeedback&&<p role="status" aria-live="polite">{backupLocationFeedback}</p>}
-        {backupResult&&<p role="status" aria-live="polite" style={{overflowWrap:'anywhere'}}>{backupResult}</p>}
-        <p className="subtle">Folder selection is saved for future backups. No existing backup file will be overwritten. If a selected drive becomes unavailable, the app reports the failure and keeps its verified internal copy.</p>
-      </div>}
+        
         {active&&<>
           {/* The owner is the Session ID, not the currently open overlay/page.
               Keep both saved and unsaved in-memory Custom Field drafts mounted
@@ -2335,7 +2317,7 @@ export function App(){
         {backupLocationFeedback&&<p role="status" aria-live="polite">{backupLocationFeedback}</p>}
         {backupResult&&<p role="status" aria-live="polite" style={{overflowWrap:'anywhere'}}>{backupResult}</p>}
         <p className="subtle">Folder selection is saved for future backups. No existing backup file will be overwritten. If a selected drive becomes unavailable, the app reports the failure and keeps its verified internal copy.</p>
-      </div>}{runtimeReadiness ? <SafetyPanel readiness={runtimeReadiness} selfTest={betaSelfTest} selfTestBusy={betaSelfTestBusy} onSelfTest={runBetaSelfTest} onRefresh={refreshSafety} onBackup={createBackupWithFeedback} backupBusy={backupBusy}/> : <div className="panel"><h2><JournalIcon name="safety"/>Local Safety Check</h2><p>Loading safety status…</p></div>}<PackageCTransferPanel databasePath={runtimeReadiness?.draft_namespace??''}/></>) : <>
+      </div>}{runtimeReadiness ? <SafetyPanel readiness={runtimeReadiness} selfTest={betaSelfTest} selfTestBusy={betaSelfTestBusy} onSelfTest={runBetaSelfTest} onRefresh={refreshSafety}/> : <div className="panel"><h2><JournalIcon name="safety"/>Local Safety Check</h2><p>Loading safety status…</p></div>}<PackageCTransferPanel databasePath={runtimeReadiness?.draft_namespace??''}/></>) : <>
         {backupResult&&<div role="status" aria-live="polite" className={backupResult.startsWith('Backup failed')?'warningBox':'okBox'} style={{position:'fixed',right:24,top:72,zIndex:1000,maxWidth:480,boxShadow:'0 8px 28px #0008'}}><strong>{backupResult.startsWith('Backup failed')?'Backup failed':'Backup created successfully'}</strong><p style={{overflowWrap:'anywhere'}}>{backupResult}</p><button onClick={()=>setBackupResult('')}>Dismiss</button></div>}
         {!active && runtimeReadiness && !runtimeReadiness.ready_for_live_data && <div className="warningBox"><strong>Local safety check needs attention.</strong> {runtimeReadiness.warnings[0]||'Create a verified backup before recording real-money data.'} <button onClick={()=>{if(allowDecisionReviewLeave())setShowSafety(true)}}>Review</button></div>}
         {!active && <div className="panel"><h2><JournalIcon name="session"/>Start session</h2><div className="formGrid">{orderFieldIdsWithinSection(["session.date","session.instrument","session.environment"],fieldOrder).map(id=><div key={id} style={{display:'contents'}}>{id==='session.date'?(<label>{fieldText['session.date']?.label?.trim()||'Date'} <FieldHelp id="session.date" text={fieldText['session.date']}/><input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label>):id==='session.instrument'?(<label>{fieldText['session.instrument']?.label?.trim()||'Instrument'} <FieldHelp id="session.instrument" text={fieldText['session.instrument']} value={instrument}/><select value={instrument} onChange={e=>setInstrument(e.target.value)}>{['FUTURES','STOCK','OTHER'].map(group=>{
@@ -3086,7 +3068,7 @@ function AnalyticsPanel({databasePath,selectedWeek,setSelectedWeek,reviewDraftBl
   </div></>;
 }
 
-function SafetyPanel({readiness,selfTest,selfTestBusy,onSelfTest,onRefresh,onBackup,backupBusy}:{readiness:RuntimeReadiness;selfTest:BetaSelfTestResult|null;selfTestBusy:boolean;onSelfTest:()=>Promise<void>;onRefresh:()=>Promise<void>;onBackup:()=>Promise<void>;backupBusy:boolean}){
+function SafetyPanel({readiness,selfTest,selfTestBusy,onSelfTest,onRefresh}:{readiness:RuntimeReadiness;selfTest:BetaSelfTestResult|null;selfTestBusy:boolean;onSelfTest:()=>Promise<void>;onRefresh:()=>Promise<void>}){
   const [validation,setValidation]=useState('');
   const [validating,setValidating]=useState(false);
   async function validateSelectedBackup(){
@@ -3098,7 +3080,7 @@ function SafetyPanel({readiness,selfTest,selfTestBusy,onSelfTest,onRefresh,onBac
   }
   const fmtBytes=(n:number)=>n<1024?`${n} B`:n<1024*1024?`${(n/1024).toFixed(1)} KB`:`${(n/1024/1024).toFixed(1)} MB`;
   const backupAge=readiness.latest_backup_age_hours==null?'No backup':readiness.latest_backup_age_hours<1?'< 1 hour':`${readiness.latest_backup_age_hours.toFixed(1)} h ago`;
-  return <div className="panel safetyPanel"><div className="panelTitle"><div><h2><JournalIcon name="safety"/>Local Safety Check</h2><p className="subtle">Fast health check for the personal desktop journal. It does not add trading steps.</p></div><div className="headerActions"><button onClick={onRefresh}>Refresh</button><button disabled={selfTestBusy} onClick={onSelfTest}>{selfTestBusy?'Testing…':'Run diagnostic self-test'}</button><button className="primary" onClick={onBackup} disabled={backupBusy}>{backupBusy?'Creating backup…':'Create backup'}</button></div></div>
+  return <div className="panel safetyPanel"><div className="panelTitle"><div><h2><JournalIcon name="safety"/>Local Safety Check</h2><p className="subtle">Fast health check for the personal desktop journal. It does not add trading steps.</p></div><div className="headerActions"><button onClick={onRefresh}>Refresh</button><button disabled={selfTestBusy} onClick={onSelfTest}>{selfTestBusy?'Testing…':'Run diagnostic self-test'}</button></div></div>
     <div className="summaryStrip"><span className={readiness.integrity==='ok'?'okCell':'warningCell'}><b>Database</b>{readiness.integrity==='ok'?'OK':readiness.integrity}</span><span className={readiness.foreign_key_violations===0?'okCell':'warningCell'}><b>Relations</b>{readiness.foreign_key_violations===0?'OK':`${readiness.foreign_key_violations} issue(s)`}</span><span><b><JournalIcon name="backup"/>Schema</b>v{readiness.schema_version}</span><span><b><JournalIcon name="backup"/>DB size</b>{fmtBytes(readiness.database_size_bytes)}</span><span><b><JournalIcon name="screenshot"/>Attachments</b>{readiness.attachment_file_count}</span><span className={readiness.backup_count>0?'okCell':'warningCell'}><b>Backup</b>{backupAge}</span></div>
     <div className={readiness.ready_for_live_data?'okBox':'warningBox'}>{readiness.ready_for_live_data?'Ready for local journal data.':'Not yet cleared for real-money journal data. No trading action is blocked, but fix the items below first.'}</div>
     {readiness.warnings.length>0&&<ul className="safetyWarnings">{readiness.warnings.map(w=><li key={w}>{w}</li>)}</ul>}
