@@ -4250,7 +4250,7 @@ function MiniZone({c}:{c:CurrentCandidate}){
 function groupLevelSourcesForDisplay(sources:LevelSourceType[]):[string,LevelSourceType[]][]{
   const groups:Record<string,LevelSourceType[]>={};
   const order=['Price Action & Reference Levels','Market Structure','Volume Profile & Auction','Executed Volume & Order Flow','Order Book & Liquidity','Custom & Other'];
-  const profileCodes=new Set(['VAH','VAL','POC','HOURLY_POC']);
+  const profileCodes=new Set(['VAH','VAL','POC','HOURLY_POC','HVN','LVN','VWAP','TWAP','VWAP_UPPER','VWAP_LOWER','DEVELOPING_POC','NAKED_POC']);
   for(const source of sources){
     const group=source.source_group;
     const label=group==='PRICE_AUCTION'?(profileCodes.has(source.code)?order[2]:order[0]):group==='STRUCTURE'?order[1]:group==='VOLUME'?order[3]:group==='ORDER_BOOK'||group==='HEATMAP'?order[4]:['CUSTOM','MANUAL','OTHER'].includes(group)?order[5]:group;
@@ -4263,11 +4263,20 @@ function groupLevelSourcesForDisplay(sources:LevelSourceType[]):[string,LevelSou
 
 function SourcePicker({grouped,selected,toggle,compact=false}:{grouped:[string,LevelSourceType[]][];selected:string[];toggle:(id:string)=>void;compact?:boolean}){
   const [query,setQuery]=useState('');
+  const [favoriteIds,setFavoriteIds]=useState<string[]>(()=>{try{const value:unknown=JSON.parse(localStorage.getItem('ptj.levelSourceFavorites.v1')??'[]');return Array.isArray(value)?value.filter((x):x is string=>typeof x==='string'):[];}catch{return [];}});
+  const [editFavorites,setEditFavorites]=useState(false);
+  const favorites=grouped.flatMap(([,items])=>items).filter(s=>favoriteIds.includes(s.source_type_id));
+  function toggleFavorite(id:string){
+    const next=favoriteIds.includes(id)?favoriteIds.filter(x=>x!==id):[...favoriteIds,id];
+    try{localStorage.setItem('ptj.levelSourceFavorites.v1',JSON.stringify(next));}catch{}
+    setFavoriteIds(next);
+  }
   const q=query.trim().toLowerCase();
   const chosen=grouped.flatMap(([,items])=>items).filter(s=>selected.includes(s.source_type_id));
-  const chip=(s:LevelSourceType)=><button type="button" aria-pressed={selected.includes(s.source_type_id)} className={selected.includes(s.source_type_id)?'chip selected':'chip'} key={s.source_type_id} onClick={()=>toggle(s.source_type_id)}>{s.label}</button>;
+  const chip=(s:LevelSourceType)=><button type="button" aria-pressed={selected.includes(s.source_type_id)} className={selected.includes(s.source_type_id)?'chip selected':'chip'} key={s.source_type_id} onClick={()=>editFavorites?toggleFavorite(s.source_type_id):toggle(s.source_type_id)}>{editFavorites?(favoriteIds.includes(s.source_type_id)?"★ ":"☆ "):""}{s.label}</button>;
   return <details key={compact?'compact':'expanded'} open={!compact?true:undefined}><summary><JournalIcon name="level"/>Why does this location matter? <small>Level sources, not live evidence</small> {selected.length>0&&<small>({selected.length} selected)</small>} <FieldHelp id="candidate.sources"/></summary>
     <label>Search level sources<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search name or category"/></label>
+    <div className="sourceGroup"><div className="rowActions"><strong>Favorites</strong><button type="button" onClick={()=>setEditFavorites(v=>!v)}>{editFavorites?'Done':'Edit favorites'}</button></div>{editFavorites&&<p className="subtle">Select sources below to add or remove favorites. Zone selections are unchanged.</p>}{favorites.length>0?<div className="chips">{favorites.map(chip)}</div>:<p className="subtle">No favorites yet.</p>}</div>
     {chosen.length>0&&<div className="sourceGroup"><strong>Selected sources</strong><div className="chips">{chosen.map(chip)}</div></div>}
     {grouped.map(([group,items])=>{
       const visible=items.filter(s=>!q||group.toLowerCase().includes(q)||s.label.toLowerCase().includes(q)||s.code.toLowerCase().includes(q));
