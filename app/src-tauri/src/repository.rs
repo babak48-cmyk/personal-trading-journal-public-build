@@ -1561,6 +1561,7 @@ pub struct LegEntryInput {
 }
 #[derive(Debug, Deserialize)]
 pub struct LegFillInput {
+    pub capture_id: Uuid,
     pub leg_id:String,
     pub fill:AddTradeFillInput,
 }
@@ -1668,7 +1669,23 @@ pub fn create_multi_leg_trade(conn:&mut Connection,input:MultiLegEntryInput)->Re
 }
 pub fn add_leg_fill(conn:&mut Connection,input:LegFillInput)->Result<TradeDetailDto,AppError>{
     let f=input.fill;validate_execution_quantity(f.quantity)?;validate_execution_costs(f.commission,f.fees)?;validate_order_type(&f.order_type)?;
-    let tx=conn.transaction()?;
+    let id = input.capture_id.to_string();
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let retry_matches = tx.query_row(
+        "SELECT COALESCE(l.leg_id=?2 AND l.trade_id=?3 AND f.trade_id=?3
+             AND f.action=?4 AND f.price=?5 AND f.quantity=?6
+             AND f.order_type IS ?7 AND f.commission IS ?8 AND f.fees IS ?9 AND f.note IS ?10, 0)
+         FROM execution_fills f LEFT JOIN trade_leg_fills l ON l.execution_id=f.execution_id
+         WHERE f.execution_id=?1",
+        params![id,input.leg_id,f.trade_id,f.action,f.price,f.quantity,f.order_type,f.commission,f.fees,f.note],
+        |row| row.get::<_, bool>(0),
+    ).optional()?;
+    if let Some(matches) = retry_matches {
+        if !matches {
+            return Err(AppError::Validation("Fill capture ID already used for a different fill".into()));
+        }
+        return get_trade_detail(&tx, &f.trade_id);
+    }
     let (session,direction,status):(String,String,String)=tx.query_row("SELECT session_id,direction,status FROM trades WHERE trade_id=?1",[&f.trade_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     if matches!(status.as_str(),"CLOSED"|"CANCELLED"){return Err(AppError::Validation("Trade closed".into()));}
     ensure_scoped_standard_fields(&tx,&[("fill.reason",required_text_present(f.note.as_deref()))])?;
@@ -1679,7 +1696,7 @@ pub fn add_leg_fill(conn:&mut Connection,input:LegFillInput)->Result<TradeDetail
     if leg.open_quantity<=0.0{return Err(AppError::Validation("Leg closed; use a new trade for re-entry".into()));}
     if f.action=="EXIT"&&f.quantity>leg.open_quantity{return Err(AppError::Validation("Exit exceeds leg open quantity".into()));}
     let side=match(direction.as_str(),f.action.as_str()){("LONG","ENTRY")|("SHORT","EXIT")=>"BUY",("LONG","EXIT")|("SHORT","ENTRY")=>"SELL",_=>return Err(AppError::Validation("Invalid fill action".into()))};
-    let id=Uuid::new_v4().to_string();let now=Utc::now().to_rfc3339();
+    let now=Utc::now().to_rfc3339();
     tx.execute("INSERT INTO execution_fills(execution_id,trade_id,occurred_at,action,side,price,quantity,order_type,commission,fees,source,note) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'MANUAL',?11)",params![id,f.trade_id,now,f.action,side,f.price,f.quantity,f.order_type,f.commission,f.fees,f.note])?;
     tx.execute("INSERT INTO trade_leg_fills(execution_id,trade_id,leg_id) VALUES(?1,?2,?3)",params![id,f.trade_id,input.leg_id])?;
     let legs=read_legs(&tx,&f.trade_id,&direction,point)?;let sum=leg_aggregate(&legs)?;
@@ -5084,7 +5101,9 @@ mod custom_lifecycle_completion_tests {
             }).collect(),
         }).unwrap();
         let trade_id = trade.metrics.trade_id;
-        add_leg_fill(&mut db, LegFillInput {
+        let capture_id = Uuid::new_v4();
+        let exit = || LegFillInput {
+            capture_id,
             leg_id: trade.legs[0].leg_id.clone(),
             fill: AddTradeFillInput {
                 trade_id: trade_id.clone(),
@@ -5096,7 +5115,13 @@ mod custom_lifecycle_completion_tests {
                 fees: Some(0.0),
                 note: None,
             },
-        }).unwrap();
+        };
+        add_leg_fill(&mut db, exit()).unwrap();
+        add_leg_fill(&mut db, exit()).unwrap();
+        let mut different_exit = exit();
+        different_exit.fill.price = 111.0;
+        assert!(add_leg_fill(&mut db, different_exit).is_err());
+        assert_eq!(count(&db, "SELECT count(*) FROM execution_fills"), 4);
         let stop = || MoveStopInput {
             trade_id: trade_id.clone(),
             stop_price: 100.0,
