@@ -151,8 +151,9 @@ pub struct EvidenceObservationDto {
     pub note: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct CandidateSourceInput {
+    pub level_origin: Option<String>,
     pub source_type_id: String,
     pub is_primary: Option<bool>,
     pub source_price: Option<f64>,
@@ -216,6 +217,7 @@ pub struct CandidateCurrentDto {
     pub current_status: String,
     pub sources: Vec<String>,
     pub source_type_ids: Vec<String>,
+    pub source_details: Vec<CandidateSourceInput>,
     pub setup_version_id: Option<String>,
 }
 
@@ -789,7 +791,7 @@ pub fn confirm_initial_plan(conn: &mut Connection, input: ConfirmInitialPlanInpu
         tx.execute("INSERT INTO candidate_status_events(status_event_id,candidate_id,occurred_at,status,provenance) VALUES(?1,?2,?3,'PLANNED','NATIVE')",params![seid,candidate_id,now])?;
         for s in &c.sources {
             let csid=Uuid::new_v4().to_string();
-            tx.execute("INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE')",params![csid,candidate_id,crid,s.source_type_id,s.source_price,s.note,if s.is_primary.unwrap_or(false){1}else{0}])?;
+            tx.execute("INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance,level_origin) VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE',?8)",params![csid,candidate_id,crid,s.source_type_id,s.source_price,s.note,if s.is_primary.unwrap_or(false){1}else{0},s.level_origin])?;
         }
         ids.push(candidate_id);
     }
@@ -806,20 +808,21 @@ pub fn get_current_plan(conn: &Connection, session_id: &str) -> Result<CurrentPl
     let mut candidates=Vec::new();
     for (id,label,intent,trend,pm,pf,pt,rp,current_revision_id,required_json,invalidation_json,notes,setup_version_id) in base {
         let status:String=conn.query_row("SELECT status FROM candidate_status_events WHERE candidate_id=?1 ORDER BY occurred_at DESC,rowid DESC LIMIT 1",[&id],|r|r.get(0)).optional()?.unwrap_or_else(||"PLANNED".into());
-        let mut sstmt=conn.prepare("SELECT cs.candidate_source_id,cs.source_type_id FROM candidate_sources cs WHERE cs.candidate_id=?1 AND cs.candidate_revision_id=?2 ORDER BY cs.is_primary DESC,cs.rowid")?;
-        let source_rows=sstmt.query_map(params![&id,&current_revision_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<Result<Vec<_>,_>>()?;
-        let mut source_type_ids=Vec::new();let mut sources=Vec::new();
-        for (source_id,original_type) in source_rows {
+        let mut sstmt=conn.prepare("SELECT cs.candidate_source_id,cs.source_type_id,cs.level_origin,cs.source_price,cs.note,cs.is_primary FROM candidate_sources cs WHERE cs.candidate_id=?1 AND cs.candidate_revision_id=?2 ORDER BY cs.is_primary DESC,cs.rowid")?;
+        let source_rows=sstmt.query_map(params![&id,&current_revision_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<f64>>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,i64>(5)?)))?.collect::<Result<Vec<_>,_>>()?;
+        let mut source_type_ids=Vec::new();let mut sources=Vec::new();let mut source_details=Vec::new();
+        for (source_id,original_type,level_origin,source_price,note,is_primary) in source_rows {
             let (effective,revision,_)=crate::source_type_corrections::effective_type(conn,&source_id,&original_type)?;
             let label:String=conn.query_row(
               "SELECT label FROM level_source_types WHERE source_type_id=?1",
               [&effective],|r|r.get(0))?;
+            source_details.push(CandidateSourceInput{source_type_id:effective.clone(),level_origin,source_price,note,is_primary:Some(is_primary!=0)});
             source_type_ids.push(effective);
             sources.push(if revision>0{format!("{label} [corrected historical entry]")}else{label});
         }
         let required_conditions=required_json.as_deref().and_then(|x|serde_json::from_str(x).ok()).unwrap_or_default();
         let invalidation_conditions=invalidation_json.as_deref().and_then(|x|serde_json::from_str(x).ok()).unwrap_or_default();
-        candidates.push(CandidateCurrentDto{candidate_id:id,label,directional_intent:intent,trend_relationship:trend,price_mode:pm,price_from:pf,price_to:pt,reference_price:rp,required_conditions,invalidation_conditions,notes,current_status:status,sources,source_type_ids,setup_version_id});
+        candidates.push(CandidateCurrentDto{candidate_id:id,label,directional_intent:intent,trend_relationship:trend,price_mode:pm,price_from:pf,price_to:pt,reference_price:rp,required_conditions,invalidation_conditions,notes,current_status:status,sources,source_type_ids,source_details,setup_version_id});
     }
     Ok(CurrentPlanDto{session_id:session_id.to_string(),revision_id,revision_number:rev_num,created_at,initial_bias:bias,market_posture:posture,main_scenario,alternative_scenario,candidates})
 }
@@ -844,7 +847,7 @@ pub fn add_live_candidate(conn: &mut Connection, input: AddLiveCandidateInput) -
     tx.execute("INSERT INTO candidate_revisions(candidate_revision_id,candidate_id,revision_number,created_at,directional_intent,trend_relationship,price_mode,price_from,price_to,reference_price,required_conditions_json,invalidation_conditions_json,notes,change_type,change_reason,provenance) VALUES(?1,?2,1,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'CREATE',?13,'NATIVE')",
         params![crid,candidate_id,now,c.directional_intent,c.trend_relationship,c.price_mode,c.price_from,c.price_to,c.reference_price,serde_json::to_string(&c.required_conditions)?,serde_json::to_string(&c.invalidation_conditions)?,c.notes,input.why_changed])?;
     tx.execute("INSERT INTO candidate_status_events(status_event_id,candidate_id,occurred_at,status,reason,provenance) VALUES(?1,?2,?3,'PLANNED','Added during active session','NATIVE')",params![seid,candidate_id,now])?;
-    for source in &c.sources { let csid=Uuid::new_v4().to_string(); tx.execute("INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE')",params![csid,candidate_id,crid,source.source_type_id,source.source_price,source.note,if source.is_primary.unwrap_or(false){1}else{0}])?; }
+    for source in &c.sources { let csid=Uuid::new_v4().to_string(); tx.execute("INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance,level_origin) VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE',?8)",params![csid,candidate_id,crid,source.source_type_id,source.source_price,source.note,if source.is_primary.unwrap_or(false){1}else{0},source.level_origin])?; }
     tx.execute("UPDATE sessions SET updated_at=?1 WHERE session_id=?2",params![now,input.session_id])?;
     tx.commit()?;
     Ok(AddLiveCandidateResult{plan_revision_id,candidate_id})
@@ -926,7 +929,7 @@ pub fn create_plan_revision(conn: &mut Connection, input: CreatePlanRevisionInpu
 
 pub fn revise_candidate(conn: &mut Connection, input: ReviseCandidateInput) -> Result<String, AppError> {
     if input.change_reason.trim().is_empty() { return Err(AppError::Validation("candidate revision requires a reason".into())); }
-    let candidate_stub=CandidateDraftInput{label:None,directional_intent:input.directional_intent.clone(),trend_relationship:input.trend_relationship.clone(),price_mode:input.price_mode.clone(),price_from:input.price_from,price_to:input.price_to,reference_price:input.reference_price,identified_when:"DURING_SESSION".into(),required_conditions:input.required_conditions.clone(),invalidation_conditions:input.invalidation_conditions.clone(),notes:input.notes.clone(),sources:input.sources.iter().map(|s|CandidateSourceInput{source_type_id:s.source_type_id.clone(),is_primary:s.is_primary,source_price:s.source_price,note:s.note.clone()}).collect()};
+    let candidate_stub=CandidateDraftInput{label:None,directional_intent:input.directional_intent.clone(),trend_relationship:input.trend_relationship.clone(),price_mode:input.price_mode.clone(),price_from:input.price_from,price_to:input.price_to,reference_price:input.reference_price,identified_when:"DURING_SESSION".into(),required_conditions:input.required_conditions.clone(),invalidation_conditions:input.invalidation_conditions.clone(),notes:input.notes.clone(),sources:input.sources.iter().map(|s|CandidateSourceInput{level_origin:s.level_origin.clone(),source_type_id:s.source_type_id.clone(),is_primary:s.is_primary,source_price:s.source_price,note:s.note.clone()}).collect()};
     validate_candidate(&candidate_stub)?;
     let tx=conn.transaction()?;
     let session_status:String=tx.query_row("SELECT s.status FROM candidates c JOIN sessions s ON s.session_id=c.session_id WHERE c.candidate_id=?1",[&input.candidate_id],|r|r.get(0))?;
@@ -935,7 +938,7 @@ pub fn revise_candidate(conn: &mut Connection, input: ReviseCandidateInput) -> R
     let id=Uuid::new_v4().to_string(); let now=Utc::now().to_rfc3339();
     tx.execute("INSERT INTO candidate_revisions(candidate_revision_id,candidate_id,revision_number,created_at,previous_revision_id,directional_intent,trend_relationship,price_mode,price_from,price_to,reference_price,required_conditions_json,invalidation_conditions_json,notes,change_type,change_reason,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,'NATIVE')",
         params![id,input.candidate_id,prev_num+1,now,prev_id,input.directional_intent,input.trend_relationship,input.price_mode,input.price_from,input.price_to,input.reference_price,serde_json::to_string(&input.required_conditions)?,serde_json::to_string(&input.invalidation_conditions)?,input.notes,input.change_type,input.change_reason])?;
-    for source in &input.sources { let csid=Uuid::new_v4().to_string(); tx.execute("INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE')",params![csid,input.candidate_id,id,source.source_type_id,source.source_price,source.note,if source.is_primary.unwrap_or(false){1}else{0}])?; }
+    for source in &input.sources { let csid=Uuid::new_v4().to_string(); tx.execute("INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance,level_origin) VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE',?8)",params![csid,input.candidate_id,id,source.source_type_id,source.source_price,source.note,if source.is_primary.unwrap_or(false){1}else{0},source.level_origin])?; }
     tx.commit()?; Ok(id)
 }
 
