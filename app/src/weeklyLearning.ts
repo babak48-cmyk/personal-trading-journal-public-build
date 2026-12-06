@@ -228,6 +228,21 @@ export function weeklyLevelSourceBreakdown(rows:readonly JournalTradeRow[],weekS
   return weeklyLevelSourceBreakdownWithMembership(rows,weekStart).map(({identityKey,eligibleTradeIds,...group})=>group);
 }
 
+/** Distinct source and origin pairs, with membership deduplicated per trade. */
+export function weeklyLevelOriginBreakdown(rows:readonly JournalTradeRow[],weekStart:string):WeeklyTradeBreakdown[]{
+  return historicalGroupBreakdown(rows,weekStart,row=>{
+    if(row.level_source_snapshot_missing)return [{key:'missing-snapshot',label:'Decision-time provenance unknown'}];
+    if(row.level_source_refs!==undefined){
+      if(!row.level_source_refs.length)return [{key:'no-source',label:'No source recorded at decision'}];
+      return row.level_source_refs.map(ref=>{
+        const origin=ref.level_origin?.trim()||null;
+        return {key:JSON.stringify([ref.source_type_id,origin]),label:ref.label+' · '+(origin??'Origin unknown')};
+      });
+    }
+    return row.level_sources.length?row.level_sources.map(label=>({key:JSON.stringify([label,null]),label:label+' · Origin unknown'})):[{key:'legacy-unknown',label:'Historical origin unavailable'}];
+  }).map(({identityKey,eligibleTradeIds,...group})=>group);
+}
+
 /** Presence, absence, role and clock are independent saved facts. A later
  * observation is never interpreted as contemporaneous entry confirmation. */
 function weeklyObservedEvidenceBreakdownWithMembership(rows:readonly JournalTradeRow[],weekStart:string):HistoricalAnalyticsGroup[]{

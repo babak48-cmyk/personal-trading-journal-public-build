@@ -2351,19 +2351,19 @@ pub struct MistakeSummaryDto {
     pub count: i64,
 }
 
-fn trade_level_sources(conn:&Connection, decision_candidate_revision_id:&Option<String>)->Result<Vec<(String,String)>,AppError>{
+fn trade_level_sources(conn:&Connection, decision_candidate_revision_id:&Option<String>)->Result<Vec<(String,String,Option<String>)>,AppError>{
     // Anti-hindsight: a trade's Level Sources belong to the candidate revision
     // captured WITH THE DECISION, never the candidate's latest revision.
     // A legacy decision without a revision snapshot stays UNKNOWN (no attribution)
     // rather than acquiring sources added after the trade.
     let Some(revision_id)=decision_candidate_revision_id else{return Ok(Vec::new())};
-    let mut stmt=conn.prepare("SELECT candidate_source_id,source_type_id FROM candidate_sources WHERE candidate_revision_id=?1 ORDER BY is_primary DESC,rowid")?;
-    let originals=stmt.query_map([revision_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<Result<Vec<_>,_>>()?;
+    let mut stmt=conn.prepare("SELECT candidate_source_id,source_type_id,level_origin FROM candidate_sources WHERE candidate_revision_id=?1 ORDER BY is_primary DESC,rowid")?;
+    let originals=stmt.query_map([revision_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?)))?.collect::<Result<Vec<_>,_>>()?;
     let mut rows=Vec::new();
-    for (source_id,original_id) in originals{
+    for (source_id,original_id,level_origin) in originals{
         let (effective,revision,_)=crate::source_type_corrections::effective_type(conn,&source_id,&original_id)?;
         let label:String=conn.query_row("SELECT label FROM level_source_types WHERE source_type_id=?1",[&effective],|r|r.get(0))?;
-        rows.push((effective,if revision>0{format!("{label} [corrected historical entry]")}else{label}));
+        rows.push((effective,if revision>0{format!("{label} [corrected historical entry]")}else{label},level_origin));
     }
     Ok(rows)
 }
@@ -2372,6 +2372,7 @@ fn trade_level_sources(conn:&Connection, decision_candidate_revision_id:&Option<
 pub struct JournalLevelSourceRef {
     pub source_type_id:String,
     pub label:String,
+    pub level_origin:Option<String>,
 }
 #[derive(Debug, Serialize, Clone)]
 pub struct JournalEvidenceRef {
@@ -2626,7 +2627,7 @@ fn populate_decision_history(conn:&Connection,case:&mut DecisionReasonCaseRef)->
             price_mode:r.get(2)?,price_from:r.get(3)?,price_to:r.get(4)?,reference_price:r.get(5)?,notes:r.get(6)?,level_sources:vec![]})).optional()?;
         if let Some(ref mut zone)=case.historical_zone{
             zone.level_sources=trade_level_sources(conn,&case.based_on_candidate_revision_id)?.into_iter()
-                .map(|(source_type_id,label)|JournalLevelSourceRef{source_type_id,label}).collect();
+                .map(|(source_type_id,label,level_origin)|JournalLevelSourceRef{source_type_id,label,level_origin}).collect();
         }
     }
     if let Some(ref candidate)=case.candidate_id{
@@ -2882,7 +2883,7 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
         let rule_status=match rule_flag {1=>"VIOLATED",0=>"FOLLOWED",_=>"UNCHECKED"}.to_string();
         if let Some(v)=&filter.rule_status {if rule_status.as_str() != v.as_str() {continue;}}
         let sources=trade_level_sources(conn,&decision_candidate_revision_id)?;
-        if let Some(v)=&filter.level_source_type_id {if !sources.iter().any(|(id,_)|id==v){continue;}}
+        if let Some(v)=&filter.level_source_type_id {if !sources.iter().any(|(id,_,_)|id==v){continue;}}
         if let Some(v)=filter.evidence_type_id.as_ref().filter(|_|filter.evidence_presence.is_none()) {
             let at_decision=matches!(filter.evidence_timing.as_deref(),Some("AT_DECISION"));
             if !trade_has_evidence(conn,&trade_id,&candidate_id,v,decision_at.as_deref(),at_decision)?{continue;}
@@ -2953,8 +2954,8 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
             trade_id,session_id,session_date,
             decision_occurred_at:decision_at,final_exit_utc,session_timezone_id,
             instrument_symbol:instrument,direction,status,candidate_label,decision_quality,execution_quality,management_quality,trade_review_status,rule_status,
-            level_sources:sources.iter().map(|(_,label)|label.clone()).collect(),
-            level_source_refs:sources.into_iter().map(|(source_type_id,label)|JournalLevelSourceRef{source_type_id,label}).collect(),
+            level_sources:sources.iter().map(|(_,label,_)|label.clone()).collect(),
+            level_source_refs:sources.into_iter().map(|(source_type_id,label,level_origin)|JournalLevelSourceRef{source_type_id,label,level_origin}).collect(),
             evidence_refs,
             level_source_snapshot_missing:candidate_id.is_some()&&decision_candidate_revision_id.is_none(),
             mistakes:mistake_refs.iter().map(|m|m.label.clone()).collect(),
@@ -4490,18 +4491,18 @@ mod journal_level_provenance_snapshot_tests {
             CREATE TABLE level_source_types(source_type_id TEXT PRIMARY KEY,label TEXT);
             CREATE TABLE candidate_sources(
                 candidate_source_id TEXT PRIMARY KEY,
-                candidate_revision_id TEXT NOT NULL,source_type_id TEXT NOT NULL,is_primary INTEGER NOT NULL
+                candidate_revision_id TEXT NOT NULL,source_type_id TEXT NOT NULL,is_primary INTEGER NOT NULL,level_origin TEXT
             );
             INSERT INTO level_source_types VALUES
                 ('prior-high','Prior high'),('later-vwap','VWAP added later');
             INSERT INTO candidate_sources VALUES
-                ('original-candidate-source','revision-at-decision','prior-high',1),
-                ('later-candidate-source','revision-added-later','later-vwap',1);
+                ('original-candidate-source','revision-at-decision','prior-high',1,'Prior Day'),
+                ('later-candidate-source','revision-added-later','later-vwap',1,'Current Session');
         ").unwrap();
 
         let frozen=trade_level_sources(&conn,&Some("revision-at-decision".to_string())).unwrap();
-        assert_eq!(frozen,vec![("prior-high".to_string(),"Prior high".to_string())]);
-        assert!(!frozen.iter().any(|(id,_)|id=="later-vwap"));
+        assert_eq!(frozen,vec![("prior-high".to_string(),"Prior high".to_string(),Some("Prior Day".to_string()))]);
+        assert!(!frozen.iter().any(|(id,_,_)|id=="later-vwap"));
 
         let newer=trade_level_sources(&conn,&Some("revision-added-later".to_string())).unwrap();
         assert_eq!(newer[0].0,"later-vwap");

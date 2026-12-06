@@ -55,7 +55,7 @@ import {isCustomFieldPresented,safeVisibleCustomFields,effectiveCustomPresentati
 import { missingRequiredCustomValues, isUsableCustomSelection, isUsableCustomTypedValue } from './customFieldRequired';
 import {WeeklyActionWorkspace} from './WeeklyActionWorkspace';
 import {DemoDataTransferPanel} from './DemoDataTransferPanel';
-import {journalWeeks,journalWeekStart,weeklyLearningSnapshot,weeklyLearningText,weeklyTradeBreakdown,weeklySessionBreakdown,weeklyWeekdayBreakdown,weeklyDecisionHourBreakdown,weeklyLevelSourceBreakdown,weeklyDecisionAwareAction,weeklySetupVersionBreakdown,weeklyDefinedContextBreakdown,weeklyThreePartReview,weeklyProcessQualityGroups,weeklyProcessQualityText,weeklyAtEntrySetupComparison,weeklyObservedEvidenceBreakdown,weeklyTradeReadiness,weeklyMoneyBreakdown,weeklyMoneyText,weeklyTradeNumberBreakdown,weeklyMistakeOutcomes,weeklyMistakeOutcomeText,weeklyBadDecisionWins,weeklyDecisionOutcomeGroups,weeklyDecisionOutcomeText,weeklyMistakeChartMetrics,weeklyTradeNumberChartMetrics,weeklyContextChartMetrics,weeklyProvenanceChartMetrics,realizedRChartSequence,realizedRPointContributors,realizedRDistribution,mistakeTrendSeries,dayHourHeatmapMetrics,type WeeklyInteractiveMetric} from './weeklyLearning';
+import {journalWeeks,journalWeekStart,weeklyLearningSnapshot,weeklyLearningText,weeklyTradeBreakdown,weeklySessionBreakdown,weeklyWeekdayBreakdown,weeklyDecisionHourBreakdown,weeklyLevelSourceBreakdown,weeklyLevelOriginBreakdown,weeklyDecisionAwareAction,weeklySetupVersionBreakdown,weeklyDefinedContextBreakdown,weeklyThreePartReview,weeklyProcessQualityGroups,weeklyProcessQualityText,weeklyAtEntrySetupComparison,weeklyObservedEvidenceBreakdown,weeklyTradeReadiness,weeklyMoneyBreakdown,weeklyMoneyText,weeklyTradeNumberBreakdown,weeklyMistakeOutcomes,weeklyMistakeOutcomeText,weeklyBadDecisionWins,weeklyDecisionOutcomeGroups,weeklyDecisionOutcomeText,weeklyMistakeChartMetrics,weeklyTradeNumberChartMetrics,weeklyContextChartMetrics,weeklyProvenanceChartMetrics,realizedRChartSequence,realizedRPointContributors,realizedRDistribution,mistakeTrendSeries,dayHourHeatmapMetrics,type WeeklyInteractiveMetric} from './weeklyLearning';
 import {analyticsInstrumentOptions} from './analyticsInstrumentOptions';
 import {readOnlyCustomRow, orderedReadOnlyCustomRows, type ReadOnlyCustomRow} from './customFieldReadOnly';
 import { fieldConnectionReport, fieldConnectionSummary, requiredPresentationIssues, isEditableRequirementControl, type InventoryStage } from './fieldInventory';
@@ -2830,6 +2830,7 @@ function AnalyticsPanel({databasePath,selectedWeek,setSelectedWeek,reviewDraftBl
   const weekdayBreakdown=activeWeek?weeklyWeekdayBreakdown(rows,activeWeek):[];
   const decisionHourBreakdown=activeWeek?weeklyDecisionHourBreakdown(rows,activeWeek):[];
   const levelSourceBreakdown=activeWeek?weeklyLevelSourceBreakdown(rows,activeWeek):[];
+  const levelOriginBreakdown=activeWeek?weeklyLevelOriginBreakdown(rows,activeWeek):[];
   const observedEvidenceBreakdown=activeWeek?weeklyObservedEvidenceBreakdown(rows,activeWeek):[];
   const setupVersionBreakdown=activeWeek?weeklySetupVersionBreakdown(rows,activeWeek):[];
   const definedContextBreakdown=activeWeek?weeklyDefinedContextBreakdown(rows,activeWeek):[];
@@ -2990,6 +2991,10 @@ function AnalyticsPanel({databasePath,selectedWeek,setSelectedWeek,reviewDraftBl
             <span>R eligible {group.eligibleRCount}/{group.closedCount} · {group.netR==null?'Net R unknown':group.netR.toFixed(2)+'R'}</span>
             <small>{group.ruleViolationCount} recorded violation(s) · overlapping source groups</small>
           </div>)}</div>}
+        </details>
+        <details className="guidedMore"><summary><JournalIcon name="level"/>Decision-time Level Origin breakdown</summary>
+          <p className="subtle">Source and origin at the recorded decision revision. One trade can appear in several groups; never sum overlapping groups. Missing origin remains unknown.</p>
+          {levelOriginBreakdown.length===0?<p className="subtle">No recorded origin groups for this week.</p>:<div className="weeklyBreakdown">{levelOriginBreakdown.map(group=><div className="weeklyBreakdownRow" key={group.label}><strong>{group.label}</strong><span>{group.tradeCount} linked trade(s) · {group.closedCount} closed</span><span>R eligible {group.eligibleRCount}/{group.closedCount} · {group.netR==null?'Net R unknown':group.netR.toFixed(2)+'R'}</span></div>)}</div>}
         </details>
         <section className="analyticsChart" aria-label="Interactive decision quality and outcome chart">
           <h3>Decision quality × financial outcome</h3>
