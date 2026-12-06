@@ -38,7 +38,7 @@ export type UpdateLevelSourceInput = { source_type_id:string; label:string; sour
 export type EvidenceType = { evidence_type_id:string; code:string; label:string; family:string; research_status:string; active?:boolean };
 export type EvidenceObservationInput = { present?:boolean; session_id:string; candidate_id?:string|null; evidence_type_id:string; role:'LEVEL_SOURCE'|'SETUP_SUPPORT'|'ENTRY_CONFIRMATION'|'CONTRADICTING_EVIDENCE'|'INVALIDATION'|'MANAGEMENT_SIGNAL'|'EXIT_SIGNAL'|'GENERAL_OBSERVATION'; direction?:'BUY'|'SELL'|'NEUTRAL'|null; price?:number|null; numeric_value?:number|null; strength?:number|null; note?:string|null };
 export type EvidenceObservation = { trade_id?:string|null; present?:boolean; evidence_id:string; occurred_at:string; candidate_id?:string|null; evidence_type_id:string; evidence_label:string; role:string; direction?:string|null; price?:number|null; numeric_value?:number|null; strength?:number|null; note?:string|null };
-export type CandidateSourceInput = { level_origin?:string|null; source_type_id: string; is_primary?: boolean; source_price?: number|null; note?: string|null };
+export type CandidateSourceInput = {zone_source?:{label:string;group:string}|null;source_label?:string|null; level_origin?:string|null; source_type_id: string; is_primary?: boolean; source_price?: number|null; note?: string|null };
 export type CandidateDraftInput = {
   label?: string|null; directional_intent: 'LONG'|'SHORT'|'CONDITIONAL'|'WATCH'|'UNKNOWN';
   trend_relationship?: 'WITH_TREND'|'COUNTERTREND'|'CONTINUATION_AFTER_CORRECTION'|'REVERSAL'|'NA'|'UNCLEAR'|null;

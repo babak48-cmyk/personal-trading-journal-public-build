@@ -152,7 +152,15 @@ pub struct EvidenceObservationDto {
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct ZoneSourceDraft {
+    pub label: String,
+    pub group: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct CandidateSourceInput {
+    pub zone_source: Option<ZoneSourceDraft>,
+    pub source_label: Option<String>,
     pub level_origin: Option<String>,
     pub source_type_id: String,
     pub is_primary: Option<bool>,
@@ -599,9 +607,9 @@ fn level_source_storage_group(group: &str) -> (&str, Option<&str>) {
 fn query_level_sources(conn: &Connection, active_only: bool) -> Result<Vec<LevelSourceTypeDto>, AppError> {
     let workspace_id = ensure_default_workspace(conn)?;
     let sql = if active_only {
-        "SELECT source_type_id,code,label,COALESCE(manager_group,source_group),active,user_defined,description,display_order FROM level_source_types WHERE workspace_id=?1 AND active=1 ORDER BY display_order,label"
+        "SELECT source_type_id,code,label,COALESCE(manager_group,source_group),active,user_defined,description,display_order FROM level_source_types WHERE workspace_id=?1 AND active=1 AND source_type_id NOT IN (SELECT source_type_id FROM zone_source_scopes) ORDER BY display_order,label"
     } else {
-        "SELECT source_type_id,code,label,COALESCE(manager_group,source_group),active,user_defined,description,display_order FROM level_source_types WHERE workspace_id=?1 ORDER BY display_order,label"
+        "SELECT source_type_id,code,label,COALESCE(manager_group,source_group),active,user_defined,description,display_order FROM level_source_types WHERE workspace_id=?1 AND source_type_id NOT IN (SELECT source_type_id FROM zone_source_scopes) ORDER BY display_order,label"
     };
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([workspace_id], |r| Ok(LevelSourceTypeDto{
@@ -633,6 +641,14 @@ pub fn create_level_source(conn: &Connection, input: CreateLevelSourceInput) -> 
         return Err(AppError::Validation("new sources should use a trading category or Custom".into()));
     }
     let workspace_id = ensure_default_workspace(conn)?;
+    let duplicate: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM level_source_types WHERE workspace_id=?1 AND lower(trim(label))=lower(?2)
+           AND source_type_id NOT IN (SELECT source_type_id FROM zone_source_scopes))",
+        params![workspace_id,label], |row| row.get(0),
+    )?;
+    if duplicate {
+        return Err(AppError::Validation("A library source already uses this name, including inactive sources".into()));
+    }
     let id = format!("source-user-{}", Uuid::new_v4());
     let code = format!("CUSTOM_{}", Uuid::new_v4().simple());
     let next_order: i64 = conn.query_row(
@@ -653,7 +669,7 @@ pub fn update_level_source(conn: &Connection, input: UpdateLevelSourceInput) -> 
     if label.is_empty() { return Err(AppError::Validation("level source name is required".into())); }
     validate_level_source_group(&input.source_group)?;
     let (code,): (String,) = conn.query_row(
-        "SELECT code FROM level_source_types WHERE source_type_id=?1",
+        "SELECT code FROM level_source_types WHERE source_type_id=?1 AND source_type_id NOT IN (SELECT source_type_id FROM zone_source_scopes)",
         [&input.source_type_id], |r| Ok((r.get(0)?,))
     ).map_err(|_| AppError::Validation("level source does not exist".into()))?;
     if matches!(code.as_str(), "MANUAL"|"OTHER") && !input.active {
@@ -675,7 +691,7 @@ pub fn reorder_level_sources(conn: &mut Connection, input: ReorderLevelSourcesIn
     if input.source_type_ids.is_empty() { return query_level_sources(conn, false); }
     let workspace_id = ensure_default_workspace(conn)?;
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM level_source_types WHERE workspace_id=?1",
+        "SELECT COUNT(*) FROM level_source_types WHERE workspace_id=?1 AND source_type_id NOT IN (SELECT source_type_id FROM zone_source_scopes)",
         [&workspace_id], |r| r.get(0)
     )?;
     if count as usize != input.source_type_ids.len() {
@@ -684,7 +700,7 @@ pub fn reorder_level_sources(conn: &mut Connection, input: ReorderLevelSourcesIn
     let tx = conn.transaction()?;
     for (index,id) in input.source_type_ids.iter().enumerate() {
         let changed = tx.execute(
-            "UPDATE level_source_types SET display_order=?1 WHERE workspace_id=?2 AND source_type_id=?3",
+            "UPDATE level_source_types SET display_order=?1 WHERE workspace_id=?2 AND source_type_id=?3 AND source_type_id NOT IN (SELECT source_type_id FROM zone_source_scopes)",
             params![(index as i64)+1,workspace_id,id],
         )?;
         if changed != 1 {
@@ -752,6 +768,58 @@ fn validate_candidate(c: &CandidateDraftInput) -> Result<(), AppError> {
     Ok(())
 }
 
+fn save_candidate_sources(
+    conn: &Connection, candidate_id: &str, revision_id: &str, sources: &[CandidateSourceInput],
+) -> Result<(), AppError> {
+    use std::collections::HashMap;
+    let mut created = HashMap::<&str, String>::new();
+    for source in sources {
+        let mut source_id = source.source_type_id.as_str();
+        if let Some(draft) = source.zone_source.as_ref() {
+            if !created.contains_key(source_id) {
+                let label = draft.label.trim();
+                if label.is_empty() || label.chars().count()>120 {
+                    return Err(AppError::Validation("Zone-only source name must be 1–120 characters".into()));
+                }
+                validate_level_source_group(&draft.group)?;
+                let workspace_id: String = conn.query_row(
+                    "SELECT s.workspace_id FROM candidates c JOIN sessions s ON s.session_id=c.session_id WHERE c.candidate_id=?1",
+                    [candidate_id], |row|row.get(0),
+                )?;
+                let normalized = label.to_lowercase();
+                let duplicate: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM level_source_types t LEFT JOIN zone_source_scopes z USING(source_type_id)
+                      WHERE t.workspace_id=?1 AND ((z.candidate_id IS NULL AND lower(trim(t.label))=lower(?2))
+                        OR (z.candidate_id=?3 AND z.normalized_label=?4)))",
+                    params![workspace_id,label,candidate_id,normalized], |row|row.get(0),
+                )?;
+                if duplicate {
+                    return Err(AppError::Validation("A library or Zone-only source already uses this name".into()));
+                }
+                let id = format!("source-zone-{}",Uuid::new_v4());
+                let (group, manager_group)=level_source_storage_group(&draft.group);
+                conn.execute(
+                    "INSERT INTO level_source_types(source_type_id,workspace_id,code,label,source_group,manager_group,active,user_defined)
+                     VALUES(?1,?2,?1,?3,?4,?5,0,1)", params![id,workspace_id,label,group,manager_group],
+                )?;
+                conn.execute(
+                    "INSERT INTO zone_source_scopes(source_type_id,candidate_id,normalized_label) VALUES(?1,?2,?3)",
+                    params![id,candidate_id,normalized],
+                )?;
+                created.insert(source_id,id);
+            }
+            source_id = created.get(source_id).ok_or_else(||AppError::Validation("Zone-only source could not be registered".into()))?;
+        }
+        conn.execute(
+            "INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance,level_origin)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE',?8)",
+            params![Uuid::new_v4().to_string(),candidate_id,revision_id,source_id,source.source_price,source.note,
+                i64::from(source.is_primary.unwrap_or(false)),source.level_origin],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn confirm_initial_plan(conn: &mut Connection, input: ConfirmInitialPlanInput) -> Result<ConfirmPlanResult, AppError> {
     if !matches!(input.initial_bias.as_str(), "LONG"|"SHORT"|"NEUTRAL"|"MIXED"|"UNKNOWN") { return Err(AppError::Validation("invalid bias".into())); }
     if input.candidates.is_empty() { return Err(AppError::Validation("initial plan requires at least one candidate zone".into())); }
@@ -789,10 +857,7 @@ pub fn confirm_initial_plan(conn: &mut Connection, input: ConfirmInitialPlanInpu
         tx.execute("INSERT INTO candidate_revisions(candidate_revision_id,candidate_id,revision_number,created_at,directional_intent,trend_relationship,price_mode,price_from,price_to,reference_price,required_conditions_json,invalidation_conditions_json,notes,change_type,provenance) VALUES(?1,?2,1,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'CREATE','NATIVE')",
             params![crid,candidate_id,now,c.directional_intent,c.trend_relationship,c.price_mode,c.price_from,c.price_to,c.reference_price,serde_json::to_string(&c.required_conditions)?,serde_json::to_string(&c.invalidation_conditions)?,c.notes])?;
         tx.execute("INSERT INTO candidate_status_events(status_event_id,candidate_id,occurred_at,status,provenance) VALUES(?1,?2,?3,'PLANNED','NATIVE')",params![seid,candidate_id,now])?;
-        for s in &c.sources {
-            let csid=Uuid::new_v4().to_string();
-            tx.execute("INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance,level_origin) VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE',?8)",params![csid,candidate_id,crid,s.source_type_id,s.source_price,s.note,if s.is_primary.unwrap_or(false){1}else{0},s.level_origin])?;
-        }
+        save_candidate_sources(&tx,&candidate_id,&crid,&c.sources)?;
         ids.push(candidate_id);
     }
     tx.commit()?;
@@ -816,7 +881,7 @@ pub fn get_current_plan(conn: &Connection, session_id: &str) -> Result<CurrentPl
             let label:String=conn.query_row(
               "SELECT label FROM level_source_types WHERE source_type_id=?1",
               [&effective],|r|r.get(0))?;
-            source_details.push(CandidateSourceInput{source_type_id:effective.clone(),level_origin,source_price,note,is_primary:Some(is_primary!=0)});
+            source_details.push(CandidateSourceInput{zone_source:None,source_label:Some(label.clone()),source_type_id:effective.clone(),level_origin,source_price,note,is_primary:Some(is_primary!=0)});
             source_type_ids.push(effective);
             sources.push(if revision>0{format!("{label} [corrected historical entry]")}else{label});
         }
@@ -847,7 +912,7 @@ pub fn add_live_candidate(conn: &mut Connection, input: AddLiveCandidateInput) -
     tx.execute("INSERT INTO candidate_revisions(candidate_revision_id,candidate_id,revision_number,created_at,directional_intent,trend_relationship,price_mode,price_from,price_to,reference_price,required_conditions_json,invalidation_conditions_json,notes,change_type,change_reason,provenance) VALUES(?1,?2,1,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'CREATE',?13,'NATIVE')",
         params![crid,candidate_id,now,c.directional_intent,c.trend_relationship,c.price_mode,c.price_from,c.price_to,c.reference_price,serde_json::to_string(&c.required_conditions)?,serde_json::to_string(&c.invalidation_conditions)?,c.notes,input.why_changed])?;
     tx.execute("INSERT INTO candidate_status_events(status_event_id,candidate_id,occurred_at,status,reason,provenance) VALUES(?1,?2,?3,'PLANNED','Added during active session','NATIVE')",params![seid,candidate_id,now])?;
-    for source in &c.sources { let csid=Uuid::new_v4().to_string(); tx.execute("INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance,level_origin) VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE',?8)",params![csid,candidate_id,crid,source.source_type_id,source.source_price,source.note,if source.is_primary.unwrap_or(false){1}else{0},source.level_origin])?; }
+    save_candidate_sources(&tx,&candidate_id,&crid,&c.sources)?;
     tx.execute("UPDATE sessions SET updated_at=?1 WHERE session_id=?2",params![now,input.session_id])?;
     tx.commit()?;
     Ok(AddLiveCandidateResult{plan_revision_id,candidate_id})
@@ -929,7 +994,7 @@ pub fn create_plan_revision(conn: &mut Connection, input: CreatePlanRevisionInpu
 
 pub fn revise_candidate(conn: &mut Connection, input: ReviseCandidateInput) -> Result<String, AppError> {
     if input.change_reason.trim().is_empty() { return Err(AppError::Validation("candidate revision requires a reason".into())); }
-    let candidate_stub=CandidateDraftInput{label:None,directional_intent:input.directional_intent.clone(),trend_relationship:input.trend_relationship.clone(),price_mode:input.price_mode.clone(),price_from:input.price_from,price_to:input.price_to,reference_price:input.reference_price,identified_when:"DURING_SESSION".into(),required_conditions:input.required_conditions.clone(),invalidation_conditions:input.invalidation_conditions.clone(),notes:input.notes.clone(),sources:input.sources.iter().map(|s|CandidateSourceInput{level_origin:s.level_origin.clone(),source_type_id:s.source_type_id.clone(),is_primary:s.is_primary,source_price:s.source_price,note:s.note.clone()}).collect()};
+    let candidate_stub=CandidateDraftInput{label:None,directional_intent:input.directional_intent.clone(),trend_relationship:input.trend_relationship.clone(),price_mode:input.price_mode.clone(),price_from:input.price_from,price_to:input.price_to,reference_price:input.reference_price,identified_when:"DURING_SESSION".into(),required_conditions:input.required_conditions.clone(),invalidation_conditions:input.invalidation_conditions.clone(),notes:input.notes.clone(),sources:input.sources.iter().map(|s|s.clone()).collect()};
     validate_candidate(&candidate_stub)?;
     let tx=conn.transaction()?;
     let session_status:String=tx.query_row("SELECT s.status FROM candidates c JOIN sessions s ON s.session_id=c.session_id WHERE c.candidate_id=?1",[&input.candidate_id],|r|r.get(0))?;
@@ -938,7 +1003,7 @@ pub fn revise_candidate(conn: &mut Connection, input: ReviseCandidateInput) -> R
     let id=Uuid::new_v4().to_string(); let now=Utc::now().to_rfc3339();
     tx.execute("INSERT INTO candidate_revisions(candidate_revision_id,candidate_id,revision_number,created_at,previous_revision_id,directional_intent,trend_relationship,price_mode,price_from,price_to,reference_price,required_conditions_json,invalidation_conditions_json,notes,change_type,change_reason,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,'NATIVE')",
         params![id,input.candidate_id,prev_num+1,now,prev_id,input.directional_intent,input.trend_relationship,input.price_mode,input.price_from,input.price_to,input.reference_price,serde_json::to_string(&input.required_conditions)?,serde_json::to_string(&input.invalidation_conditions)?,input.notes,input.change_type,input.change_reason])?;
-    for source in &input.sources { let csid=Uuid::new_v4().to_string(); tx.execute("INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance,level_origin) VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE',?8)",params![csid,input.candidate_id,id,source.source_type_id,source.source_price,source.note,if source.is_primary.unwrap_or(false){1}else{0},source.level_origin])?; }
+    save_candidate_sources(&tx,&input.candidate_id,&id,&input.sources)?;
     tx.commit()?; Ok(id)
 }
 

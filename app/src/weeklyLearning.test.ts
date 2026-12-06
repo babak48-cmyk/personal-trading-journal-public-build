@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {journalWeekStart,journalWeeks,weeklyLearningSnapshot,weeklyLearningText,weeklyTradeBreakdown,weeklyLevelSourceBreakdown,weeklyDecisionAwareAction,weeklySetupVersionBreakdown,weeklyDefinedContextBreakdown,weeklyThreePartReview,weeklyObservedEvidenceBreakdown,weeklyTradeReadiness,weeklySessionBreakdown,weeklyWeekdayBreakdown,weeklyDecisionHourBreakdown,localDecisionHour,weeklyMoneyBreakdown,weeklyMoneyText,weeklyTradeNumberBreakdown,weeklyMistakeOutcomes,weeklyMistakeOutcomeText,weeklyBadDecisionWins,weeklyDecisionOutcomeGroups,weeklyDecisionOutcomeText,weeklyMistakeChartMetrics,weeklyTradeNumberChartMetrics,weeklyContextChartMetrics,weeklyProvenanceChartMetrics,realizedRChartSequence,realizedRPointContributors,realizedRDistribution,mistakeTrendMetrics,mistakeTrendSeries,dayHourHeatmapMetrics} from './weeklyLearning';
-import {observedGroupExtremes,observedGroupExtremesText,weeklyAtEntrySetupComparison} from './weeklyLearning';
+import {weeklyLevelOriginBreakdown,observedGroupExtremes,observedGroupExtremesText,weeklyAtEntrySetupComparison} from './weeklyLearning';
 import type {JournalTradeRow} from './services/localApi';
 const row=(id:string,date:string,patch:Partial<JournalTradeRow>={}):JournalTradeRow=>({
   trade_id:id,session_id:'s-'+id,session_date:date,instrument_symbol:'ES',direction:'LONG',
@@ -8,6 +8,27 @@ const row=(id:string,date:string,patch:Partial<JournalTradeRow>={}):JournalTrade
   net_realized_pnl:100,open_quantity:0,...patch,
 });
 describe('weekly learning uses only observed local journal trade rows',()=>{
+  it('deduplicates each source-origin membership and keeps independent decisions out of money totals',()=>{
+    const date='2026-11-09';
+    const daily={source_type_id:'p2',label:'P2',level_origin:'Daily'};
+    const unknown={source_type_id:'p2',label:'P2',level_origin:null};
+    const trade=row('t',date,{level_source_refs:[daily,daily,unknown],pnl_currency:'USD',gross_realized_pnl:120});
+    const decision={decision_id:'d',session_id:'s',candidate_id:'z',
+      historical_zone:{revision_number:1,directional_intent:'LONG',price_mode:null,level_sources:[daily,daily]}};
+    const groups=weeklyLevelOriginBreakdown([trade,trade],date,[
+      {session_date:date,instrument_symbol:'ES',decision_type:'MISSED',reason_code:'TEST',decision_count:1,cases:[decision]},
+      {session_date:date,instrument_symbol:'ES',decision_type:'NO_TRADE',reason_code:'TEST',decision_count:1,
+        cases:[{decision_id:'no-source',session_id:'s'}]},
+    ]);
+    expect(groups.find(g=>g.label==='P2 · Daily')).toMatchObject({
+      tradeCount:1,closedCount:1,missedCount:1,noTradeCount:0,netR:1,money:[{gross:120,net:100}],
+    });
+    expect(groups.find(g=>g.label==='P2 · Origin unknown')).toMatchObject({tradeCount:1,missedCount:0});
+    expect(groups.find(g=>g.label==='No source recorded at decision')).toMatchObject({
+      tradeCount:0,noTradeCount:1,netR:null,money:[],
+    });
+  });
+
   it('fails closed on missing Trade rows even when independently loaded MISSED decisions supply weeks',()=>{
     // The week count can be positive exclusively because decision-only data
     // succeeded; it cannot justify a zero-Trade weekly report or save action.

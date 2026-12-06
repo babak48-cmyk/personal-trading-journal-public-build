@@ -128,7 +128,10 @@ jobs:
 
   # One cohesive isolated Package C release candidate on the authorized PR.
   package-c-demo:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
+    if: >-
+      github.event_name == 'pull_request' &&
+      (github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23' ||
+       (github.event.pull_request.number == 18 && github.head_ref == 'feature/ptj-level-origin-multileg-2026-12-06'))
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:

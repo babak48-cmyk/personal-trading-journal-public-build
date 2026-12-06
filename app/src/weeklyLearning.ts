@@ -1,4 +1,4 @@
-import type {JournalTradeRow, MistakeSummary} from './services/localApi';
+import type {DecisionReasonAnalyticsRow, JournalTradeRow, MistakeSummary} from './services/localApi';
 
 /** Independent decision-only reads may succeed while executed-Trade analytics
  * fail. A loaded MISSED row is not evidence that zero Trades existed.
@@ -228,19 +228,65 @@ export function weeklyLevelSourceBreakdown(rows:readonly JournalTradeRow[],weekS
   return weeklyLevelSourceBreakdownWithMembership(rows,weekStart).map(({identityKey,eligibleTradeIds,...group})=>group);
 }
 
-/** Distinct source and origin pairs, with membership deduplicated per trade. */
-export function weeklyLevelOriginBreakdown(rows:readonly JournalTradeRow[],weekStart:string):WeeklyTradeBreakdown[]{
-  return historicalGroupBreakdown(rows,weekStart,row=>{
-    if(row.level_source_snapshot_missing)return [{key:'missing-snapshot',label:'Decision-time provenance unknown'}];
-    if(row.level_source_refs!==undefined){
-      if(!row.level_source_refs.length)return [{key:'no-source',label:'No source recorded at decision'}];
-      return row.level_source_refs.map(ref=>{
-        const origin=ref.level_origin?.trim()||null;
-        return {key:JSON.stringify([ref.source_type_id,origin]),label:ref.label+' · '+(origin??'Origin unknown')};
-      });
+type OriginRef={source_type_id:string;label:string;level_origin?:string|null};
+function sourceOriginRefs(refs:readonly OriginRef[]){
+  return refs.map(ref=>{
+    const origin=ref.level_origin?.trim()||null;
+    return {key:JSON.stringify([ref.source_type_id,origin]),label:ref.label+' · '+(origin??'Origin unknown')};
+  });
+}
+const noOriginSource={key:'no-source',label:'No source recorded at decision'};
+const unknownOriginSnapshot={key:'missing-snapshot',label:'Decision-time provenance unknown'};
+
+/** One sample per Trade or independent Decision within each source-origin group. */
+export function weeklyLevelOriginBreakdown(
+  rows:readonly JournalTradeRow[], weekStart:string, decisionRows:readonly DecisionReasonAnalyticsRow[]=[],
+){
+  const groups=new Map<string,{label:string; trades:Map<string,JournalTradeRow>; noTrade:Set<string>; missed:Set<string>}>();
+  function group(ref:{key:string;label:string}){
+    const existing=groups.get(ref.key);
+    if(existing)return existing;
+    const created={label:ref.label,trades:new Map<string,JournalTradeRow>(),noTrade:new Set<string>(),missed:new Set<string>()};
+    groups.set(ref.key,created);
+    return created;
+  }
+  for(const row of rows){
+    if(journalWeekStart(row.session_date)!==weekStart)continue;
+    const refs=row.level_source_snapshot_missing?[unknownOriginSnapshot]:
+      row.level_source_refs!==undefined
+        ?row.level_source_refs.length?sourceOriginRefs(row.level_source_refs):[noOriginSource]
+        :row.level_sources.length
+          ?row.level_sources.map(label=>({key:JSON.stringify(['legacy-label',label]),label:label+' · Origin unknown'}))
+          :[unknownOriginSnapshot];
+    for(const ref of refs)group(ref).trades.set(row.trade_id,row);
+  }
+  for(const row of decisionRows){
+    if(journalWeekStart(row.session_date)!==weekStart||!['NO_TRADE','MISSED'].includes(row.decision_type))continue;
+    for(const item of row.cases??[]){
+      const refs=item.historical_zone?.level_sources;
+      const members=refs?.length?sourceOriginRefs(refs):[refs||!item.candidate_id?noOriginSource:unknownOriginSnapshot];
+      for(const ref of members){
+        const target=group(ref);
+        (row.decision_type==='NO_TRADE'?target.noTrade:target.missed).add(item.decision_id);
+      }
     }
-    return row.level_sources.length?row.level_sources.map(label=>({key:JSON.stringify([label,null]),label:label+' · Origin unknown'})):[{key:'legacy-unknown',label:'Historical origin unavailable'}];
-  }).map(({identityKey,eligibleTradeIds,...group})=>group);
+  }
+  return [...groups].map(([key,{label,trades,noTrade,missed}])=>{
+    const items=[...trades.values()];
+    const closed=items.filter(row=>row.status==='CLOSED');
+    const eligible=closed.filter(row=>row.realized_r!=null&&Number.isFinite(row.realized_r));
+    const quality=new Map<string,number>();
+    for(const row of items){
+      const value=row.execution_quality??'Unknown';
+      quality.set(value,(quality.get(value)??0)+1);
+    }
+    return {key,label,tradeCount:items.length,closedCount:closed.length,eligibleRCount:eligible.length,
+      netR:eligible.length?eligible.reduce((sum,row)=>sum+row.realized_r!,0):null,
+      noTradeCount:noTrade.size,missedCount:missed.size,executionQuality:[...quality],
+      ruleViolationCount:items.filter(row=>row.rule_status==='VIOLATED').length,
+      money:weeklyMoneyBreakdown(items,weekStart),
+    };
+  }).sort((a,b)=>a.label.localeCompare(b.label)||a.key.localeCompare(b.key));
 }
 
 /** Presence, absence, role and clock are independent saved facts. A later
