@@ -2167,7 +2167,7 @@ export function App(){
     tickSize:active?.instrument_tick_size??NaN,pointValue:active?.instrument_point_value??NaN,
     direction:pendingTradeDecision?.intended_direction,target:plannedTarget});
 
-  const groupedSources=useMemo(()=>Object.entries(sources.reduce<Record<string,LevelSourceType[]>>((a,s)=>((a[s.source_group]??=[]).push(s),a),{})),[sources]);
+  const groupedSources=useMemo(()=>groupLevelSourcesForDisplay(sources),[sources]);
   async function refreshStandardOptions(){
     const [evidence, mistakes, nextRules] = await Promise.all([
       localApi.listEvidenceTypes(true), localApi.listMistakeTypes(), localApi.listRules(),
@@ -4246,8 +4246,35 @@ function MiniZone({c}:{c:CurrentCandidate}){
   return <div className="miniZone"><b>{c.label||'Zone'}</b><small>{c.current_status}</small><small>{c.price_mode==='RANGE'?`${c.price_from}–${c.price_to}`:c.reference_price??'No fixed price'}</small></div>;
 }
 
+// Presentation only: never change the persisted source ID or category.
+function groupLevelSourcesForDisplay(sources:LevelSourceType[]):[string,LevelSourceType[]][]{
+  const groups:Record<string,LevelSourceType[]>={};
+  const order=['Price Action & Reference Levels','Market Structure','Volume Profile & Auction','Executed Volume & Order Flow','Order Book & Liquidity','Custom & Other'];
+  const profileCodes=new Set(['VAH','VAL','POC','HOURLY_POC']);
+  for(const source of sources){
+    const group=source.source_group;
+    const label=group==='PRICE_AUCTION'?(profileCodes.has(source.code)?order[2]:order[0]):group==='STRUCTURE'?order[1]:group==='VOLUME'?order[3]:group==='ORDER_BOOK'||group==='HEATMAP'?order[4]:['CUSTOM','MANUAL','OTHER'].includes(group)?order[5]:group;
+    (groups[label]??=[]).push(source);
+  }
+  const known=order.slice(0,-1).filter(g=>groups[g]);
+  const extra=Object.keys(groups).filter(g=>!order.includes(g));
+  return [...known,...extra,...(groups[order[5]]?[order[5]]:[])].map(g=>[g,[...groups[g]].sort((a,b)=>Number(a.code==='OTHER')-Number(b.code==='OTHER'))]);
+}
+
 function SourcePicker({grouped,selected,toggle,compact=false}:{grouped:[string,LevelSourceType[]][];selected:string[];toggle:(id:string)=>void;compact?:boolean}){
-  return <details key={compact?'compact':'expanded'} open={!compact?true:undefined}><summary><JournalIcon name="level"/>Why does this location matter? <small>Level sources, not live evidence</small> {selected.length>0&&<small>({selected.length} selected)</small>} <FieldHelp id="candidate.sources"/></summary>{grouped.map(([group,items])=><div className="sourceGroup" key={group}><strong>{group.replaceAll('_',' ')}</strong><div className="chips">{items.map(s=><button type="button" className={selected.includes(s.source_type_id)?'chip selected':'chip'} key={s.source_type_id} onClick={()=>toggle(s.source_type_id)}>{s.label}</button>)}</div></div>)}</details>;
+  const [query,setQuery]=useState('');
+  const q=query.trim().toLowerCase();
+  const chosen=grouped.flatMap(([,items])=>items).filter(s=>selected.includes(s.source_type_id));
+  const chip=(s:LevelSourceType)=><button type="button" aria-pressed={selected.includes(s.source_type_id)} className={selected.includes(s.source_type_id)?'chip selected':'chip'} key={s.source_type_id} onClick={()=>toggle(s.source_type_id)}>{s.label}</button>;
+  return <details key={compact?'compact':'expanded'} open={!compact?true:undefined}><summary><JournalIcon name="level"/>Why does this location matter? <small>Level sources, not live evidence</small> {selected.length>0&&<small>({selected.length} selected)</small>} <FieldHelp id="candidate.sources"/></summary>
+    <label>Search level sources<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search name or category"/></label>
+    {chosen.length>0&&<div className="sourceGroup"><strong>Selected sources</strong><div className="chips">{chosen.map(chip)}</div></div>}
+    {grouped.map(([group,items])=>{
+      const visible=items.filter(s=>!q||group.toLowerCase().includes(q)||s.label.toLowerCase().includes(q)||s.code.toLowerCase().includes(q));
+      return visible.length>0?<details className="sourceGroup" key={group} open={q||items.some(s=>selected.includes(s.source_type_id))?true:undefined}><summary><strong>{group.replaceAll('_',' ')}</strong> <small>({items.filter(s=>selected.includes(s.source_type_id)).length} selected)</small></summary><div className="chips">{visible.map(chip)}</div></details>:null;
+    })}
+    {q&&!grouped.some(([group,items])=>items.some(s=>group.toLowerCase().includes(q)||s.label.toLowerCase().includes(q)||s.code.toLowerCase().includes(q)))&&<p className="subtle">No matching level sources.</p>}
+  </details>;
 }
 
 function CandidateEditor({candidate,patch,groupedSources,selected,toggleSource,tickStep,requirementOverrides,fieldVisibility,fieldPlacements,fieldText,fieldOrder,quickMode,validationPrefix,validationErrors,clearValidation}:{candidate:CandidateDraftInput;patch:(p:Partial<CandidateDraftInput>)=>void;groupedSources:[string,LevelSourceType[]][];selected:string[];toggleSource:(id:string)=>void;tickStep:number;requirementOverrides:RequirementOverrides;fieldVisibility:Record<string,boolean>;fieldPlacements:Record<string,FieldPlacement>;fieldText:Record<string,{label?:string;help?:string}>;fieldOrder:Record<string,number>;quickMode:boolean;validationPrefix:string;validationErrors:string[];clearValidation:(id:string)=>void}){
