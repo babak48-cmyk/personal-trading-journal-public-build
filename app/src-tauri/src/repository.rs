@@ -1688,20 +1688,54 @@ pub fn add_leg_fill(conn:&mut Connection,input:LegFillInput)->Result<TradeDetail
     leg_snapshot(&tx,&f.trade_id,&legs,&direction,point,&now,Some("Leg fill"),None)?;
     let detail=get_trade_detail(&tx,&f.trade_id)?;tx.commit()?;Ok(detail)
 }
-pub fn move_leg_stop(conn:&mut Connection,input:LegStopInput)->Result<TradeDetailDto,AppError>{
-    let f=input.stop;let tx=conn.transaction()?;
-    let (session,direction,status):(String,String,String)=tx.query_row("SELECT session_id,direction,status FROM trades WHERE trade_id=?1",[&f.trade_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-    if matches!(status.as_str(),"CLOSED"|"CANCELLED"){return Err(AppError::Validation("Trade closed".into()));}
-    ensure_scoped_standard_fields(&tx,&[("management.reason",required_text_present(f.reason.as_deref()))])?;
-    let (tick,point)=instrument_spec_for_session(&tx,&session)?;
-    if !price_tick_aligned(f.stop_price,tick){return Err(AppError::Validation("Stop not tick aligned".into()));}
-    let old=read_legs(&tx,&f.trade_id,&direction,point)?;
-    if !old.iter().any(|x|x.leg_id==input.leg_id&&x.open_quantity>0.0){return Err(AppError::Validation("No open leg with this ID".into()));}
-    let now=Utc::now().to_rfc3339();
-    tx.execute("INSERT INTO trade_leg_stop_events(event_id,trade_id,leg_id,occurred_at,stop_price,reason) VALUES(?1,?2,?3,?4,?5,?6)",params![Uuid::new_v4().to_string(),f.trade_id,input.leg_id,now,f.stop_price,f.reason])?;
-    let legs=read_legs(&tx,&f.trade_id,&direction,point)?;
-    leg_snapshot(&tx,&f.trade_id,&legs,&direction,point,&now,f.reason.as_deref(),f.was_rule_compliant)?;
-    let detail=get_trade_detail(&tx,&f.trade_id)?;tx.commit()?;Ok(detail)
+pub fn move_leg_stop(conn: &mut Connection, input: LegStopInput) -> Result<TradeDetailDto, AppError> {
+    move_open_leg_stops(conn, input.stop, Some(&input.leg_id))
+}
+
+pub fn move_shared_leg_stop(conn: &mut Connection, input: MoveStopInput) -> Result<TradeDetailDto, AppError> {
+    move_open_leg_stops(conn, input, None)
+}
+
+fn move_open_leg_stops(
+    conn: &mut Connection,
+    input: MoveStopInput,
+    leg_id: Option<&str>,
+) -> Result<TradeDetailDto, AppError> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let (session, direction, status): (String, String, String) = tx.query_row(
+        "SELECT session_id,direction,status FROM trades WHERE trade_id=?1",
+        [&input.trade_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    if matches!(status.as_str(), "CLOSED" | "CANCELLED") {
+        return Err(AppError::Validation("Trade closed".into()));
+    }
+    ensure_scoped_standard_fields(&tx, &[("management.reason", required_text_present(input.reason.as_deref()))])?;
+    let (tick, point) = instrument_spec_for_session(&tx, &session)?;
+    if !price_tick_aligned(input.stop_price, tick) {
+        return Err(AppError::Validation("Stop not tick aligned".into()));
+    }
+    let mut legs = read_legs(&tx, &input.trade_id, &direction, point)?;
+    let now = Utc::now().to_rfc3339();
+    let mut updated = 0;
+    for leg in legs.iter_mut().filter(|leg| {
+        leg.open_quantity > 0.0 && leg_id.map_or(true, |id| leg.leg_id == id)
+    }) {
+        tx.execute(
+            "INSERT INTO trade_leg_stop_events(event_id,trade_id,leg_id,occurred_at,stop_price,reason)
+             VALUES(?1,?2,?3,?4,?5,?6)",
+            params![Uuid::new_v4().to_string(), input.trade_id, leg.leg_id, now, input.stop_price, input.reason],
+        )?;
+        leg.latest_stop_price = input.stop_price;
+        updated += 1;
+    }
+    if updated == 0 {
+        return Err(AppError::Validation("No matching open leg".into()));
+    }
+    leg_snapshot(&tx, &input.trade_id, &legs, &direction, point, &now, input.reason.as_deref(), input.was_rule_compliant)?;
+    let detail = get_trade_detail(&tx, &input.trade_id)?;
+    tx.commit()?;
+    Ok(detail)
 }
 
 fn trade_risk_history(conn:&Connection,trade_id:&str)->Result<Vec<RiskSnapshotDto>,AppError>{
@@ -5029,6 +5063,67 @@ mod custom_lifecycle_completion_tests {
         assert_eq!(count(&db,"SELECT count(*) FROM session_plan_revisions"),1);
         assert_eq!(count(&db,"SELECT count(*) FROM candidates"),1);
     }
+    #[test]
+    fn shared_stop_updates_only_open_legs_and_rolls_back_as_one_operation() {
+        let (mut db, session) = db_and_session();
+        db.execute(
+            "INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction)
+             VALUES('shared-stop',?1,'2026-11-09T08:00:00Z','TRADE','LONG')",
+            [&session],
+        ).unwrap();
+        let trade = create_multi_leg_trade(&mut db, MultiLegEntryInput {
+            decision_id: "shared-stop".into(),
+            legs: (0..3).map(|i| LegEntryInput {
+                entry_price: 100.0 + f64::from(i),
+                quantity: 1.0,
+                stop_price: 95.0,
+                planned_target_price: Some(110.0),
+                order_type: None,
+                commission: Some(0.0),
+                fees: Some(0.0),
+            }).collect(),
+        }).unwrap();
+        let trade_id = trade.metrics.trade_id;
+        add_leg_fill(&mut db, LegFillInput {
+            leg_id: trade.legs[0].leg_id.clone(),
+            fill: AddTradeFillInput {
+                trade_id: trade_id.clone(),
+                action: "EXIT".into(),
+                price: 110.0,
+                quantity: 1.0,
+                order_type: None,
+                commission: Some(0.0),
+                fees: Some(0.0),
+                note: None,
+            },
+        }).unwrap();
+        let stop = || MoveStopInput {
+            trade_id: trade_id.clone(),
+            stop_price: 100.0,
+            reason: Some("Trail open legs".into()),
+            was_rule_compliant: None,
+        };
+
+        db.execute_batch(
+            "CREATE TRIGGER reject_third_leg_stop BEFORE INSERT ON trade_leg_stop_events
+             WHEN (SELECT leg_number FROM trade_legs WHERE leg_id=NEW.leg_id)=3
+             BEGIN SELECT RAISE(ABORT,'test write rejection'); END;",
+        ).unwrap();
+        let before = count(&db, "SELECT count(*) FROM risk_snapshots");
+        assert!(move_shared_leg_stop(&mut db, stop()).is_err());
+        assert_eq!(count(&db, "SELECT count(*) FROM trade_leg_stop_events"), 0);
+        assert_eq!(count(&db, "SELECT count(*) FROM risk_snapshots"), before);
+
+        db.execute_batch("DROP TRIGGER reject_third_leg_stop").unwrap();
+        let updated = move_shared_leg_stop(&mut db, stop()).unwrap();
+        assert_eq!(updated.metrics.status, "PARTIALLY_CLOSED");
+        assert_eq!(updated.legs[0].latest_stop_price, 95.0);
+        assert_eq!(updated.legs[1].latest_stop_price, 100.0);
+        assert_eq!(updated.legs[2].latest_stop_price, 100.0);
+        assert_eq!(count(&db, "SELECT count(*) FROM trade_leg_stop_events"), 2);
+        assert_eq!(count(&db, "SELECT count(*) FROM risk_snapshots"), before + 1);
+    }
+
     fn trade_review(trade:&str,finalize:bool)->SaveTradeReviewInput{
         SaveTradeReviewInput{trade_id:trade.into(),decision_quality:None,execution_quality:None,
             management_quality:None,exit_reason_code:None,exit_reason_note:None,

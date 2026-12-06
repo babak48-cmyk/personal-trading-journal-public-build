@@ -709,6 +709,13 @@ pub fn move_leg_stop(app: AppHandle,input:repository::LegStopInput)->Result<Trad
     let paths=AppPaths::from_app(&app)?;let mut conn=db::open_database(&paths.database())?;repository::move_leg_stop(&mut conn,input)
 }
 #[tauri::command]
+pub fn move_shared_leg_stop(app: AppHandle, input: MoveStopInput) -> Result<TradeDetailDto, AppError> {
+    let paths = AppPaths::from_app(&app)?;
+    let mut conn = db::open_database(&paths.database())?;
+    repository::move_shared_leg_stop(&mut conn, input)
+}
+
+#[tauri::command]
 pub fn list_unexecuted_trade_decisions(app: AppHandle, session_id: String) -> Result<Vec<CandidateDecisionDto>, AppError> {
     let paths=AppPaths::from_app(&app)?;
     let conn=db::open_database(&paths.database())?;

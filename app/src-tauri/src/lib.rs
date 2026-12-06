@@ -216,6 +216,7 @@ pub fn run() {
             commands::create_multi_leg_trade,
             commands::add_leg_fill,
             commands::move_leg_stop,
+            commands::move_shared_leg_stop,
             commands::add_trade_fill,
             commands::move_trade_stop,
             commands::get_trade_detail,
