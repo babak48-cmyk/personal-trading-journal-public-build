@@ -580,6 +580,7 @@ mod isolated_transfer_tests {
            INSERT INTO trade_reviews(review_id,trade_id,status,created_at,updated_at,completed_at,decision_quality)
              VALUES ('review1','t1','COMPLETED','2026-11-22','2026-11-22','2026-11-22','C'),
                     ('review2','t2','COMPLETED','2026-11-22','2026-11-22','2026-11-22','A');
+           ALTER TABLE candidate_sources DROP COLUMN level_origin;
            DROP TRIGGER decision_reentry_scope;
            DROP INDEX idx_decision_reentry_prior;
            ALTER TABLE candidate_decisions DROP COLUMN reentry_from_trade_id;

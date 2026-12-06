@@ -4386,7 +4386,7 @@ mod decision_only_analytics_tests {
         db.execute_batch("ALTER TABLE candidate_decisions ADD COLUMN candidate_id TEXT; ALTER TABLE candidate_decisions ADD COLUMN occurred_at TEXT; ALTER TABLE candidate_decisions ADD COLUMN decision_quality TEXT; ALTER TABLE candidate_decisions ADD COLUMN plan_alignment TEXT; ALTER TABLE candidate_decisions ADD COLUMN based_on_candidate_revision_id TEXT; ALTER TABLE candidate_decisions ADD COLUMN based_on_plan_revision_id TEXT; UPDATE candidate_decisions SET candidate_id='zone-a', occurred_at='2026-11-09T10:00:00Z',decision_quality='A',plan_alignment='ALIGNED',based_on_candidate_revision_id='rev-a' WHERE decision_id='d1';").unwrap();
         db.execute_batch("CREATE TABLE candidates(candidate_id TEXT,session_id TEXT);
           CREATE TABLE candidate_revisions(candidate_revision_id TEXT,candidate_id TEXT,revision_number INTEGER,directional_intent TEXT,price_mode TEXT,price_from REAL,price_to REAL,reference_price REAL,notes TEXT);
-          CREATE TABLE candidate_sources(candidate_source_id TEXT,source_type_id TEXT,candidate_revision_id TEXT,is_primary INTEGER);
+          CREATE TABLE candidate_sources(candidate_source_id TEXT,source_type_id TEXT,candidate_revision_id TEXT,is_primary INTEGER,level_origin TEXT);
           CREATE TABLE evidence_types(evidence_type_id TEXT,label TEXT, original_label TEXT);
           CREATE TABLE evidence_observations(evidence_id TEXT,evidence_type_id TEXT,role TEXT,occurred_at TEXT,present INTEGER,note TEXT,session_id TEXT,candidate_id TEXT,trade_id TEXT, label_at_selection TEXT);
           INSERT INTO candidates VALUES ('zone-a','s1');
