@@ -75,6 +75,13 @@ export type AddTradeFillInput = {
   commission?:number|null; fees?:number|null; note?:string|null;
 };
 export type MoveStopInput = { trade_id:string; stop_price:number; reason?:string|null; was_rule_compliant?:boolean|null };
+export type LegEntry = Omit<CreateTradeExecutionInput, 'decision_id'>;
+export type TradeLeg = {
+  leg_id:string; leg_number:number; initial_entry_price:number; initial_quantity:number;
+  initial_stop_price:number; initial_target_price:number|null; latest_stop_price:number;
+  open_quantity:number; average_entry:number|null; execution_ids:string[];
+  stop_events:{event_id:string;occurred_at:string;stop_price:number;reason:string|null}[];
+};
 export type TradeRecordIdentity = {reentry_from_trade_id?:string|null;decision_id:string|null;candidate_id:string|null;zone_label:string|null;decision_note:string|null;decision_occurred_at:string|null};
 export type CrossSessionPendingReview = {trade_id:string;direction:string;review_status:'NONE'|'DRAFT';session:SessionSummary;identity?:TradeRecordIdentity};
 export type TradeMetrics = {
@@ -89,7 +96,7 @@ export type RiskSnapshot = {
   change_reason:string|null; was_rule_compliant:boolean|null; provenance:string|null;
 };
 export type SetupAtDecision = {version_id:string;name:string|null;version_number:number|null};
-export type TradeDetail = { maximum_stop_exposure?:number|null; metrics:TradeMetrics; fills:ExecutionFill[]; risk_snapshots:RiskSnapshot[]; setup_at_decision:SetupAtDecision|null };
+export type TradeDetail = { legs?:TradeLeg[]; maximum_stop_exposure?:number|null; metrics:TradeMetrics; fills:ExecutionFill[]; risk_snapshots:RiskSnapshot[]; setup_at_decision:SetupAtDecision|null };
 export type HistoricalSourceReadout = {
   candidate_source_id:string; candidate_revision_id:string;
   original_source_type_id:string; original_label:string;
@@ -342,6 +349,11 @@ export const localApi = {
   listUnexecutedTradeDecisions: (sessionId:string) => invoke<CandidateDecision[]>('list_unexecuted_trade_decisions',{sessionId}),
 
   createTradeWithEntry: (input:CreateTradeExecutionInput) => invoke<TradeDetail>('create_trade_with_entry',{input}),
+  levelSourceFavorites: (legacyIds:string[],toggleId:string|null=null) => invoke<string[]>('level_source_favorites',{legacyIds,toggleId}),
+  createMultiLegTrade: (input:{decision_id:string;legs:LegEntry[]}) => invoke<TradeDetail>('create_multi_leg_trade',{input}),
+  addLegFill: (input:{capture_id:string;leg_id:string;fill:AddTradeFillInput}) => invoke<TradeDetail>('add_leg_fill',{input}),
+  moveLegStop: (input:{leg_id:string;stop:MoveStopInput}) => invoke<TradeDetail>('move_leg_stop',{input}),
+  moveSharedLegStop: (input:MoveStopInput) => invoke<TradeDetail>('move_shared_leg_stop',{input}),
   addTradeFill: (input:AddTradeFillInput) => invoke<TradeDetail>('add_trade_fill',{input}),
   moveTradeStop: (input:MoveStopInput) => invoke<TradeDetail>('move_trade_stop',{input}),
   getTradeDetail: (tradeId:string) => invoke<TradeDetail>('get_trade_detail',{tradeId}),

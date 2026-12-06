@@ -194,6 +194,7 @@ pub fn run() {
             commands::update_instrument,
             commands::reorder_instruments,
             commands::list_level_sources,
+            commands::level_source_favorites,
             commands::list_all_level_sources,
             commands::create_level_source,
             commands::update_level_source,

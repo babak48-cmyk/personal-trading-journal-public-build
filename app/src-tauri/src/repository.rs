@@ -1571,6 +1571,14 @@ pub struct LegStopInput {
     pub stop:MoveStopInput,
 }
 #[derive(Debug, Serialize)]
+pub struct LegStopEvent {
+    pub event_id: String,
+    pub occurred_at: String,
+    pub stop_price: f64,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct TradeLegDto {
     pub leg_id:String,
     pub leg_number:i64,
@@ -1584,6 +1592,7 @@ pub struct TradeLegDto {
     pub gross_realized_pnl:Option<f64>,
     pub net_realized_pnl:Option<f64>,
     pub execution_ids:Vec<String>,
+    pub stop_events: Vec<LegStopEvent>,
     #[serde(skip)]
     ledger:ExecutionLedger,
 }
@@ -1610,9 +1619,16 @@ fn read_legs(conn:&Connection,trade_id:&str,direction:&str,point:f64)->Result<Ve
             events.push((action,p,q,c.unwrap_or(0.0),f.unwrap_or(0.0)));ids.push(id);
         }
         let mut ledger=execution_ledger(&events,direction,point)?;ledger.unknown_cost_fields=unknown;
-        let latest_stop_price=conn.query_row("SELECT stop_price FROM trade_leg_stop_events WHERE trade_id=?1 AND leg_id=?2 ORDER BY occurred_at DESC,rowid DESC LIMIT 1",params![trade_id,leg_id],|r|r.get(0)).optional()?.unwrap_or(initial_stop_price);
+        let mut stop_query = conn.prepare(
+            "SELECT event_id,occurred_at,stop_price,reason FROM trade_leg_stop_events
+             WHERE trade_id=?1 AND leg_id=?2 ORDER BY occurred_at,rowid",
+        )?;
+        let stop_events = stop_query.query_map(params![trade_id,leg_id], |row| Ok(LegStopEvent {
+            event_id: row.get(0)?, occurred_at: row.get(1)?, stop_price: row.get(2)?, reason: row.get(3)?,
+        }))?.collect::<Result<Vec<_>, _>>()?;
+        let latest_stop_price = stop_events.last().map_or(initial_stop_price, |event| event.stop_price);
         let net=if unknown==0{ledger.gross_realized.map(|g|g-ledger.costs)}else{None};
-        out.push(TradeLegDto{leg_id,leg_number,initial_entry_price,initial_quantity,initial_stop_price,initial_target_price,latest_stop_price,open_quantity:ledger.open_qty,average_entry:ledger.open_average_entry.or(ledger.last_average_entry),gross_realized_pnl:ledger.gross_realized,net_realized_pnl:net,execution_ids:ids,ledger});
+        out.push(TradeLegDto{leg_id,leg_number,initial_entry_price,initial_quantity,initial_stop_price,initial_target_price,latest_stop_price,open_quantity:ledger.open_qty,average_entry:ledger.open_average_entry.or(ledger.last_average_entry),gross_realized_pnl:ledger.gross_realized,net_realized_pnl:net,execution_ids:ids,stop_events,ledger});
     }
     Ok(out)
 }
@@ -1779,6 +1795,76 @@ fn trade_risk_history(conn:&Connection,trade_id:&str)->Result<Vec<RiskSnapshotDt
 /// Highest downside from open average entry to the active stop, on the
 /// verified effective fill/stop chronology. Locked-in gains carry zero
 /// downside. Historical snapshots and the audited initial R basis stay intact.
+fn maximum_leg_stop_exposure(
+    legs: &[TradeLegDto], fills: &[ExecutionFillDto], direction: &str, point_value: f64,
+) -> Option<f64> {
+    use std::collections::{BTreeMap, HashMap};
+    let sign = match direction { "LONG" => 1.0, "SHORT" => -1.0, _ => return None };
+    if !point_value.is_finite() || point_value <= 0.0 {
+        return None;
+    }
+    let fills_by_id: HashMap<_, _> = fills.iter().map(|fill| (fill.execution_id.as_str(), fill)).collect();
+    let mut changes = BTreeMap::new();
+    for leg in legs {
+        if !leg.initial_stop_price.is_finite() || leg.execution_ids.is_empty() {
+            return None;
+        }
+        let mut events = BTreeMap::new();
+        for id in &leg.execution_ids {
+            let fill = fills_by_id.get(id.as_str())?;
+            let time = chrono::DateTime::parse_from_rfc3339(fill.occurred_at.as_deref()?).ok()?;
+            if events.insert(time, (Some(*fill), None)).is_some() {
+                return None;
+            }
+        }
+        for event in &leg.stop_events {
+            let time = chrono::DateTime::parse_from_rfc3339(&event.occurred_at).ok()?;
+            if events.insert(time, (None, Some(event.stop_price))).is_some() {
+                return None;
+            }
+        }
+
+        let mut stop = leg.initial_stop_price;
+        let mut quantity = 0.0;
+        let mut average = 0.0;
+        let mut previous = 0.0;
+        for (time, (fill, changed_stop)) in events {
+            if let Some(fill) = fill {
+                match fill.action.as_str() {
+                    "ENTRY" if fill.quantity > 0.0 => {
+                        let next = quantity + fill.quantity;
+                        average = (average * quantity + fill.price * fill.quantity) / next;
+                        quantity = next;
+                    }
+                    "EXIT" if fill.quantity > 0.0 && fill.quantity <= quantity => {
+                        quantity -= fill.quantity;
+                    }
+                    _ => return None,
+                }
+            }
+            if let Some(price) = changed_stop {
+                if quantity <= 0.0 || !price.is_finite() {
+                    return None;
+                }
+                stop = price;
+            }
+            let exposure = ((average - stop) * sign).max(0.0) * point_value * quantity;
+            if !exposure.is_finite() || !average.is_finite() {
+                return None;
+            }
+            *changes.entry(time).or_insert(0.0) += exposure - previous;
+            previous = exposure;
+        }
+    }
+    let mut current = 0.0_f64;
+    let mut maximum = 0.0_f64;
+    for change in changes.values() {
+        current += change;
+        maximum = maximum.max(current);
+    }
+    maximum.is_finite().then_some(maximum)
+}
+
 fn maximum_stop_exposure(
     fills: &[ExecutionFillDto], snapshots: &[RiskSnapshotDto], direction: &str, point_value: f64,
 ) -> Option<f64> {
@@ -1861,7 +1947,7 @@ pub fn get_trade_detail(conn:&Connection,trade_id:&str)->Result<TradeDetailDto,A
     let (_,point_value)=instrument_spec_for_session(conn,&metrics.session_id)?;
     let maximum_stop_exposure=maximum_stop_exposure(&fills,&risk_snapshots,&metrics.direction,point_value);
     let legs=read_legs(conn,trade_id,&metrics.direction,point_value)?;
-    let maximum_stop_exposure=if legs.is_empty(){maximum_stop_exposure}else{None};
+    let maximum_stop_exposure=if legs.is_empty(){maximum_stop_exposure}else{maximum_leg_stop_exposure(&legs,&fills,&metrics.direction,point_value)};
     Ok(TradeDetailDto{metrics,fills,risk_snapshots,setup_at_decision,maximum_stop_exposure,legs})
 }
 
@@ -5147,6 +5233,42 @@ mod custom_lifecycle_completion_tests {
         assert_eq!(updated.legs[2].latest_stop_price, 100.0);
         assert_eq!(count(&db, "SELECT count(*) FROM trade_leg_stop_events"), 2);
         assert_eq!(count(&db, "SELECT count(*) FROM risk_snapshots"), before + 1);
+    }
+
+    #[test]
+    fn four_es_legs_keep_one_initial_risk_basis_and_measure_peak_downside() {
+        let (mut db, session) = db_and_session();
+        db.execute(
+            "INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction)
+             VALUES('es-four-legs',?1,'2026-11-09T08:00:00Z','TRADE','LONG')",
+            [&session],
+        ).unwrap();
+        let trade = create_multi_leg_trade(&mut db, MultiLegEntryInput {
+            decision_id: "es-four-legs".into(),
+            legs: [5998.0, 5996.0, 5994.0, 5992.0].into_iter().map(|stop_price| LegEntryInput {
+                entry_price: 6000.0, quantity: 1.0, stop_price,
+                planned_target_price: Some(6010.0), order_type: None,
+                commission: Some(0.0), fees: Some(0.0),
+            }).collect(),
+        }).unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM trades"), 1);
+        assert_eq!(trade.legs.len(), 4);
+        assert_eq!(trade.metrics.open_quantity, 4.0);
+        assert_eq!(trade.metrics.initial_risk_dollars, Some(1000.0));
+        assert_eq!(trade.metrics.latest_stop_price, None);
+        assert_eq!(trade.maximum_stop_exposure, Some(1000.0));
+
+        let trade_id = trade.metrics.trade_id;
+        let shared = |stop_price| MoveStopInput {
+            trade_id: trade_id.clone(), stop_price,
+            reason: Some("Shared stop exposure regression".into()), was_rule_compliant: None,
+        };
+        let widened = move_shared_leg_stop(&mut db, shared(5990.0)).unwrap();
+        assert_eq!(widened.maximum_stop_exposure, Some(2000.0));
+        let protected = move_shared_leg_stop(&mut db, shared(6001.0)).unwrap();
+        assert_eq!(protected.maximum_stop_exposure, Some(2000.0));
+        assert_eq!(protected.metrics.initial_risk_dollars, Some(1000.0));
+        assert_eq!(protected.risk_snapshots.last().unwrap().risk_dollars, Some(0.0));
     }
 
     fn trade_review(trade:&str,finalize:bool)->SaveTradeReviewInput{

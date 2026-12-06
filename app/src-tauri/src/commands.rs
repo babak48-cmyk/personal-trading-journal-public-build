@@ -542,6 +542,45 @@ pub fn reorder_instruments(app: AppHandle, input: ReorderInstrumentsInput) -> Re
 }
 
 #[tauri::command]
+pub fn level_source_favorites(
+    app: AppHandle, legacy_ids: Vec<String>, toggle_id: Option<String>,
+) -> Result<Vec<String>, AppError> {
+    use rusqlite::{OptionalExtension, TransactionBehavior};
+    let paths = AppPaths::from_app(&app)?;
+    let mut conn = db::open_database(&paths.database())?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let stored: Option<String> = tx.query_row(
+        "SELECT value FROM app_settings WHERE key='level_source_favorites_v1'",
+        [], |row| row.get(0),
+    ).optional()?;
+    let mut ids: std::collections::BTreeSet<String> = match stored.as_ref() {
+        Some(raw) => serde_json::from_str(raw).map_err(|_| AppError::Validation("Invalid saved level source favorites".into()))?,
+        None => legacy_ids.into_iter().filter(|id|!id.trim().is_empty()).collect(),
+    };
+    if let Some(id) = toggle_id.as_ref() {
+        let known: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM level_source_types WHERE source_type_id=?1)", [id], |r|r.get(0),
+        )?;
+        if !known {
+            return Err(AppError::Validation("Level source is unavailable".into()));
+        }
+        if !ids.remove(id) {
+            ids.insert(id.clone());
+        }
+    }
+    if stored.is_none() || toggle_id.is_some() {
+        let value = serde_json::to_string(&ids).map_err(|_| AppError::Validation("Could not serialize favorites".into()))?;
+        tx.execute(
+            "INSERT INTO app_settings(key,value) VALUES('level_source_favorites_v1',?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [value],
+        )?;
+    }
+    tx.commit()?;
+    Ok(ids.into_iter().collect())
+}
+
+#[tauri::command]
 pub fn list_level_sources(app: AppHandle) -> Result<Vec<LevelSourceTypeDto>, AppError> {
     let paths = AppPaths::from_app(&app)?;
     let conn = db::open_database(&paths.database())?;
