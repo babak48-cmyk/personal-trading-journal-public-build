@@ -1256,6 +1256,7 @@ pub struct SetupAtDecisionDto {
 
 #[derive(Debug, Serialize)]
 pub struct TradeDetailDto {
+    pub legs: Vec<TradeLegDto>,
     pub maximum_stop_exposure: Option<f64>,
     pub metrics: TradeMetricsDto,
     /// Read-only snapshot from the TRADE's stored decision-time version ID,
@@ -1372,6 +1373,7 @@ fn trade_execution_ledger(conn:&Connection,trade_id:&str,direction:&str,point_va
     use crate::fill_corrections::{effective_fill_number,FillField};
     // Resolve the complete audited, append-only effective value chain before
     // calculating Gross / Net / R. A missing charge remains UNKNOWN, not zero.
+    if has_trade_legs(conn,trade_id)? { return Ok(leg_aggregate(&read_legs(conn,trade_id,direction,point_value)?)?); }
     let mut stmt=conn.prepare(
         "SELECT execution_id,action,price,quantity,commission,fees
          FROM execution_fills WHERE trade_id=?1 ORDER BY COALESCE(occurred_at,''),rowid")?;
@@ -1440,10 +1442,11 @@ fn trade_metrics(conn: &Connection, trade_id: &str) -> Result<TradeMetricsDto,Ap
             conn,&id,original)?.0,
         None=>None
     };
-    let latest_stop:Option<f64>=conn.query_row(
+    let mut latest_stop:Option<f64>=conn.query_row(
         "SELECT stop_price FROM risk_snapshots WHERE trade_id=?1 AND stop_price IS NOT NULL ORDER BY occurred_at DESC,rowid DESC LIMIT 1",
         [trade_id], |r| r.get(0)
     ).optional()?;
+    if has_trade_legs(conn,trade_id)? {let legs=read_legs(conn,trade_id,&direction,point_value)?;let open:Vec<_>=legs.iter().filter(|l|l.open_quantity>0.0).collect();latest_stop=open.first().map(|l|l.latest_stop_price).filter(|p|open.iter().all(|l|l.latest_stop_price==*p));}
     let rr=match(net,initial_risk){(Some(n),Some(r)) if r>0.0=>Some(n/r),_=>None};
     Ok(TradeMetricsDto{trade_id:trade_id.into(),session_id,candidate_id,identity:trade_record_identity(conn,trade_id)?,direction,status,average_entry:state.open_average_entry.or(state.last_average_entry),total_entry_quantity:state.entry_qty,total_exit_quantity:state.exit_qty,open_quantity:state.open_qty,latest_stop_price:latest_stop,initial_risk_dollars:initial_risk,gross_realized_pnl:gross,net_realized_pnl:net,realized_r:rr,fill_count:state.fill_count})
 }
@@ -1490,6 +1493,7 @@ pub fn create_trade_with_entry(conn:&mut Connection,input:CreateTradeExecutionIn
 }
 
 pub fn add_trade_fill(conn:&mut Connection,input:AddTradeFillInput)->Result<TradeDetailDto,AppError>{
+    if has_trade_legs(conn,&input.trade_id)? {return Err(AppError::Validation("Select a leg for this fill".into()));}
     validate_execution_quantity(input.quantity)?;
     validate_execution_costs(input.commission,input.fees)?;
     if !matches!(input.action.as_str(),"ENTRY"|"EXIT"){return Err(AppError::Validation("action must be ENTRY or EXIT".into()));}
@@ -1522,6 +1526,7 @@ pub fn add_trade_fill(conn:&mut Connection,input:AddTradeFillInput)->Result<Trad
 }
 
 pub fn move_trade_stop(conn:&mut Connection,input:MoveStopInput)->Result<TradeDetailDto,AppError>{
+    if has_trade_legs(conn,&input.trade_id)? {return Err(AppError::Validation("Select a leg for this stop".into()));}
     let tx=conn.transaction()?;
     let (session_id,direction,status):(String,String,String)=tx.query_row("SELECT session_id,direction,status FROM trades WHERE trade_id=?1",[&input.trade_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     if matches!(status.as_str(),"CLOSED"|"CANCELLED"){return Err(AppError::Validation("cannot move stop on a closed/cancelled trade".into()));}
@@ -1536,6 +1541,167 @@ pub fn move_trade_stop(conn:&mut Connection,input:MoveStopInput)->Result<TradeDe
     let now=Utc::now().to_rfc3339(); let id=Uuid::new_v4().to_string();
     tx.execute("INSERT INTO risk_snapshots(risk_snapshot_id,trade_id,occurred_at,snapshot_type,stop_price,quantity,risk_dollars,change_reason,was_rule_compliant,provenance) VALUES(?1,?2,?3,'MODIFIED',?4,?5,?6,?7,?8,'NATIVE')",params![id,input.trade_id,now,input.stop_price,open,risk,input.reason,input.was_rule_compliant.map(|x|if x{1}else{0})])?;
     tx.commit()?; get_trade_detail(conn,&input.trade_id)
+}
+
+
+#[derive(Debug, Deserialize)]
+pub struct MultiLegEntryInput {
+    pub decision_id:String,
+    pub legs:Vec<LegEntryInput>,
+}
+#[derive(Debug, Deserialize)]
+pub struct LegEntryInput {
+    pub entry_price:f64,
+    pub quantity:f64,
+    pub stop_price:f64,
+    pub planned_target_price:Option<f64>,
+    pub order_type:Option<String>,
+    pub commission:Option<f64>,
+    pub fees:Option<f64>,
+}
+#[derive(Debug, Deserialize)]
+pub struct LegFillInput {
+    pub leg_id:String,
+    pub fill:AddTradeFillInput,
+}
+#[derive(Debug, Deserialize)]
+pub struct LegStopInput {
+    pub leg_id:String,
+    pub stop:MoveStopInput,
+}
+#[derive(Debug, Serialize)]
+pub struct TradeLegDto {
+    pub leg_id:String,
+    pub leg_number:i64,
+    pub initial_entry_price:f64,
+    pub initial_quantity:f64,
+    pub initial_stop_price:f64,
+    pub initial_target_price:Option<f64>,
+    pub latest_stop_price:f64,
+    pub open_quantity:f64,
+    pub average_entry:Option<f64>,
+    pub gross_realized_pnl:Option<f64>,
+    pub net_realized_pnl:Option<f64>,
+    pub execution_ids:Vec<String>,
+    #[serde(skip)]
+    ledger:ExecutionLedger,
+}
+fn has_trade_legs(conn:&Connection,trade_id:&str)->Result<bool,AppError>{
+    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM trade_legs WHERE trade_id=?1)",[trade_id],|r|r.get(0))?)
+}
+fn read_legs(conn:&Connection,trade_id:&str,direction:&str,point:f64)->Result<Vec<TradeLegDto>,AppError>{
+    use crate::fill_corrections::{effective_fill_number,FillField};
+    let mut st=conn.prepare("SELECT leg_id,leg_number,initial_entry_price,initial_quantity,initial_stop_price,initial_target_price FROM trade_legs WHERE trade_id=?1 ORDER BY leg_number")?;
+    let base=st.query_map([trade_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,f64>(2)?,r.get::<_,f64>(3)?,r.get::<_,f64>(4)?,r.get::<_,Option<f64>>(5)?)))?.collect::<Result<Vec<_>,_>>()?;
+    if base.is_empty(){return Ok(vec![]);}
+    let missing:i64=conn.query_row("SELECT COUNT(*) FROM execution_fills f LEFT JOIN trade_leg_fills l ON l.execution_id=f.execution_id WHERE f.trade_id=?1 AND l.execution_id IS NULL",[trade_id],|r|r.get(0))?;
+    if missing>0{return Err(AppError::Validation("Multi-leg trade contains unattributed fills".into()));}
+    let mut out=Vec::new();
+    for (leg_id,leg_number,initial_entry_price,initial_quantity,initial_stop_price,initial_target_price) in base{
+        let mut fs=conn.prepare("SELECT f.execution_id,f.action,f.price,f.quantity,f.commission,f.fees FROM execution_fills f JOIN trade_leg_fills l ON l.execution_id=f.execution_id WHERE l.trade_id=?1 AND l.leg_id=?2 ORDER BY COALESCE(f.occurred_at,''),f.rowid")?;
+        let raw=fs.query_map(params![trade_id,leg_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,f64>(2)?,r.get::<_,f64>(3)?,r.get::<_,Option<f64>>(4)?,r.get::<_,Option<f64>>(5)?)))?.collect::<Result<Vec<_>,_>>()?;
+        let mut events=Vec::new();let mut ids=Vec::new();let mut unknown=0;
+        for (id,action,p,q,c,f) in raw{
+            let p=effective_fill_number(conn,&id,FillField::Price,Some(p))?.ok_or_else(||AppError::Validation("Missing corrected price".into()))?;
+            let q=effective_fill_number(conn,&id,FillField::Quantity,Some(q))?.ok_or_else(||AppError::Validation("Missing corrected quantity".into()))?;
+            let c=effective_fill_number(conn,&id,FillField::Commission,c)?;let f=effective_fill_number(conn,&id,FillField::Fees,f)?;
+            unknown+=usize::from(c.is_none())+usize::from(f.is_none());
+            events.push((action,p,q,c.unwrap_or(0.0),f.unwrap_or(0.0)));ids.push(id);
+        }
+        let mut ledger=execution_ledger(&events,direction,point)?;ledger.unknown_cost_fields=unknown;
+        let latest_stop_price=conn.query_row("SELECT stop_price FROM trade_leg_stop_events WHERE trade_id=?1 AND leg_id=?2 ORDER BY occurred_at DESC,rowid DESC LIMIT 1",params![trade_id,leg_id],|r|r.get(0)).optional()?.unwrap_or(initial_stop_price);
+        let net=if unknown==0{ledger.gross_realized.map(|g|g-ledger.costs)}else{None};
+        out.push(TradeLegDto{leg_id,leg_number,initial_entry_price,initial_quantity,initial_stop_price,initial_target_price,latest_stop_price,open_quantity:ledger.open_qty,average_entry:ledger.open_average_entry.or(ledger.last_average_entry),gross_realized_pnl:ledger.gross_realized,net_realized_pnl:net,execution_ids:ids,ledger});
+    }
+    Ok(out)
+}
+fn leg_aggregate(legs:&[TradeLegDto])->Result<ExecutionLedger,AppError>{
+    let mut sum=ExecutionLedger::default();let mut open_value=0.0;let mut initial_value=0.0;let mut initial_qty=0.0;
+    for l in legs{
+        let x=&l.ledger;sum.entry_qty+=x.entry_qty;sum.exit_qty+=x.exit_qty;sum.open_qty+=x.open_qty;
+        sum.costs+=x.costs;sum.unknown_cost_fields+=x.unknown_cost_fields;sum.fill_count+=x.fill_count;
+        if let Some(g)=x.gross_realized{sum.gross_realized=Some(sum.gross_realized.unwrap_or(0.0)+g);}
+        if let Some(avg)=x.open_average_entry{open_value+=avg*x.open_qty;}
+        initial_value+=l.initial_entry_price*l.initial_quantity;initial_qty+=l.initial_quantity;
+    }
+    if sum.open_qty>0.0{sum.open_average_entry=Some(open_value/sum.open_qty);}
+    if initial_qty>0.0{sum.last_average_entry=Some(initial_value/initial_qty);}
+    Ok(sum)
+}
+fn leg_snapshot(conn:&Connection,trade_id:&str,legs:&[TradeLegDto],direction:&str,point:f64,now:&str,reason:Option<&str>,compliant:Option<bool>)->Result<(),AppError>{
+    let sign=if direction=="LONG"{1.0}else{-1.0};let mut risk=0.0;let mut qty=0.0;
+    let open:Vec<_>=legs.iter().filter(|l|l.open_quantity>0.0).collect();
+    for l in &open{let avg=l.ledger.open_average_entry.ok_or_else(||AppError::Validation("Missing open cost basis".into()))?;risk+=((avg-l.latest_stop_price)*sign).max(0.0)*point*l.open_quantity;qty+=l.open_quantity;}
+    let shared=open.first().map(|x|x.latest_stop_price).filter(|p|open.iter().all(|x|x.latest_stop_price==*p));
+    conn.execute("INSERT INTO risk_snapshots(risk_snapshot_id,trade_id,occurred_at,snapshot_type,stop_price,quantity,risk_dollars,change_reason,was_rule_compliant,provenance) VALUES(?1,?2,?3,'MODIFIED',?4,?5,?6,?7,?8,'NATIVE')",params![Uuid::new_v4().to_string(),trade_id,now,shared,qty,risk,reason,compliant.map(i64::from)])?;
+    Ok(())
+}
+pub fn create_multi_leg_trade(conn:&mut Connection,input:MultiLegEntryInput)->Result<TradeDetailDto,AppError>{
+    if input.legs.len()<2{return Err(AppError::Validation("Multi-leg requires at least two legs".into()));}
+    let tx=conn.transaction()?;
+    let (session_id,candidate_id,kind,direction):(String,Option<String>,String,Option<String>)=tx.query_row("SELECT session_id,candidate_id,decision_type,intended_direction FROM candidate_decisions WHERE decision_id=?1",[&input.decision_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+    let direction=direction.filter(|x|matches!(x.as_str(),"LONG"|"SHORT")).ok_or_else(||AppError::Validation("Invalid trade direction".into()))?;
+    if kind!="TRADE"{return Err(AppError::Validation("Requires TRADE decision".into()));}
+    let (tick,point)=instrument_spec_for_session(&tx,&session_id)?;
+    ensure_scoped_standard_fields(&tx,&[("trade.plannedTarget",input.legs.iter().all(|l|l.planned_target_price.is_some()))])?;
+    let mut risk=0.0;let mut qty=0.0;let mut value=0.0;
+    for l in &input.legs{
+        validate_execution_quantity(l.quantity)?;validate_execution_costs(l.commission,l.fees)?;validate_order_type(&l.order_type)?;
+        if !price_tick_aligned(l.entry_price,tick)||!price_tick_aligned(l.stop_price,tick)||l.planned_target_price.is_some_and(|p|!price_tick_aligned(p,tick)){return Err(AppError::Validation("Leg prices must align to tick size".into()));}
+        if (direction=="LONG"&&l.stop_price>=l.entry_price)||(direction=="SHORT"&&l.stop_price<=l.entry_price){return Err(AppError::Validation("Invalid initial leg stop direction".into()));}
+        risk+=(l.entry_price-l.stop_price).abs()*point*l.quantity;qty+=l.quantity;value+=l.entry_price*l.quantity;
+    }
+    if !risk.is_finite()||!qty.is_finite()||!value.is_finite(){return Err(AppError::Validation("Nonfinite aggregate".into()));}
+    let setup:Option<String>=tx.query_row("SELECT cr.setup_version_id FROM candidate_decisions d LEFT JOIN candidate_revisions cr ON cr.candidate_revision_id=d.based_on_candidate_revision_id WHERE d.decision_id=?1",[&input.decision_id],|r|r.get(0))?;
+    let id=Uuid::new_v4().to_string();let now=Utc::now().to_rfc3339();let first=&input.legs[0];
+    let shared_stop=Some(first.stop_price).filter(|p|input.legs.iter().all(|l|l.stop_price==*p));
+    let shared_target=first.planned_target_price.filter(|p|input.legs.iter().all(|l|l.planned_target_price==Some(*p)));
+    tx.execute("INSERT INTO trades(trade_id,decision_id,session_id,candidate_id,setup_version_id,direction,planned_entry_price,planned_stop_price,planned_target_price,status,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'OPEN','NATIVE')",params![id,input.decision_id,session_id,candidate_id,setup,direction,value/qty,shared_stop,shared_target])?;
+    for (i,l) in input.legs.iter().enumerate(){
+        let leg=Uuid::new_v4().to_string();let fill=Uuid::new_v4().to_string();
+        tx.execute("INSERT INTO trade_legs(leg_id,trade_id,leg_number,initial_entry_price,initial_quantity,initial_stop_price,initial_target_price,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![leg,id,(i+1) as i64,l.entry_price,l.quantity,l.stop_price,l.planned_target_price,now])?;
+        tx.execute("INSERT INTO execution_fills(execution_id,trade_id,occurred_at,action,side,price,quantity,order_type,commission,fees,source,note) VALUES(?1,?2,?3,'ENTRY',?4,?5,?6,?7,?8,?9,'MANUAL','Initial leg entry')",params![fill,id,now,if direction=="LONG"{"BUY"}else{"SELL"},l.entry_price,l.quantity,l.order_type,l.commission,l.fees])?;
+        tx.execute("INSERT INTO trade_leg_fills(execution_id,trade_id,leg_id) VALUES(?1,?2,?3)",params![fill,id,leg])?;
+    }
+    tx.execute("INSERT INTO risk_snapshots(risk_snapshot_id,trade_id,occurred_at,snapshot_type,stop_price,quantity,risk_dollars,provenance) VALUES(?1,?2,?3,'INITIAL',?4,?5,?6,'NATIVE')",params![Uuid::new_v4().to_string(),id,now,shared_stop,qty,risk])?;
+    let detail=get_trade_detail(&tx,&id)?;tx.commit()?;Ok(detail)
+}
+pub fn add_leg_fill(conn:&mut Connection,input:LegFillInput)->Result<TradeDetailDto,AppError>{
+    let f=input.fill;validate_execution_quantity(f.quantity)?;validate_execution_costs(f.commission,f.fees)?;validate_order_type(&f.order_type)?;
+    let tx=conn.transaction()?;
+    let (session,direction,status):(String,String,String)=tx.query_row("SELECT session_id,direction,status FROM trades WHERE trade_id=?1",[&f.trade_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    if matches!(status.as_str(),"CLOSED"|"CANCELLED"){return Err(AppError::Validation("Trade closed".into()));}
+    ensure_scoped_standard_fields(&tx,&[("fill.reason",required_text_present(f.note.as_deref()))])?;
+    let (tick,point)=instrument_spec_for_session(&tx,&session)?;
+    if !price_tick_aligned(f.price,tick){return Err(AppError::Validation("Fill price not tick aligned".into()));}
+    let old=read_legs(&tx,&f.trade_id,&direction,point)?;
+    let leg=old.iter().find(|x|x.leg_id==input.leg_id).ok_or_else(||AppError::Validation("Leg not in trade".into()))?;
+    if leg.open_quantity<=0.0{return Err(AppError::Validation("Leg closed; use a new trade for re-entry".into()));}
+    if f.action=="EXIT"&&f.quantity>leg.open_quantity{return Err(AppError::Validation("Exit exceeds leg open quantity".into()));}
+    let side=match(direction.as_str(),f.action.as_str()){("LONG","ENTRY")|("SHORT","EXIT")=>"BUY",("LONG","EXIT")|("SHORT","ENTRY")=>"SELL",_=>return Err(AppError::Validation("Invalid fill action".into()))};
+    let id=Uuid::new_v4().to_string();let now=Utc::now().to_rfc3339();
+    tx.execute("INSERT INTO execution_fills(execution_id,trade_id,occurred_at,action,side,price,quantity,order_type,commission,fees,source,note) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'MANUAL',?11)",params![id,f.trade_id,now,f.action,side,f.price,f.quantity,f.order_type,f.commission,f.fees,f.note])?;
+    tx.execute("INSERT INTO trade_leg_fills(execution_id,trade_id,leg_id) VALUES(?1,?2,?3)",params![id,f.trade_id,input.leg_id])?;
+    let legs=read_legs(&tx,&f.trade_id,&direction,point)?;let sum=leg_aggregate(&legs)?;
+    let status=if sum.open_qty<=0.0{"CLOSED"}else if sum.exit_qty>0.0{"PARTIALLY_CLOSED"}else{"OPEN"};
+    tx.execute("UPDATE trades SET status=?1 WHERE trade_id=?2",params![status,f.trade_id])?;
+    leg_snapshot(&tx,&f.trade_id,&legs,&direction,point,&now,Some("Leg fill"),None)?;
+    let detail=get_trade_detail(&tx,&f.trade_id)?;tx.commit()?;Ok(detail)
+}
+pub fn move_leg_stop(conn:&mut Connection,input:LegStopInput)->Result<TradeDetailDto,AppError>{
+    let f=input.stop;let tx=conn.transaction()?;
+    let (session,direction,status):(String,String,String)=tx.query_row("SELECT session_id,direction,status FROM trades WHERE trade_id=?1",[&f.trade_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    if matches!(status.as_str(),"CLOSED"|"CANCELLED"){return Err(AppError::Validation("Trade closed".into()));}
+    ensure_scoped_standard_fields(&tx,&[("management.reason",required_text_present(f.reason.as_deref()))])?;
+    let (tick,point)=instrument_spec_for_session(&tx,&session)?;
+    if !price_tick_aligned(f.stop_price,tick){return Err(AppError::Validation("Stop not tick aligned".into()));}
+    let old=read_legs(&tx,&f.trade_id,&direction,point)?;
+    if !old.iter().any(|x|x.leg_id==input.leg_id&&x.open_quantity>0.0){return Err(AppError::Validation("No open leg with this ID".into()));}
+    let now=Utc::now().to_rfc3339();
+    tx.execute("INSERT INTO trade_leg_stop_events(event_id,trade_id,leg_id,occurred_at,stop_price,reason) VALUES(?1,?2,?3,?4,?5,?6)",params![Uuid::new_v4().to_string(),f.trade_id,input.leg_id,now,f.stop_price,f.reason])?;
+    let legs=read_legs(&tx,&f.trade_id,&direction,point)?;
+    leg_snapshot(&tx,&f.trade_id,&legs,&direction,point,&now,f.reason.as_deref(),f.was_rule_compliant)?;
+    let detail=get_trade_detail(&tx,&f.trade_id)?;tx.commit()?;Ok(detail)
 }
 
 fn trade_risk_history(conn:&Connection,trade_id:&str)->Result<Vec<RiskSnapshotDto>,AppError>{
@@ -1643,7 +1809,9 @@ pub fn get_trade_detail(conn:&Connection,trade_id:&str)->Result<TradeDetailDto,A
     ).optional()?;
     let (_,point_value)=instrument_spec_for_session(conn,&metrics.session_id)?;
     let maximum_stop_exposure=maximum_stop_exposure(&fills,&risk_snapshots,&metrics.direction,point_value);
-    Ok(TradeDetailDto{metrics,fills,risk_snapshots,setup_at_decision,maximum_stop_exposure})
+    let legs=read_legs(conn,trade_id,&metrics.direction,point_value)?;
+    let maximum_stop_exposure=if legs.is_empty(){maximum_stop_exposure}else{None};
+    Ok(TradeDetailDto{metrics,fills,risk_snapshots,setup_at_decision,maximum_stop_exposure,legs})
 }
 
 /// Exact, read-only recovery for a possibly committed entry whose response

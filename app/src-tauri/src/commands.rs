@@ -697,6 +697,18 @@ pub fn move_trade_stop(app: AppHandle, input: MoveStopInput) -> Result<TradeDeta
 }
 
 #[tauri::command]
+pub fn create_multi_leg_trade(app: AppHandle,input:repository::MultiLegEntryInput)->Result<TradeDetailDto,AppError>{
+    let paths=AppPaths::from_app(&app)?;let mut conn=db::open_database(&paths.database())?;repository::create_multi_leg_trade(&mut conn,input)
+}
+#[tauri::command]
+pub fn add_leg_fill(app: AppHandle,input:repository::LegFillInput)->Result<TradeDetailDto,AppError>{
+    let paths=AppPaths::from_app(&app)?;let mut conn=db::open_database(&paths.database())?;repository::add_leg_fill(&mut conn,input)
+}
+#[tauri::command]
+pub fn move_leg_stop(app: AppHandle,input:repository::LegStopInput)->Result<TradeDetailDto,AppError>{
+    let paths=AppPaths::from_app(&app)?;let mut conn=db::open_database(&paths.database())?;repository::move_leg_stop(&mut conn,input)
+}
+#[tauri::command]
 pub fn list_unexecuted_trade_decisions(app: AppHandle, session_id: String) -> Result<Vec<CandidateDecisionDto>, AppError> {
     let paths=AppPaths::from_app(&app)?;
     let conn=db::open_database(&paths.database())?;
