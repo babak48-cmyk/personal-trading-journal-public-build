@@ -774,9 +774,9 @@ fn save_candidate_sources(
     use std::collections::HashMap;
     let mut created = HashMap::<&str, String>::new();
     for source in sources {
-        let mut source_id = source.source_type_id.as_str();
-        if let Some(draft) = source.zone_source.as_ref() {
-            if !created.contains_key(source_id) {
+        let draft_id = source.source_type_id.as_str();
+        let source_id = if let Some(draft) = source.zone_source.as_ref() {
+            if !created.contains_key(draft_id) {
                 let label = draft.label.trim();
                 if label.is_empty() || label.chars().count()>120 {
                     return Err(AppError::Validation("Zone-only source name must be 1–120 characters".into()));
@@ -806,10 +806,13 @@ fn save_candidate_sources(
                     "INSERT INTO zone_source_scopes(source_type_id,candidate_id,normalized_label) VALUES(?1,?2,?3)",
                     params![id,candidate_id,normalized],
                 )?;
-                created.insert(source_id,id);
+                created.insert(draft_id,id);
             }
-            source_id = created.get(source_id).ok_or_else(||AppError::Validation("Zone-only source could not be registered".into()))?;
-        }
+            created.get(draft_id).map(String::as_str)
+                .ok_or_else(||AppError::Validation("Zone-only source could not be registered".into()))?
+        } else {
+            draft_id
+        };
         conn.execute(
             "INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance,level_origin)
              VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE',?8)",
@@ -881,6 +884,7 @@ pub fn get_current_plan(conn: &Connection, session_id: &str) -> Result<CurrentPl
             let label:String=conn.query_row(
               "SELECT label FROM level_source_types WHERE source_type_id=?1",
               [&effective],|r|r.get(0))?;
+            let (source_price,_,_)=crate::source_price_corrections::effective_price(conn,&source_id,source_price)?;
             source_details.push(CandidateSourceInput{zone_source:None,source_label:Some(label.clone()),source_type_id:effective.clone(),level_origin,source_price,note,is_primary:Some(is_primary!=0)});
             source_type_ids.push(effective);
             sources.push(if revision>0{format!("{label} [corrected historical entry]")}else{label});
@@ -5334,6 +5338,35 @@ mod custom_lifecycle_completion_tests {
         assert_eq!(protected.maximum_stop_exposure, Some(2000.0));
         assert_eq!(protected.metrics.initial_risk_dollars, Some(1000.0));
         assert_eq!(protected.risk_snapshots.last().unwrap().risk_dollars, Some(0.0));
+    }
+
+    #[test]
+    fn zone_only_source_is_saved_once_with_two_origins_and_hidden_from_library() {
+        let (mut db, session) = db_and_session();
+        let mut input = plan(&session);
+        input.candidates[0].sources = ["Daily","H1"].into_iter().map(|origin| CandidateSourceInput {
+            source_type_id: "draft-source-id".into(),
+            zone_source: Some(ZoneSourceDraft {label:"Zone-specific reclaim".into(),group:"CUSTOM".into()}),
+            source_label: None,
+            level_origin: Some(origin.into()), source_price: Some(6000.0),
+            note: Some("Recorded reference".into()), is_primary: Some(origin=="Daily"),
+        }).collect();
+        confirm_initial_plan(&mut db, input).unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM zone_source_scopes"),1);
+        let sources = db.prepare(
+            "SELECT source_type_id,level_origin,source_price,note,is_primary FROM candidate_sources ORDER BY is_primary DESC",
+        ).unwrap().query_map([], |row| Ok((
+            row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,f64>(2)?,
+            row.get::<_,String>(3)?,row.get::<_,bool>(4)?,
+        ))).unwrap().collect::<Result<Vec<_>,_>>().unwrap();
+        assert_eq!(sources.len(),2);
+        assert_eq!(sources[0].0,sources[1].0);
+        assert_eq!(sources[0].1,"Daily");
+        assert_eq!(sources[1].1,"H1");
+        assert_eq!(sources[0].2,6000.0);
+        assert_eq!(sources[0].3,"Recorded reference");
+        assert!(sources[0].4);
+        assert!(!list_all_level_sources(&db).unwrap().iter().any(|source|source.source_type_id==sources[0].0));
     }
 
     fn trade_review(trade:&str,finalize:bool)->SaveTradeReviewInput{
