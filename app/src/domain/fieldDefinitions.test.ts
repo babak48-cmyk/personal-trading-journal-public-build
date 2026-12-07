@@ -47,3 +47,14 @@ describe('contextual help registry',()=>{
     expect(need?.helpExample).toMatch(/delta/i);
   });
 });
+
+it('uses the approved plan-relative quality definitions at capture and review',()=>{
+  for(const id of ['decision.quality','review.decisionQuality']){
+    const def=FIELD_DEFINITIONS.find(x=>x.id===id);
+    expect(def?.label).toBe('Decision Quality — Alignment with Your Plan');
+    expect(Object.keys(def?.optionHelp??{})).toEqual(['A','B','C','INVALID','UNCLEAR']);
+    expect(def?.optionHelp?.INVALID).toMatch(/violates essential plan conditions/i);
+    expect(def?.optionHelp?.UNCLEAR).toMatch(/insufficient information/i);
+    expect(def?.helpShort).toMatch(/independent/i);
+  }
+});

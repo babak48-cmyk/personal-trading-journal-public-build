@@ -69,3 +69,10 @@ it('shows saved Re-entry provenance in history and pending entry without inferri
   expect(renderToStaticMarkup(<PendingTradeDecisionRow decision={repeat} current={false} onResume={()=>{}}/>)).toContain('Re-entry from Trade');
   expect(renderToStaticMarkup(<DecisionHistoryList rows={[decision]}/>)).not.toContain('Re-entry from Trade');
 });
+
+it('keeps raw identifiers in closed technical references, not normal decision text',()=>{
+  const html=renderToStaticMarkup(<PendingTradeDecisionRow decision={{...decision,decision_quality:'A',reentry_from_trade_id:'previous-private-ref'}} zoneLabel="Test Zone" current={false} onResume={()=>{}}/>);
+  const main=html.split('<details><summary>Technical references</summary>')[0];
+  expect(main).toContain('Quality A');expect(main).toContain('Independent re-entry');expect(main).not.toContain('Decision ID:');expect(main).not.toContain('previous-private-ref');expect(main).not.toContain('UTC ');
+  expect(html).toContain('previous-private-ref');expect(html).toContain('<details><summary>Technical references</summary>');
+});
