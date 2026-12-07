@@ -1,7 +1,7 @@
 {
   "name": "personal-trading-journal-desktop",
   "private": true,
-  "version": "1.9.6-beta.1",
+  "version": "1.9.6",
   "type": "module",
   "scripts": {
     "dev": "vite",

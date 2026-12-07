@@ -249,18 +249,18 @@ pub fn assign_setup_to_zone(conn:&mut Connection,candidate_id:&str,version_id:&s
        FROM candidate_revisions WHERE candidate_revision_id=?6",
        params![id,number+1,stamp,version_id,reason,previous])?;
     let mut stmt=tx.prepare(
-      "SELECT source_type_id,source_price,direction,numeric_value,occurred_at,note,is_primary,provenance
+      "SELECT source_type_id,source_price,direction,numeric_value,occurred_at,note,is_primary,provenance,level_origin
        FROM candidate_sources WHERE candidate_id=?1 AND candidate_revision_id=?2 ORDER BY rowid")?;
     let old=stmt.query_map(params![candidate_id,previous],|r|Ok((
       r.get::<_,String>(0)?,r.get::<_,Option<f64>>(1)?,r.get::<_,Option<String>>(2)?,
       r.get::<_,Option<f64>>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<String>>(5)?,
-      r.get::<_,i64>(6)?,r.get::<_,String>(7)?)))?.collect::<Result<Vec<_>,_>>()?;
+      r.get::<_,i64>(6)?,r.get::<_,String>(7)?,r.get::<_,Option<String>>(8)?)))?.collect::<Result<Vec<_>,_>>()?;
     drop(stmt);
-    for (source,price,direction,value,observed,note,primary,provenance) in old {
+    for (source,price,direction,value,observed,note,primary,provenance,level_origin) in old {
       tx.execute(
-        "INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,direction,numeric_value,occurred_at,note,is_primary,provenance)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-        params![Uuid::new_v4().to_string(),candidate_id,id,source,price,direction,value,observed,note,primary,provenance])?;
+        "INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,direction,numeric_value,occurred_at,note,is_primary,provenance,level_origin)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+        params![Uuid::new_v4().to_string(),candidate_id,id,source,price,direction,value,observed,note,primary,provenance,level_origin])?;
     }
     tx.commit()?;
     Ok(id)

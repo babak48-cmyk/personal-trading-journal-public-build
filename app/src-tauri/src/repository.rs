@@ -151,8 +151,17 @@ pub struct EvidenceObservationDto {
     pub note: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct ZoneSourceDraft {
+    pub label: String,
+    pub group: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct CandidateSourceInput {
+    pub zone_source: Option<ZoneSourceDraft>,
+    pub source_label: Option<String>,
+    pub level_origin: Option<String>,
     pub source_type_id: String,
     pub is_primary: Option<bool>,
     pub source_price: Option<f64>,
@@ -216,6 +225,7 @@ pub struct CandidateCurrentDto {
     pub current_status: String,
     pub sources: Vec<String>,
     pub source_type_ids: Vec<String>,
+    pub source_details: Vec<CandidateSourceInput>,
     pub setup_version_id: Option<String>,
 }
 
@@ -358,6 +368,17 @@ fn seed_default_instruments(conn: &Connection, workspace_id: &str) -> Result<(),
 fn seed_level_sources(conn: &Connection, workspace_id: &str) -> Result<(), AppError> {
     let items = [
         ("PRIOR_DAY_HIGH","Prior Day High","PRICE_AUCTION"),("PRIOR_DAY_LOW","Prior Day Low","PRICE_AUCTION"),
+        ("PRIOR_DAY_CLOSE","Prior Day Close","PRICE_AUCTION"),("CURRENT_DAY_OPEN","Current Day Open","PRICE_AUCTION"),
+        ("CURRENT_DAY_HIGH","Current Day High","PRICE_AUCTION"),("CURRENT_DAY_LOW","Current Day Low","PRICE_AUCTION"),
+        ("PRIOR_WEEK_HIGH","Prior Week High","PRICE_AUCTION"),("PRIOR_WEEK_LOW","Prior Week Low","PRICE_AUCTION"),("PRIOR_WEEK_CLOSE","Prior Week Close","PRICE_AUCTION"),("CURRENT_WEEK_OPEN","Current Week Open","PRICE_AUCTION"),
+        ("PRIOR_MONTH_HIGH","Prior Month High","PRICE_AUCTION"),("PRIOR_MONTH_LOW","Prior Month Low","PRICE_AUCTION"),("PRIOR_MONTH_CLOSE","Prior Month Close","PRICE_AUCTION"),("CURRENT_MONTH_OPEN","Current Month Open","PRICE_AUCTION"),
+        ("OVERNIGHT_HIGH","Overnight High","PRICE_AUCTION"),("OVERNIGHT_LOW","Overnight Low","PRICE_AUCTION"),("SESSION_OPEN","Session Open","PRICE_AUCTION"),("OPENING_RANGE_HIGH","Opening Range High","PRICE_AUCTION"),("OPENING_RANGE_LOW","Opening Range Low","PRICE_AUCTION"),
+        ("SETTLEMENT","Settlement","PRICE_AUCTION"),
+        ("HVN","High Volume Node","PRICE_AUCTION"),("LVN","Low Volume Node","PRICE_AUCTION"),("VWAP","VWAP","PRICE_AUCTION"),("TWAP","TWAP","PRICE_AUCTION"),
+        ("VWAP_UPPER","VWAP Upper Band","PRICE_AUCTION"),("VWAP_LOWER","VWAP Lower Band","PRICE_AUCTION"),("DEVELOPING_POC","Developing POC","PRICE_AUCTION"),("NAKED_POC","Naked POC","PRICE_AUCTION"),
+        ("HIGHER_HIGH","Higher High","STRUCTURE"),("HIGHER_LOW","Higher Low","STRUCTURE"),("LOWER_HIGH","Lower High","STRUCTURE"),("LOWER_LOW","Lower Low","STRUCTURE"),
+        ("SUPPORT","Support","STRUCTURE"),("RESISTANCE","Resistance","STRUCTURE"),("BREAKOUT_LEVEL","Breakout Level","STRUCTURE"),("RETEST_LEVEL","Retest Level","STRUCTURE"),("ORDER_BLOCK","Order Block","STRUCTURE"),("FVG","Fair Value Gap","STRUCTURE"),
+        ("VOLUME_CLUSTER","Volume Cluster","VOLUME"),("DELTA_EXTREME","Delta Extreme","VOLUME"),("STACKED_IMBALANCE","Stacked Imbalance","VOLUME"),("ABSORPTION_LEVEL","Absorption Level","VOLUME"),("UNFINISHED_AUCTION","Unfinished Auction","VOLUME"),("EXHAUSTION_LEVEL","Exhaustion Level","VOLUME"),
         ("VAH","Value Area High","PRICE_AUCTION"),("VAL","Value Area Low","PRICE_AUCTION"),("POC","POC","PRICE_AUCTION"),
         ("IB_HIGH","IB High","PRICE_AUCTION"),("IB_LOW","IB Low","PRICE_AUCTION"),("HOURLY_POC","Hourly POC","PRICE_AUCTION"),
         ("P2","P2","STRUCTURE"),("P3","P3","STRUCTURE"),("PREVIOUS_HIGH","Previous High","STRUCTURE"),
@@ -586,9 +607,9 @@ fn level_source_storage_group(group: &str) -> (&str, Option<&str>) {
 fn query_level_sources(conn: &Connection, active_only: bool) -> Result<Vec<LevelSourceTypeDto>, AppError> {
     let workspace_id = ensure_default_workspace(conn)?;
     let sql = if active_only {
-        "SELECT source_type_id,code,label,COALESCE(manager_group,source_group),active,user_defined,description,display_order FROM level_source_types WHERE workspace_id=?1 AND active=1 ORDER BY display_order,label"
+        "SELECT source_type_id,code,label,COALESCE(manager_group,source_group),active,user_defined,description,display_order FROM level_source_types WHERE workspace_id=?1 AND active=1 AND source_type_id NOT IN (SELECT source_type_id FROM zone_source_scopes) ORDER BY display_order,label"
     } else {
-        "SELECT source_type_id,code,label,COALESCE(manager_group,source_group),active,user_defined,description,display_order FROM level_source_types WHERE workspace_id=?1 ORDER BY display_order,label"
+        "SELECT source_type_id,code,label,COALESCE(manager_group,source_group),active,user_defined,description,display_order FROM level_source_types WHERE workspace_id=?1 AND source_type_id NOT IN (SELECT source_type_id FROM zone_source_scopes) ORDER BY display_order,label"
     };
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([workspace_id], |r| Ok(LevelSourceTypeDto{
@@ -620,6 +641,14 @@ pub fn create_level_source(conn: &Connection, input: CreateLevelSourceInput) -> 
         return Err(AppError::Validation("new sources should use a trading category or Custom".into()));
     }
     let workspace_id = ensure_default_workspace(conn)?;
+    let duplicate: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM level_source_types WHERE workspace_id=?1 AND lower(trim(label))=lower(?2)
+           AND source_type_id NOT IN (SELECT source_type_id FROM zone_source_scopes))",
+        params![workspace_id,label], |row| row.get(0),
+    )?;
+    if duplicate {
+        return Err(AppError::Validation("A library source already uses this name, including inactive sources".into()));
+    }
     let id = format!("source-user-{}", Uuid::new_v4());
     let code = format!("CUSTOM_{}", Uuid::new_v4().simple());
     let next_order: i64 = conn.query_row(
@@ -640,7 +669,7 @@ pub fn update_level_source(conn: &Connection, input: UpdateLevelSourceInput) -> 
     if label.is_empty() { return Err(AppError::Validation("level source name is required".into())); }
     validate_level_source_group(&input.source_group)?;
     let (code,): (String,) = conn.query_row(
-        "SELECT code FROM level_source_types WHERE source_type_id=?1",
+        "SELECT code FROM level_source_types WHERE source_type_id=?1 AND source_type_id NOT IN (SELECT source_type_id FROM zone_source_scopes)",
         [&input.source_type_id], |r| Ok((r.get(0)?,))
     ).map_err(|_| AppError::Validation("level source does not exist".into()))?;
     if matches!(code.as_str(), "MANUAL"|"OTHER") && !input.active {
@@ -662,7 +691,7 @@ pub fn reorder_level_sources(conn: &mut Connection, input: ReorderLevelSourcesIn
     if input.source_type_ids.is_empty() { return query_level_sources(conn, false); }
     let workspace_id = ensure_default_workspace(conn)?;
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM level_source_types WHERE workspace_id=?1",
+        "SELECT COUNT(*) FROM level_source_types WHERE workspace_id=?1 AND source_type_id NOT IN (SELECT source_type_id FROM zone_source_scopes)",
         [&workspace_id], |r| r.get(0)
     )?;
     if count as usize != input.source_type_ids.len() {
@@ -671,7 +700,7 @@ pub fn reorder_level_sources(conn: &mut Connection, input: ReorderLevelSourcesIn
     let tx = conn.transaction()?;
     for (index,id) in input.source_type_ids.iter().enumerate() {
         let changed = tx.execute(
-            "UPDATE level_source_types SET display_order=?1 WHERE workspace_id=?2 AND source_type_id=?3",
+            "UPDATE level_source_types SET display_order=?1 WHERE workspace_id=?2 AND source_type_id=?3 AND source_type_id NOT IN (SELECT source_type_id FROM zone_source_scopes)",
             params![(index as i64)+1,workspace_id,id],
         )?;
         if changed != 1 {
@@ -739,6 +768,61 @@ fn validate_candidate(c: &CandidateDraftInput) -> Result<(), AppError> {
     Ok(())
 }
 
+fn save_candidate_sources(
+    conn: &Connection, candidate_id: &str, revision_id: &str, sources: &[CandidateSourceInput],
+) -> Result<(), AppError> {
+    use std::collections::HashMap;
+    let mut created = HashMap::<&str, String>::new();
+    for source in sources {
+        let draft_id = source.source_type_id.as_str();
+        let source_id = if let Some(draft) = source.zone_source.as_ref() {
+            if !created.contains_key(draft_id) {
+                let label = draft.label.trim();
+                if label.is_empty() || label.chars().count()>120 {
+                    return Err(AppError::Validation("Zone-only source name must be 1–120 characters".into()));
+                }
+                validate_level_source_group(&draft.group)?;
+                let workspace_id: String = conn.query_row(
+                    "SELECT s.workspace_id FROM candidates c JOIN sessions s ON s.session_id=c.session_id WHERE c.candidate_id=?1",
+                    [candidate_id], |row|row.get(0),
+                )?;
+                let normalized = label.to_lowercase();
+                let duplicate: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM level_source_types t LEFT JOIN zone_source_scopes z USING(source_type_id)
+                      WHERE t.workspace_id=?1 AND ((z.candidate_id IS NULL AND lower(trim(t.label))=lower(?2))
+                        OR (z.candidate_id=?3 AND z.normalized_label=?4)))",
+                    params![workspace_id,label,candidate_id,normalized], |row|row.get(0),
+                )?;
+                if duplicate {
+                    return Err(AppError::Validation("A library or Zone-only source already uses this name".into()));
+                }
+                let id = format!("source-zone-{}",Uuid::new_v4());
+                let (group, manager_group)=level_source_storage_group(&draft.group);
+                conn.execute(
+                    "INSERT INTO level_source_types(source_type_id,workspace_id,code,label,source_group,manager_group,active,user_defined)
+                     VALUES(?1,?2,?1,?3,?4,?5,0,1)", params![id,workspace_id,label,group,manager_group],
+                )?;
+                conn.execute(
+                    "INSERT INTO zone_source_scopes(source_type_id,candidate_id,normalized_label) VALUES(?1,?2,?3)",
+                    params![id,candidate_id,normalized],
+                )?;
+                created.insert(draft_id,id);
+            }
+            created.get(draft_id).map(String::as_str)
+                .ok_or_else(||AppError::Validation("Zone-only source could not be registered".into()))?
+        } else {
+            draft_id
+        };
+        conn.execute(
+            "INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance,level_origin)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE',?8)",
+            params![Uuid::new_v4().to_string(),candidate_id,revision_id,source_id,source.source_price,source.note,
+                i64::from(source.is_primary.unwrap_or(false)),source.level_origin],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn confirm_initial_plan(conn: &mut Connection, input: ConfirmInitialPlanInput) -> Result<ConfirmPlanResult, AppError> {
     if !matches!(input.initial_bias.as_str(), "LONG"|"SHORT"|"NEUTRAL"|"MIXED"|"UNKNOWN") { return Err(AppError::Validation("invalid bias".into())); }
     if input.candidates.is_empty() { return Err(AppError::Validation("initial plan requires at least one candidate zone".into())); }
@@ -776,10 +860,7 @@ pub fn confirm_initial_plan(conn: &mut Connection, input: ConfirmInitialPlanInpu
         tx.execute("INSERT INTO candidate_revisions(candidate_revision_id,candidate_id,revision_number,created_at,directional_intent,trend_relationship,price_mode,price_from,price_to,reference_price,required_conditions_json,invalidation_conditions_json,notes,change_type,provenance) VALUES(?1,?2,1,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'CREATE','NATIVE')",
             params![crid,candidate_id,now,c.directional_intent,c.trend_relationship,c.price_mode,c.price_from,c.price_to,c.reference_price,serde_json::to_string(&c.required_conditions)?,serde_json::to_string(&c.invalidation_conditions)?,c.notes])?;
         tx.execute("INSERT INTO candidate_status_events(status_event_id,candidate_id,occurred_at,status,provenance) VALUES(?1,?2,?3,'PLANNED','NATIVE')",params![seid,candidate_id,now])?;
-        for s in &c.sources {
-            let csid=Uuid::new_v4().to_string();
-            tx.execute("INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE')",params![csid,candidate_id,crid,s.source_type_id,s.source_price,s.note,if s.is_primary.unwrap_or(false){1}else{0}])?;
-        }
+        save_candidate_sources(&tx,&candidate_id,&crid,&c.sources)?;
         ids.push(candidate_id);
     }
     tx.commit()?;
@@ -795,20 +876,22 @@ pub fn get_current_plan(conn: &Connection, session_id: &str) -> Result<CurrentPl
     let mut candidates=Vec::new();
     for (id,label,intent,trend,pm,pf,pt,rp,current_revision_id,required_json,invalidation_json,notes,setup_version_id) in base {
         let status:String=conn.query_row("SELECT status FROM candidate_status_events WHERE candidate_id=?1 ORDER BY occurred_at DESC,rowid DESC LIMIT 1",[&id],|r|r.get(0)).optional()?.unwrap_or_else(||"PLANNED".into());
-        let mut sstmt=conn.prepare("SELECT cs.candidate_source_id,cs.source_type_id FROM candidate_sources cs WHERE cs.candidate_id=?1 AND cs.candidate_revision_id=?2 ORDER BY cs.is_primary DESC,cs.rowid")?;
-        let source_rows=sstmt.query_map(params![&id,&current_revision_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<Result<Vec<_>,_>>()?;
-        let mut source_type_ids=Vec::new();let mut sources=Vec::new();
-        for (source_id,original_type) in source_rows {
+        let mut sstmt=conn.prepare("SELECT cs.candidate_source_id,cs.source_type_id,cs.level_origin,cs.source_price,cs.note,cs.is_primary FROM candidate_sources cs WHERE cs.candidate_id=?1 AND cs.candidate_revision_id=?2 ORDER BY cs.is_primary DESC,cs.rowid")?;
+        let source_rows=sstmt.query_map(params![&id,&current_revision_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<f64>>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,i64>(5)?)))?.collect::<Result<Vec<_>,_>>()?;
+        let mut source_type_ids=Vec::new();let mut sources=Vec::new();let mut source_details=Vec::new();
+        for (source_id,original_type,level_origin,source_price,note,is_primary) in source_rows {
             let (effective,revision,_)=crate::source_type_corrections::effective_type(conn,&source_id,&original_type)?;
             let label:String=conn.query_row(
               "SELECT label FROM level_source_types WHERE source_type_id=?1",
               [&effective],|r|r.get(0))?;
+            let (source_price,_,_)=crate::source_price_corrections::effective_price(conn,&source_id,source_price)?;
+            source_details.push(CandidateSourceInput{zone_source:None,source_label:Some(label.clone()),source_type_id:effective.clone(),level_origin,source_price,note,is_primary:Some(is_primary!=0)});
             source_type_ids.push(effective);
             sources.push(if revision>0{format!("{label} [corrected historical entry]")}else{label});
         }
         let required_conditions=required_json.as_deref().and_then(|x|serde_json::from_str(x).ok()).unwrap_or_default();
         let invalidation_conditions=invalidation_json.as_deref().and_then(|x|serde_json::from_str(x).ok()).unwrap_or_default();
-        candidates.push(CandidateCurrentDto{candidate_id:id,label,directional_intent:intent,trend_relationship:trend,price_mode:pm,price_from:pf,price_to:pt,reference_price:rp,required_conditions,invalidation_conditions,notes,current_status:status,sources,source_type_ids,setup_version_id});
+        candidates.push(CandidateCurrentDto{candidate_id:id,label,directional_intent:intent,trend_relationship:trend,price_mode:pm,price_from:pf,price_to:pt,reference_price:rp,required_conditions,invalidation_conditions,notes,current_status:status,sources,source_type_ids,source_details,setup_version_id});
     }
     Ok(CurrentPlanDto{session_id:session_id.to_string(),revision_id,revision_number:rev_num,created_at,initial_bias:bias,market_posture:posture,main_scenario,alternative_scenario,candidates})
 }
@@ -833,7 +916,7 @@ pub fn add_live_candidate(conn: &mut Connection, input: AddLiveCandidateInput) -
     tx.execute("INSERT INTO candidate_revisions(candidate_revision_id,candidate_id,revision_number,created_at,directional_intent,trend_relationship,price_mode,price_from,price_to,reference_price,required_conditions_json,invalidation_conditions_json,notes,change_type,change_reason,provenance) VALUES(?1,?2,1,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'CREATE',?13,'NATIVE')",
         params![crid,candidate_id,now,c.directional_intent,c.trend_relationship,c.price_mode,c.price_from,c.price_to,c.reference_price,serde_json::to_string(&c.required_conditions)?,serde_json::to_string(&c.invalidation_conditions)?,c.notes,input.why_changed])?;
     tx.execute("INSERT INTO candidate_status_events(status_event_id,candidate_id,occurred_at,status,reason,provenance) VALUES(?1,?2,?3,'PLANNED','Added during active session','NATIVE')",params![seid,candidate_id,now])?;
-    for source in &c.sources { let csid=Uuid::new_v4().to_string(); tx.execute("INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE')",params![csid,candidate_id,crid,source.source_type_id,source.source_price,source.note,if source.is_primary.unwrap_or(false){1}else{0}])?; }
+    save_candidate_sources(&tx,&candidate_id,&crid,&c.sources)?;
     tx.execute("UPDATE sessions SET updated_at=?1 WHERE session_id=?2",params![now,input.session_id])?;
     tx.commit()?;
     Ok(AddLiveCandidateResult{plan_revision_id,candidate_id})
@@ -915,7 +998,7 @@ pub fn create_plan_revision(conn: &mut Connection, input: CreatePlanRevisionInpu
 
 pub fn revise_candidate(conn: &mut Connection, input: ReviseCandidateInput) -> Result<String, AppError> {
     if input.change_reason.trim().is_empty() { return Err(AppError::Validation("candidate revision requires a reason".into())); }
-    let candidate_stub=CandidateDraftInput{label:None,directional_intent:input.directional_intent.clone(),trend_relationship:input.trend_relationship.clone(),price_mode:input.price_mode.clone(),price_from:input.price_from,price_to:input.price_to,reference_price:input.reference_price,identified_when:"DURING_SESSION".into(),required_conditions:input.required_conditions.clone(),invalidation_conditions:input.invalidation_conditions.clone(),notes:input.notes.clone(),sources:input.sources.iter().map(|s|CandidateSourceInput{source_type_id:s.source_type_id.clone(),is_primary:s.is_primary,source_price:s.source_price,note:s.note.clone()}).collect()};
+    let candidate_stub=CandidateDraftInput{label:None,directional_intent:input.directional_intent.clone(),trend_relationship:input.trend_relationship.clone(),price_mode:input.price_mode.clone(),price_from:input.price_from,price_to:input.price_to,reference_price:input.reference_price,identified_when:"DURING_SESSION".into(),required_conditions:input.required_conditions.clone(),invalidation_conditions:input.invalidation_conditions.clone(),notes:input.notes.clone(),sources:input.sources.iter().map(|s|s.clone()).collect()};
     validate_candidate(&candidate_stub)?;
     let tx=conn.transaction()?;
     let session_status:String=tx.query_row("SELECT s.status FROM candidates c JOIN sessions s ON s.session_id=c.session_id WHERE c.candidate_id=?1",[&input.candidate_id],|r|r.get(0))?;
@@ -924,7 +1007,7 @@ pub fn revise_candidate(conn: &mut Connection, input: ReviseCandidateInput) -> R
     let id=Uuid::new_v4().to_string(); let now=Utc::now().to_rfc3339();
     tx.execute("INSERT INTO candidate_revisions(candidate_revision_id,candidate_id,revision_number,created_at,previous_revision_id,directional_intent,trend_relationship,price_mode,price_from,price_to,reference_price,required_conditions_json,invalidation_conditions_json,notes,change_type,change_reason,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,'NATIVE')",
         params![id,input.candidate_id,prev_num+1,now,prev_id,input.directional_intent,input.trend_relationship,input.price_mode,input.price_from,input.price_to,input.reference_price,serde_json::to_string(&input.required_conditions)?,serde_json::to_string(&input.invalidation_conditions)?,input.notes,input.change_type,input.change_reason])?;
-    for source in &input.sources { let csid=Uuid::new_v4().to_string(); tx.execute("INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price,note,is_primary,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,'NATIVE')",params![csid,input.candidate_id,id,source.source_type_id,source.source_price,source.note,if source.is_primary.unwrap_or(false){1}else{0}])?; }
+    save_candidate_sources(&tx,&input.candidate_id,&id,&input.sources)?;
     tx.commit()?; Ok(id)
 }
 
@@ -1242,6 +1325,7 @@ pub struct SetupAtDecisionDto {
 
 #[derive(Debug, Serialize)]
 pub struct TradeDetailDto {
+    pub legs: Vec<TradeLegDto>,
     pub maximum_stop_exposure: Option<f64>,
     pub metrics: TradeMetricsDto,
     /// Read-only snapshot from the TRADE's stored decision-time version ID,
@@ -1358,6 +1442,7 @@ fn trade_execution_ledger(conn:&Connection,trade_id:&str,direction:&str,point_va
     use crate::fill_corrections::{effective_fill_number,FillField};
     // Resolve the complete audited, append-only effective value chain before
     // calculating Gross / Net / R. A missing charge remains UNKNOWN, not zero.
+    if has_trade_legs(conn,trade_id)? { return Ok(leg_aggregate(&read_legs(conn,trade_id,direction,point_value)?)?); }
     let mut stmt=conn.prepare(
         "SELECT execution_id,action,price,quantity,commission,fees
          FROM execution_fills WHERE trade_id=?1 ORDER BY COALESCE(occurred_at,''),rowid")?;
@@ -1426,10 +1511,11 @@ fn trade_metrics(conn: &Connection, trade_id: &str) -> Result<TradeMetricsDto,Ap
             conn,&id,original)?.0,
         None=>None
     };
-    let latest_stop:Option<f64>=conn.query_row(
+    let mut latest_stop:Option<f64>=conn.query_row(
         "SELECT stop_price FROM risk_snapshots WHERE trade_id=?1 AND stop_price IS NOT NULL ORDER BY occurred_at DESC,rowid DESC LIMIT 1",
         [trade_id], |r| r.get(0)
     ).optional()?;
+    if has_trade_legs(conn,trade_id)? {let legs=read_legs(conn,trade_id,&direction,point_value)?;let open:Vec<_>=legs.iter().filter(|l|l.open_quantity>0.0).collect();latest_stop=open.first().map(|l|l.latest_stop_price).filter(|p|open.iter().all(|l|l.latest_stop_price==*p));}
     let rr=match(net,initial_risk){(Some(n),Some(r)) if r>0.0=>Some(n/r),_=>None};
     Ok(TradeMetricsDto{trade_id:trade_id.into(),session_id,candidate_id,identity:trade_record_identity(conn,trade_id)?,direction,status,average_entry:state.open_average_entry.or(state.last_average_entry),total_entry_quantity:state.entry_qty,total_exit_quantity:state.exit_qty,open_quantity:state.open_qty,latest_stop_price:latest_stop,initial_risk_dollars:initial_risk,gross_realized_pnl:gross,net_realized_pnl:net,realized_r:rr,fill_count:state.fill_count})
 }
@@ -1476,6 +1562,7 @@ pub fn create_trade_with_entry(conn:&mut Connection,input:CreateTradeExecutionIn
 }
 
 pub fn add_trade_fill(conn:&mut Connection,input:AddTradeFillInput)->Result<TradeDetailDto,AppError>{
+    if has_trade_legs(conn,&input.trade_id)? {return Err(AppError::Validation("Select a leg for this fill".into()));}
     validate_execution_quantity(input.quantity)?;
     validate_execution_costs(input.commission,input.fees)?;
     if !matches!(input.action.as_str(),"ENTRY"|"EXIT"){return Err(AppError::Validation("action must be ENTRY or EXIT".into()));}
@@ -1508,6 +1595,7 @@ pub fn add_trade_fill(conn:&mut Connection,input:AddTradeFillInput)->Result<Trad
 }
 
 pub fn move_trade_stop(conn:&mut Connection,input:MoveStopInput)->Result<TradeDetailDto,AppError>{
+    if has_trade_legs(conn,&input.trade_id)? {return Err(AppError::Validation("Select a leg for this stop".into()));}
     let tx=conn.transaction()?;
     let (session_id,direction,status):(String,String,String)=tx.query_row("SELECT session_id,direction,status FROM trades WHERE trade_id=?1",[&input.trade_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     if matches!(status.as_str(),"CLOSED"|"CANCELLED"){return Err(AppError::Validation("cannot move stop on a closed/cancelled trade".into()));}
@@ -1522,6 +1610,234 @@ pub fn move_trade_stop(conn:&mut Connection,input:MoveStopInput)->Result<TradeDe
     let now=Utc::now().to_rfc3339(); let id=Uuid::new_v4().to_string();
     tx.execute("INSERT INTO risk_snapshots(risk_snapshot_id,trade_id,occurred_at,snapshot_type,stop_price,quantity,risk_dollars,change_reason,was_rule_compliant,provenance) VALUES(?1,?2,?3,'MODIFIED',?4,?5,?6,?7,?8,'NATIVE')",params![id,input.trade_id,now,input.stop_price,open,risk,input.reason,input.was_rule_compliant.map(|x|if x{1}else{0})])?;
     tx.commit()?; get_trade_detail(conn,&input.trade_id)
+}
+
+
+#[derive(Debug, Deserialize)]
+pub struct MultiLegEntryInput {
+    pub decision_id:String,
+    pub legs:Vec<LegEntryInput>,
+}
+#[derive(Debug, Deserialize)]
+pub struct LegEntryInput {
+    pub entry_price:f64,
+    pub quantity:f64,
+    pub stop_price:f64,
+    pub planned_target_price:Option<f64>,
+    pub order_type:Option<String>,
+    pub commission:Option<f64>,
+    pub fees:Option<f64>,
+}
+#[derive(Debug, Deserialize)]
+pub struct LegFillInput {
+    pub capture_id: Uuid,
+    pub leg_id:String,
+    pub fill:AddTradeFillInput,
+}
+#[derive(Debug, Deserialize)]
+pub struct LegStopInput {
+    pub leg_id:String,
+    pub stop:MoveStopInput,
+}
+#[derive(Debug, Serialize)]
+pub struct LegStopEvent {
+    pub event_id: String,
+    pub occurred_at: String,
+    pub stop_price: f64,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TradeLegDto {
+    pub leg_id:String,
+    pub leg_number:i64,
+    pub initial_entry_price:f64,
+    pub initial_quantity:f64,
+    pub initial_stop_price:f64,
+    pub initial_target_price:Option<f64>,
+    pub latest_stop_price:f64,
+    pub open_quantity:f64,
+    pub average_entry:Option<f64>,
+    pub gross_realized_pnl:Option<f64>,
+    pub net_realized_pnl:Option<f64>,
+    pub execution_ids:Vec<String>,
+    pub stop_events: Vec<LegStopEvent>,
+    #[serde(skip)]
+    ledger:ExecutionLedger,
+}
+fn has_trade_legs(conn:&Connection,trade_id:&str)->Result<bool,AppError>{
+    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM trade_legs WHERE trade_id=?1)",[trade_id],|r|r.get(0))?)
+}
+fn read_legs(conn:&Connection,trade_id:&str,direction:&str,point:f64)->Result<Vec<TradeLegDto>,AppError>{
+    use crate::fill_corrections::{effective_fill_number,FillField};
+    let mut st=conn.prepare("SELECT leg_id,leg_number,initial_entry_price,initial_quantity,initial_stop_price,initial_target_price FROM trade_legs WHERE trade_id=?1 ORDER BY leg_number")?;
+    let base=st.query_map([trade_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,f64>(2)?,r.get::<_,f64>(3)?,r.get::<_,f64>(4)?,r.get::<_,Option<f64>>(5)?)))?.collect::<Result<Vec<_>,_>>()?;
+    if base.is_empty(){return Ok(vec![]);}
+    let missing:i64=conn.query_row("SELECT COUNT(*) FROM execution_fills f LEFT JOIN trade_leg_fills l ON l.execution_id=f.execution_id WHERE f.trade_id=?1 AND l.execution_id IS NULL",[trade_id],|r|r.get(0))?;
+    if missing>0{return Err(AppError::Validation("Multi-leg trade contains unattributed fills".into()));}
+    let mut out=Vec::new();
+    for (leg_id,leg_number,initial_entry_price,initial_quantity,initial_stop_price,initial_target_price) in base{
+        let mut fs=conn.prepare("SELECT f.execution_id,f.action,f.price,f.quantity,f.commission,f.fees FROM execution_fills f JOIN trade_leg_fills l ON l.execution_id=f.execution_id WHERE l.trade_id=?1 AND l.leg_id=?2 ORDER BY COALESCE(f.occurred_at,''),f.rowid")?;
+        let raw=fs.query_map(params![trade_id,leg_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,f64>(2)?,r.get::<_,f64>(3)?,r.get::<_,Option<f64>>(4)?,r.get::<_,Option<f64>>(5)?)))?.collect::<Result<Vec<_>,_>>()?;
+        let mut events=Vec::new();let mut ids=Vec::new();let mut unknown=0;
+        for (id,action,p,q,c,f) in raw{
+            let p=effective_fill_number(conn,&id,FillField::Price,Some(p))?.ok_or_else(||AppError::Validation("Missing corrected price".into()))?;
+            let q=effective_fill_number(conn,&id,FillField::Quantity,Some(q))?.ok_or_else(||AppError::Validation("Missing corrected quantity".into()))?;
+            let c=effective_fill_number(conn,&id,FillField::Commission,c)?;let f=effective_fill_number(conn,&id,FillField::Fees,f)?;
+            unknown+=usize::from(c.is_none())+usize::from(f.is_none());
+            events.push((action,p,q,c.unwrap_or(0.0),f.unwrap_or(0.0)));ids.push(id);
+        }
+        let mut ledger=execution_ledger(&events,direction,point)?;ledger.unknown_cost_fields=unknown;
+        let mut stop_query = conn.prepare(
+            "SELECT event_id,occurred_at,stop_price,reason FROM trade_leg_stop_events
+             WHERE trade_id=?1 AND leg_id=?2 ORDER BY occurred_at,rowid",
+        )?;
+        let stop_events = stop_query.query_map(params![trade_id,leg_id], |row| Ok(LegStopEvent {
+            event_id: row.get(0)?, occurred_at: row.get(1)?, stop_price: row.get(2)?, reason: row.get(3)?,
+        }))?.collect::<Result<Vec<_>, _>>()?;
+        let latest_stop_price = stop_events.last().map_or(initial_stop_price, |event| event.stop_price);
+        let net=if unknown==0{ledger.gross_realized.map(|g|g-ledger.costs)}else{None};
+        out.push(TradeLegDto{leg_id,leg_number,initial_entry_price,initial_quantity,initial_stop_price,initial_target_price,latest_stop_price,open_quantity:ledger.open_qty,average_entry:ledger.open_average_entry.or(ledger.last_average_entry),gross_realized_pnl:ledger.gross_realized,net_realized_pnl:net,execution_ids:ids,stop_events,ledger});
+    }
+    Ok(out)
+}
+fn leg_aggregate(legs:&[TradeLegDto])->Result<ExecutionLedger,AppError>{
+    let mut sum=ExecutionLedger::default();let mut open_value=0.0;let mut initial_value=0.0;let mut initial_qty=0.0;
+    for l in legs{
+        let x=&l.ledger;sum.entry_qty+=x.entry_qty;sum.exit_qty+=x.exit_qty;sum.open_qty+=x.open_qty;
+        sum.costs+=x.costs;sum.unknown_cost_fields+=x.unknown_cost_fields;sum.fill_count+=x.fill_count;
+        if let Some(g)=x.gross_realized{sum.gross_realized=Some(sum.gross_realized.unwrap_or(0.0)+g);}
+        if let Some(avg)=x.open_average_entry{open_value+=avg*x.open_qty;}
+        initial_value+=l.initial_entry_price*l.initial_quantity;initial_qty+=l.initial_quantity;
+    }
+    if sum.open_qty>0.0{sum.open_average_entry=Some(open_value/sum.open_qty);}
+    if initial_qty>0.0{sum.last_average_entry=Some(initial_value/initial_qty);}
+    Ok(sum)
+}
+fn leg_snapshot(conn:&Connection,trade_id:&str,legs:&[TradeLegDto],direction:&str,point:f64,now:&str,reason:Option<&str>,compliant:Option<bool>)->Result<(),AppError>{
+    let sign=if direction=="LONG"{1.0}else{-1.0};let mut risk=0.0;let mut qty=0.0;
+    let open:Vec<_>=legs.iter().filter(|l|l.open_quantity>0.0).collect();
+    for l in &open{let avg=l.ledger.open_average_entry.ok_or_else(||AppError::Validation("Missing open cost basis".into()))?;risk+=((avg-l.latest_stop_price)*sign).max(0.0)*point*l.open_quantity;qty+=l.open_quantity;}
+    let shared=open.first().map(|x|x.latest_stop_price).filter(|p|open.iter().all(|x|x.latest_stop_price==*p));
+    conn.execute("INSERT INTO risk_snapshots(risk_snapshot_id,trade_id,occurred_at,snapshot_type,stop_price,quantity,risk_dollars,change_reason,was_rule_compliant,provenance) VALUES(?1,?2,?3,'MODIFIED',?4,?5,?6,?7,?8,'NATIVE')",params![Uuid::new_v4().to_string(),trade_id,now,shared,qty,risk,reason,compliant.map(i64::from)])?;
+    Ok(())
+}
+pub fn create_multi_leg_trade(conn:&mut Connection,input:MultiLegEntryInput)->Result<TradeDetailDto,AppError>{
+    if input.legs.len()<2{return Err(AppError::Validation("Multi-leg requires at least two legs".into()));}
+    let tx=conn.transaction()?;
+    let (session_id,candidate_id,kind,direction):(String,Option<String>,String,Option<String>)=tx.query_row("SELECT session_id,candidate_id,decision_type,intended_direction FROM candidate_decisions WHERE decision_id=?1",[&input.decision_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+    let direction=direction.filter(|x|matches!(x.as_str(),"LONG"|"SHORT")).ok_or_else(||AppError::Validation("Invalid trade direction".into()))?;
+    if kind!="TRADE"{return Err(AppError::Validation("Requires TRADE decision".into()));}
+    let (tick,point)=instrument_spec_for_session(&tx,&session_id)?;
+    ensure_scoped_standard_fields(&tx,&[("trade.plannedTarget",input.legs.iter().all(|l|l.planned_target_price.is_some()))])?;
+    let mut risk=0.0;let mut qty=0.0;let mut value=0.0;
+    for l in &input.legs{
+        validate_execution_quantity(l.quantity)?;validate_execution_costs(l.commission,l.fees)?;validate_order_type(&l.order_type)?;
+        if !price_tick_aligned(l.entry_price,tick)||!price_tick_aligned(l.stop_price,tick)||l.planned_target_price.is_some_and(|p|!price_tick_aligned(p,tick)){return Err(AppError::Validation("Leg prices must align to tick size".into()));}
+        if (direction=="LONG"&&l.stop_price>=l.entry_price)||(direction=="SHORT"&&l.stop_price<=l.entry_price){return Err(AppError::Validation("Invalid initial leg stop direction".into()));}
+        risk+=(l.entry_price-l.stop_price).abs()*point*l.quantity;qty+=l.quantity;value+=l.entry_price*l.quantity;
+    }
+    if !risk.is_finite()||!qty.is_finite()||!value.is_finite(){return Err(AppError::Validation("Nonfinite aggregate".into()));}
+    let setup:Option<String>=tx.query_row("SELECT cr.setup_version_id FROM candidate_decisions d LEFT JOIN candidate_revisions cr ON cr.candidate_revision_id=d.based_on_candidate_revision_id WHERE d.decision_id=?1",[&input.decision_id],|r|r.get(0))?;
+    let id=Uuid::new_v4().to_string();let now=Utc::now().to_rfc3339();let first=&input.legs[0];
+    let shared_stop=Some(first.stop_price).filter(|p|input.legs.iter().all(|l|l.stop_price==*p));
+    let shared_target=first.planned_target_price.filter(|p|input.legs.iter().all(|l|l.planned_target_price==Some(*p)));
+    tx.execute("INSERT INTO trades(trade_id,decision_id,session_id,candidate_id,setup_version_id,direction,planned_entry_price,planned_stop_price,planned_target_price,status,provenance) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'OPEN','NATIVE')",params![id,input.decision_id,session_id,candidate_id,setup,direction,value/qty,shared_stop,shared_target])?;
+    for (i,l) in input.legs.iter().enumerate(){
+        let leg=Uuid::new_v4().to_string();let fill=Uuid::new_v4().to_string();
+        tx.execute("INSERT INTO trade_legs(leg_id,trade_id,leg_number,initial_entry_price,initial_quantity,initial_stop_price,initial_target_price,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![leg,id,(i+1) as i64,l.entry_price,l.quantity,l.stop_price,l.planned_target_price,now])?;
+        tx.execute("INSERT INTO execution_fills(execution_id,trade_id,occurred_at,action,side,price,quantity,order_type,commission,fees,source,note) VALUES(?1,?2,?3,'ENTRY',?4,?5,?6,?7,?8,?9,'MANUAL','Initial leg entry')",params![fill,id,now,if direction=="LONG"{"BUY"}else{"SELL"},l.entry_price,l.quantity,l.order_type,l.commission,l.fees])?;
+        tx.execute("INSERT INTO trade_leg_fills(execution_id,trade_id,leg_id) VALUES(?1,?2,?3)",params![fill,id,leg])?;
+    }
+    tx.execute("INSERT INTO risk_snapshots(risk_snapshot_id,trade_id,occurred_at,snapshot_type,stop_price,quantity,risk_dollars,provenance) VALUES(?1,?2,?3,'INITIAL',?4,?5,?6,'NATIVE')",params![Uuid::new_v4().to_string(),id,now,shared_stop,qty,risk])?;
+    let detail=get_trade_detail(&tx,&id)?;tx.commit()?;Ok(detail)
+}
+pub fn add_leg_fill(conn:&mut Connection,input:LegFillInput)->Result<TradeDetailDto,AppError>{
+    let f=input.fill;validate_execution_quantity(f.quantity)?;validate_execution_costs(f.commission,f.fees)?;validate_order_type(&f.order_type)?;
+    let id = input.capture_id.to_string();
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let retry_matches = tx.query_row(
+        "SELECT COALESCE(l.leg_id=?2 AND l.trade_id=?3 AND f.trade_id=?3
+             AND f.action=?4 AND f.price=?5 AND f.quantity=?6
+             AND f.order_type IS ?7 AND f.commission IS ?8 AND f.fees IS ?9 AND f.note IS ?10, 0)
+         FROM execution_fills f LEFT JOIN trade_leg_fills l ON l.execution_id=f.execution_id
+         WHERE f.execution_id=?1",
+        params![id,input.leg_id,f.trade_id,f.action,f.price,f.quantity,f.order_type,f.commission,f.fees,f.note],
+        |row| row.get::<_, bool>(0),
+    ).optional()?;
+    if let Some(matches) = retry_matches {
+        if !matches {
+            return Err(AppError::Validation("Fill capture ID already used for a different fill".into()));
+        }
+        return get_trade_detail(&tx, &f.trade_id);
+    }
+    let (session,direction,status):(String,String,String)=tx.query_row("SELECT session_id,direction,status FROM trades WHERE trade_id=?1",[&f.trade_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    if matches!(status.as_str(),"CLOSED"|"CANCELLED"){return Err(AppError::Validation("Trade closed".into()));}
+    ensure_scoped_standard_fields(&tx,&[("fill.reason",required_text_present(f.note.as_deref()))])?;
+    let (tick,point)=instrument_spec_for_session(&tx,&session)?;
+    if !price_tick_aligned(f.price,tick){return Err(AppError::Validation("Fill price not tick aligned".into()));}
+    let old=read_legs(&tx,&f.trade_id,&direction,point)?;
+    let leg=old.iter().find(|x|x.leg_id==input.leg_id).ok_or_else(||AppError::Validation("Leg not in trade".into()))?;
+    if leg.open_quantity<=0.0{return Err(AppError::Validation("Leg closed; use a new trade for re-entry".into()));}
+    if f.action=="EXIT"&&f.quantity>leg.open_quantity{return Err(AppError::Validation("Exit exceeds leg open quantity".into()));}
+    let side=match(direction.as_str(),f.action.as_str()){("LONG","ENTRY")|("SHORT","EXIT")=>"BUY",("LONG","EXIT")|("SHORT","ENTRY")=>"SELL",_=>return Err(AppError::Validation("Invalid fill action".into()))};
+    let now=Utc::now().to_rfc3339();
+    tx.execute("INSERT INTO execution_fills(execution_id,trade_id,occurred_at,action,side,price,quantity,order_type,commission,fees,source,note) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'MANUAL',?11)",params![id,f.trade_id,now,f.action,side,f.price,f.quantity,f.order_type,f.commission,f.fees,f.note])?;
+    tx.execute("INSERT INTO trade_leg_fills(execution_id,trade_id,leg_id) VALUES(?1,?2,?3)",params![id,f.trade_id,input.leg_id])?;
+    let legs=read_legs(&tx,&f.trade_id,&direction,point)?;let sum=leg_aggregate(&legs)?;
+    let status=if sum.open_qty<=0.0{"CLOSED"}else if sum.exit_qty>0.0{"PARTIALLY_CLOSED"}else{"OPEN"};
+    tx.execute("UPDATE trades SET status=?1 WHERE trade_id=?2",params![status,f.trade_id])?;
+    leg_snapshot(&tx,&f.trade_id,&legs,&direction,point,&now,Some("Leg fill"),None)?;
+    let detail=get_trade_detail(&tx,&f.trade_id)?;tx.commit()?;Ok(detail)
+}
+pub fn move_leg_stop(conn: &mut Connection, input: LegStopInput) -> Result<TradeDetailDto, AppError> {
+    move_open_leg_stops(conn, input.stop, Some(&input.leg_id))
+}
+
+pub fn move_shared_leg_stop(conn: &mut Connection, input: MoveStopInput) -> Result<TradeDetailDto, AppError> {
+    move_open_leg_stops(conn, input, None)
+}
+
+fn move_open_leg_stops(
+    conn: &mut Connection,
+    input: MoveStopInput,
+    leg_id: Option<&str>,
+) -> Result<TradeDetailDto, AppError> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let (session, direction, status): (String, String, String) = tx.query_row(
+        "SELECT session_id,direction,status FROM trades WHERE trade_id=?1",
+        [&input.trade_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    if matches!(status.as_str(), "CLOSED" | "CANCELLED") {
+        return Err(AppError::Validation("Trade closed".into()));
+    }
+    ensure_scoped_standard_fields(&tx, &[("management.reason", required_text_present(input.reason.as_deref()))])?;
+    let (tick, point) = instrument_spec_for_session(&tx, &session)?;
+    if !price_tick_aligned(input.stop_price, tick) {
+        return Err(AppError::Validation("Stop not tick aligned".into()));
+    }
+    let mut legs = read_legs(&tx, &input.trade_id, &direction, point)?;
+    let now = Utc::now().to_rfc3339();
+    let mut updated = 0;
+    for leg in legs.iter_mut().filter(|leg| {
+        leg.open_quantity > 0.0 && leg_id.map_or(true, |id| leg.leg_id == id)
+    }) {
+        tx.execute(
+            "INSERT INTO trade_leg_stop_events(event_id,trade_id,leg_id,occurred_at,stop_price,reason)
+             VALUES(?1,?2,?3,?4,?5,?6)",
+            params![Uuid::new_v4().to_string(), input.trade_id, leg.leg_id, now, input.stop_price, input.reason],
+        )?;
+        leg.latest_stop_price = input.stop_price;
+        updated += 1;
+    }
+    if updated == 0 {
+        return Err(AppError::Validation("No matching open leg".into()));
+    }
+    leg_snapshot(&tx, &input.trade_id, &legs, &direction, point, &now, input.reason.as_deref(), input.was_rule_compliant)?;
+    let detail = get_trade_detail(&tx, &input.trade_id)?;
+    tx.commit()?;
+    Ok(detail)
 }
 
 fn trade_risk_history(conn:&Connection,trade_id:&str)->Result<Vec<RiskSnapshotDto>,AppError>{
@@ -1548,6 +1864,76 @@ fn trade_risk_history(conn:&Connection,trade_id:&str)->Result<Vec<RiskSnapshotDt
 /// Highest downside from open average entry to the active stop, on the
 /// verified effective fill/stop chronology. Locked-in gains carry zero
 /// downside. Historical snapshots and the audited initial R basis stay intact.
+fn maximum_leg_stop_exposure(
+    legs: &[TradeLegDto], fills: &[ExecutionFillDto], direction: &str, point_value: f64,
+) -> Option<f64> {
+    use std::collections::{BTreeMap, HashMap};
+    let sign = match direction { "LONG" => 1.0, "SHORT" => -1.0, _ => return None };
+    if !point_value.is_finite() || point_value <= 0.0 {
+        return None;
+    }
+    let fills_by_id: HashMap<_, _> = fills.iter().map(|fill| (fill.execution_id.as_str(), fill)).collect();
+    let mut changes = BTreeMap::new();
+    for leg in legs {
+        if !leg.initial_stop_price.is_finite() || leg.execution_ids.is_empty() {
+            return None;
+        }
+        let mut events = BTreeMap::new();
+        for id in &leg.execution_ids {
+            let fill = fills_by_id.get(id.as_str())?;
+            let time = chrono::DateTime::parse_from_rfc3339(fill.occurred_at.as_deref()?).ok()?;
+            if events.insert(time, (Some(*fill), None)).is_some() {
+                return None;
+            }
+        }
+        for event in &leg.stop_events {
+            let time = chrono::DateTime::parse_from_rfc3339(&event.occurred_at).ok()?;
+            if events.insert(time, (None, Some(event.stop_price))).is_some() {
+                return None;
+            }
+        }
+
+        let mut stop = leg.initial_stop_price;
+        let mut quantity = 0.0;
+        let mut average = 0.0;
+        let mut previous = 0.0;
+        for (time, (fill, changed_stop)) in events {
+            if let Some(fill) = fill {
+                match fill.action.as_str() {
+                    "ENTRY" if fill.quantity > 0.0 => {
+                        let next = quantity + fill.quantity;
+                        average = (average * quantity + fill.price * fill.quantity) / next;
+                        quantity = next;
+                    }
+                    "EXIT" if fill.quantity > 0.0 && fill.quantity <= quantity => {
+                        quantity -= fill.quantity;
+                    }
+                    _ => return None,
+                }
+            }
+            if let Some(price) = changed_stop {
+                if quantity <= 0.0 || !price.is_finite() {
+                    return None;
+                }
+                stop = price;
+            }
+            let exposure = ((average - stop) * sign).max(0.0) * point_value * quantity;
+            if !exposure.is_finite() || !average.is_finite() {
+                return None;
+            }
+            *changes.entry(time).or_insert(0.0) += exposure - previous;
+            previous = exposure;
+        }
+    }
+    let mut current = 0.0_f64;
+    let mut maximum = 0.0_f64;
+    for change in changes.values() {
+        current += change;
+        maximum = maximum.max(current);
+    }
+    maximum.is_finite().then_some(maximum)
+}
+
 fn maximum_stop_exposure(
     fills: &[ExecutionFillDto], snapshots: &[RiskSnapshotDto], direction: &str, point_value: f64,
 ) -> Option<f64> {
@@ -1629,7 +2015,9 @@ pub fn get_trade_detail(conn:&Connection,trade_id:&str)->Result<TradeDetailDto,A
     ).optional()?;
     let (_,point_value)=instrument_spec_for_session(conn,&metrics.session_id)?;
     let maximum_stop_exposure=maximum_stop_exposure(&fills,&risk_snapshots,&metrics.direction,point_value);
-    Ok(TradeDetailDto{metrics,fills,risk_snapshots,setup_at_decision,maximum_stop_exposure})
+    let legs=read_legs(conn,trade_id,&metrics.direction,point_value)?;
+    let maximum_stop_exposure=if legs.is_empty(){maximum_stop_exposure}else{maximum_leg_stop_exposure(&legs,&fills,&metrics.direction,point_value)};
+    Ok(TradeDetailDto{metrics,fills,risk_snapshots,setup_at_decision,maximum_stop_exposure,legs})
 }
 
 /// Exact, read-only recovery for a possibly committed entry whose response
@@ -2337,19 +2725,19 @@ pub struct MistakeSummaryDto {
     pub count: i64,
 }
 
-fn trade_level_sources(conn:&Connection, decision_candidate_revision_id:&Option<String>)->Result<Vec<(String,String)>,AppError>{
+fn trade_level_sources(conn:&Connection, decision_candidate_revision_id:&Option<String>)->Result<Vec<(String,String,Option<String>)>,AppError>{
     // Anti-hindsight: a trade's Level Sources belong to the candidate revision
     // captured WITH THE DECISION, never the candidate's latest revision.
     // A legacy decision without a revision snapshot stays UNKNOWN (no attribution)
     // rather than acquiring sources added after the trade.
     let Some(revision_id)=decision_candidate_revision_id else{return Ok(Vec::new())};
-    let mut stmt=conn.prepare("SELECT candidate_source_id,source_type_id FROM candidate_sources WHERE candidate_revision_id=?1 ORDER BY is_primary DESC,rowid")?;
-    let originals=stmt.query_map([revision_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<Result<Vec<_>,_>>()?;
+    let mut stmt=conn.prepare("SELECT candidate_source_id,source_type_id,level_origin FROM candidate_sources WHERE candidate_revision_id=?1 ORDER BY is_primary DESC,rowid")?;
+    let originals=stmt.query_map([revision_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?)))?.collect::<Result<Vec<_>,_>>()?;
     let mut rows=Vec::new();
-    for (source_id,original_id) in originals{
+    for (source_id,original_id,level_origin) in originals{
         let (effective,revision,_)=crate::source_type_corrections::effective_type(conn,&source_id,&original_id)?;
         let label:String=conn.query_row("SELECT label FROM level_source_types WHERE source_type_id=?1",[&effective],|r|r.get(0))?;
-        rows.push((effective,if revision>0{format!("{label} [corrected historical entry]")}else{label}));
+        rows.push((effective,if revision>0{format!("{label} [corrected historical entry]")}else{label},level_origin));
     }
     Ok(rows)
 }
@@ -2358,6 +2746,7 @@ fn trade_level_sources(conn:&Connection, decision_candidate_revision_id:&Option<
 pub struct JournalLevelSourceRef {
     pub source_type_id:String,
     pub label:String,
+    pub level_origin:Option<String>,
 }
 #[derive(Debug, Serialize, Clone)]
 pub struct JournalEvidenceRef {
@@ -2612,7 +3001,7 @@ fn populate_decision_history(conn:&Connection,case:&mut DecisionReasonCaseRef)->
             price_mode:r.get(2)?,price_from:r.get(3)?,price_to:r.get(4)?,reference_price:r.get(5)?,notes:r.get(6)?,level_sources:vec![]})).optional()?;
         if let Some(ref mut zone)=case.historical_zone{
             zone.level_sources=trade_level_sources(conn,&case.based_on_candidate_revision_id)?.into_iter()
-                .map(|(source_type_id,label)|JournalLevelSourceRef{source_type_id,label}).collect();
+                .map(|(source_type_id,label,level_origin)|JournalLevelSourceRef{source_type_id,label,level_origin}).collect();
         }
     }
     if let Some(ref candidate)=case.candidate_id{
@@ -2868,7 +3257,7 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
         let rule_status=match rule_flag {1=>"VIOLATED",0=>"FOLLOWED",_=>"UNCHECKED"}.to_string();
         if let Some(v)=&filter.rule_status {if rule_status.as_str() != v.as_str() {continue;}}
         let sources=trade_level_sources(conn,&decision_candidate_revision_id)?;
-        if let Some(v)=&filter.level_source_type_id {if !sources.iter().any(|(id,_)|id==v){continue;}}
+        if let Some(v)=&filter.level_source_type_id {if !sources.iter().any(|(id,_,_)|id==v){continue;}}
         if let Some(v)=filter.evidence_type_id.as_ref().filter(|_|filter.evidence_presence.is_none()) {
             let at_decision=matches!(filter.evidence_timing.as_deref(),Some("AT_DECISION"));
             if !trade_has_evidence(conn,&trade_id,&candidate_id,v,decision_at.as_deref(),at_decision)?{continue;}
@@ -2939,8 +3328,8 @@ pub fn list_journal_trades(conn:&Connection,filter:JournalFilterInput)->Result<V
             trade_id,session_id,session_date,
             decision_occurred_at:decision_at,final_exit_utc,session_timezone_id,
             instrument_symbol:instrument,direction,status,candidate_label,decision_quality,execution_quality,management_quality,trade_review_status,rule_status,
-            level_sources:sources.iter().map(|(_,label)|label.clone()).collect(),
-            level_source_refs:sources.into_iter().map(|(source_type_id,label)|JournalLevelSourceRef{source_type_id,label}).collect(),
+            level_sources:sources.iter().map(|(_,label,_)|label.clone()).collect(),
+            level_source_refs:sources.into_iter().map(|(source_type_id,label,level_origin)|JournalLevelSourceRef{source_type_id,label,level_origin}).collect(),
             evidence_refs,
             level_source_snapshot_missing:candidate_id.is_some()&&decision_candidate_revision_id.is_none(),
             mistakes:mistake_refs.iter().map(|m|m.label.clone()).collect(),
@@ -4371,7 +4760,7 @@ mod decision_only_analytics_tests {
         db.execute_batch("ALTER TABLE candidate_decisions ADD COLUMN candidate_id TEXT; ALTER TABLE candidate_decisions ADD COLUMN occurred_at TEXT; ALTER TABLE candidate_decisions ADD COLUMN decision_quality TEXT; ALTER TABLE candidate_decisions ADD COLUMN plan_alignment TEXT; ALTER TABLE candidate_decisions ADD COLUMN based_on_candidate_revision_id TEXT; ALTER TABLE candidate_decisions ADD COLUMN based_on_plan_revision_id TEXT; UPDATE candidate_decisions SET candidate_id='zone-a', occurred_at='2026-11-09T10:00:00Z',decision_quality='A',plan_alignment='ALIGNED',based_on_candidate_revision_id='rev-a' WHERE decision_id='d1';").unwrap();
         db.execute_batch("CREATE TABLE candidates(candidate_id TEXT,session_id TEXT);
           CREATE TABLE candidate_revisions(candidate_revision_id TEXT,candidate_id TEXT,revision_number INTEGER,directional_intent TEXT,price_mode TEXT,price_from REAL,price_to REAL,reference_price REAL,notes TEXT);
-          CREATE TABLE candidate_sources(candidate_source_id TEXT,source_type_id TEXT,candidate_revision_id TEXT,is_primary INTEGER);
+          CREATE TABLE candidate_sources(candidate_source_id TEXT,source_type_id TEXT,candidate_revision_id TEXT,is_primary INTEGER,level_origin TEXT);
           CREATE TABLE evidence_types(evidence_type_id TEXT,label TEXT, original_label TEXT);
           CREATE TABLE evidence_observations(evidence_id TEXT,evidence_type_id TEXT,role TEXT,occurred_at TEXT,present INTEGER,note TEXT,session_id TEXT,candidate_id TEXT,trade_id TEXT, label_at_selection TEXT);
           INSERT INTO candidates VALUES ('zone-a','s1');
@@ -4476,18 +4865,18 @@ mod journal_level_provenance_snapshot_tests {
             CREATE TABLE level_source_types(source_type_id TEXT PRIMARY KEY,label TEXT);
             CREATE TABLE candidate_sources(
                 candidate_source_id TEXT PRIMARY KEY,
-                candidate_revision_id TEXT NOT NULL,source_type_id TEXT NOT NULL,is_primary INTEGER NOT NULL
+                candidate_revision_id TEXT NOT NULL,source_type_id TEXT NOT NULL,is_primary INTEGER NOT NULL,level_origin TEXT
             );
             INSERT INTO level_source_types VALUES
                 ('prior-high','Prior high'),('later-vwap','VWAP added later');
             INSERT INTO candidate_sources VALUES
-                ('original-candidate-source','revision-at-decision','prior-high',1),
-                ('later-candidate-source','revision-added-later','later-vwap',1);
+                ('original-candidate-source','revision-at-decision','prior-high',1,'Prior Day'),
+                ('later-candidate-source','revision-added-later','later-vwap',1,'Current Session');
         ").unwrap();
 
         let frozen=trade_level_sources(&conn,&Some("revision-at-decision".to_string())).unwrap();
-        assert_eq!(frozen,vec![("prior-high".to_string(),"Prior high".to_string())]);
-        assert!(!frozen.iter().any(|(id,_)|id=="later-vwap"));
+        assert_eq!(frozen,vec![("prior-high".to_string(),"Prior high".to_string(),Some("Prior Day".to_string()))]);
+        assert!(!frozen.iter().any(|(id,_,_)|id=="later-vwap"));
 
         let newer=trade_level_sources(&conn,&Some("revision-added-later".to_string())).unwrap();
         assert_eq!(newer[0].0,"later-vwap");
@@ -4846,6 +5235,140 @@ mod custom_lifecycle_completion_tests {
         assert_eq!(count(&db,"SELECT count(*) FROM session_plan_revisions"),1);
         assert_eq!(count(&db,"SELECT count(*) FROM candidates"),1);
     }
+    #[test]
+    fn shared_stop_updates_only_open_legs_and_rolls_back_as_one_operation() {
+        let (mut db, session) = db_and_session();
+        db.execute(
+            "INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction)
+             VALUES('shared-stop',?1,'2026-11-09T08:00:00Z','TRADE','LONG')",
+            [&session],
+        ).unwrap();
+        let trade = create_multi_leg_trade(&mut db, MultiLegEntryInput {
+            decision_id: "shared-stop".into(),
+            legs: (0..3).map(|i| LegEntryInput {
+                entry_price: 100.0 + f64::from(i),
+                quantity: 1.0,
+                stop_price: 95.0,
+                planned_target_price: Some(110.0),
+                order_type: None,
+                commission: Some(0.0),
+                fees: Some(0.0),
+            }).collect(),
+        }).unwrap();
+        let trade_id = trade.metrics.trade_id;
+        let capture_id = Uuid::new_v4();
+        let exit = || LegFillInput {
+            capture_id,
+            leg_id: trade.legs[0].leg_id.clone(),
+            fill: AddTradeFillInput {
+                trade_id: trade_id.clone(),
+                action: "EXIT".into(),
+                price: 110.0,
+                quantity: 1.0,
+                order_type: None,
+                commission: Some(0.0),
+                fees: Some(0.0),
+                note: None,
+            },
+        };
+        add_leg_fill(&mut db, exit()).unwrap();
+        add_leg_fill(&mut db, exit()).unwrap();
+        let mut different_exit = exit();
+        different_exit.fill.price = 111.0;
+        assert!(add_leg_fill(&mut db, different_exit).is_err());
+        assert_eq!(count(&db, "SELECT count(*) FROM execution_fills"), 4);
+        let stop = || MoveStopInput {
+            trade_id: trade_id.clone(),
+            stop_price: 100.0,
+            reason: Some("Trail open legs".into()),
+            was_rule_compliant: None,
+        };
+
+        db.execute_batch(
+            "CREATE TRIGGER reject_third_leg_stop BEFORE INSERT ON trade_leg_stop_events
+             WHEN (SELECT leg_number FROM trade_legs WHERE leg_id=NEW.leg_id)=3
+             BEGIN SELECT RAISE(ABORT,'test write rejection'); END;",
+        ).unwrap();
+        let before = count(&db, "SELECT count(*) FROM risk_snapshots");
+        assert!(move_shared_leg_stop(&mut db, stop()).is_err());
+        assert_eq!(count(&db, "SELECT count(*) FROM trade_leg_stop_events"), 0);
+        assert_eq!(count(&db, "SELECT count(*) FROM risk_snapshots"), before);
+
+        db.execute_batch("DROP TRIGGER reject_third_leg_stop").unwrap();
+        let updated = move_shared_leg_stop(&mut db, stop()).unwrap();
+        assert_eq!(updated.metrics.status, "PARTIALLY_CLOSED");
+        assert_eq!(updated.legs[0].latest_stop_price, 95.0);
+        assert_eq!(updated.legs[1].latest_stop_price, 100.0);
+        assert_eq!(updated.legs[2].latest_stop_price, 100.0);
+        assert_eq!(count(&db, "SELECT count(*) FROM trade_leg_stop_events"), 2);
+        assert_eq!(count(&db, "SELECT count(*) FROM risk_snapshots"), before + 1);
+    }
+
+    #[test]
+    fn four_es_legs_keep_one_initial_risk_basis_and_measure_peak_downside() {
+        let (mut db, session) = db_and_session();
+        db.execute(
+            "INSERT INTO candidate_decisions(decision_id,session_id,occurred_at,decision_type,intended_direction)
+             VALUES('es-four-legs',?1,'2026-11-09T08:00:00Z','TRADE','LONG')",
+            [&session],
+        ).unwrap();
+        let trade = create_multi_leg_trade(&mut db, MultiLegEntryInput {
+            decision_id: "es-four-legs".into(),
+            legs: [5998.0, 5996.0, 5994.0, 5992.0].into_iter().map(|stop_price| LegEntryInput {
+                entry_price: 6000.0, quantity: 1.0, stop_price,
+                planned_target_price: Some(6010.0), order_type: None,
+                commission: Some(0.0), fees: Some(0.0),
+            }).collect(),
+        }).unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM trades"), 1);
+        assert_eq!(trade.legs.len(), 4);
+        assert_eq!(trade.metrics.open_quantity, 4.0);
+        assert_eq!(trade.metrics.initial_risk_dollars, Some(1000.0));
+        assert_eq!(trade.metrics.latest_stop_price, None);
+        assert_eq!(trade.maximum_stop_exposure, Some(1000.0));
+
+        let trade_id = trade.metrics.trade_id;
+        let shared = |stop_price| MoveStopInput {
+            trade_id: trade_id.clone(), stop_price,
+            reason: Some("Shared stop exposure regression".into()), was_rule_compliant: None,
+        };
+        let widened = move_shared_leg_stop(&mut db, shared(5990.0)).unwrap();
+        assert_eq!(widened.maximum_stop_exposure, Some(2000.0));
+        let protected = move_shared_leg_stop(&mut db, shared(6001.0)).unwrap();
+        assert_eq!(protected.maximum_stop_exposure, Some(2000.0));
+        assert_eq!(protected.metrics.initial_risk_dollars, Some(1000.0));
+        assert_eq!(protected.risk_snapshots.last().unwrap().risk_dollars, Some(0.0));
+    }
+
+    #[test]
+    fn zone_only_source_is_saved_once_with_two_origins_and_hidden_from_library() {
+        let (mut db, session) = db_and_session();
+        let mut input = plan(&session);
+        input.candidates[0].sources = ["Daily","H1"].into_iter().map(|origin| CandidateSourceInput {
+            source_type_id: "draft-source-id".into(),
+            zone_source: Some(ZoneSourceDraft {label:"Zone-specific reclaim".into(),group:"CUSTOM".into()}),
+            source_label: None,
+            level_origin: Some(origin.into()), source_price: Some(6000.0),
+            note: Some("Recorded reference".into()), is_primary: Some(origin=="Daily"),
+        }).collect();
+        confirm_initial_plan(&mut db, input).unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM zone_source_scopes"),1);
+        let sources = db.prepare(
+            "SELECT source_type_id,level_origin,source_price,note,is_primary FROM candidate_sources ORDER BY is_primary DESC",
+        ).unwrap().query_map([], |row| Ok((
+            row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,f64>(2)?,
+            row.get::<_,String>(3)?,row.get::<_,bool>(4)?,
+        ))).unwrap().collect::<Result<Vec<_>,_>>().unwrap();
+        assert_eq!(sources.len(),2);
+        assert_eq!(sources[0].0,sources[1].0);
+        assert_eq!(sources[0].1,"Daily");
+        assert_eq!(sources[1].1,"H1");
+        assert_eq!(sources[0].2,6000.0);
+        assert_eq!(sources[0].3,"Recorded reference");
+        assert!(sources[0].4);
+        assert!(!list_all_level_sources(&db).unwrap().iter().any(|source|source.source_type_id==sources[0].0));
+    }
+
     fn trade_review(trade:&str,finalize:bool)->SaveTradeReviewInput{
         SaveTradeReviewInput{trade_id:trade.into(),decision_quality:None,execution_quality:None,
             management_quality:None,exit_reason_code:None,exit_reason_note:None,

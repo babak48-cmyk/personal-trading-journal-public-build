@@ -21,6 +21,10 @@ pub struct DemoTransferPreview {
     pub evidence_events:i64,
     pub risk_snapshots:i64,
     pub fills:i64,
+    pub trade_legs:i64,
+    pub leg_fills:i64,
+    pub leg_stop_events:i64,
+    pub zone_source_scopes:i64,
     pub reviews:i64,
     pub correction_events:i64,
     pub initial_risk_correction_events:i64,
@@ -72,6 +76,10 @@ fn count(conn:&Connection,table:&str)->Result<i64,AppError>{
         "evidence_observations"=>"SELECT COUNT(*) FROM evidence_observations",
         "risk_snapshots"=>"SELECT COUNT(*) FROM risk_snapshots",
         "execution_fills"=>"SELECT COUNT(*) FROM execution_fills",
+        "zone_source_scopes"=>"SELECT COUNT(*) FROM zone_source_scopes",
+        "trade_legs"=>"SELECT COUNT(*) FROM trade_legs",
+        "trade_leg_fills"=>"SELECT COUNT(*) FROM trade_leg_fills",
+        "trade_leg_stop_events"=>"SELECT COUNT(*) FROM trade_leg_stop_events",
         "trade_reviews"=>"SELECT COUNT(*) FROM trade_reviews",
         "session_reviews"=>"SELECT COUNT(*) FROM session_reviews",
         "attachments"=>"SELECT COUNT(*) FROM attachments",
@@ -111,9 +119,9 @@ fn count(conn:&Connection,table:&str)->Result<i64,AppError>{
 }
 const JOURNAL_EVENT_TABLES:&[&str]=&[
     "sessions","trades","candidates","candidate_revisions",
-    "candidate_status_events","candidate_sources","candidate_decisions",
+    "candidate_status_events","candidate_sources","zone_source_scopes","candidate_decisions",
     "session_plan_revisions","evidence_observations","risk_snapshots",
-    "execution_fills","trade_reviews","session_reviews","attachments",
+    "execution_fills","trade_legs","trade_leg_fills","trade_leg_stop_events","trade_reviews","session_reviews","attachments",
     "trade_mistakes","session_pre_states","trade_rule_checks","rule_assessments",
     "custom_field_value_events","custom_field_selection_snapshots",
     "custom_field_definitions","custom_field_options",
@@ -267,6 +275,8 @@ pub fn preview(paths:&AppPaths,archive:&Path)->Result<DemoTransferPreview,AppErr
         evidence_events:count(&c,"evidence_observations")?,
         risk_snapshots:count(&c,"risk_snapshots")?,
         fills:count(&c,"execution_fills")?,reviews:count(&c,"trade_reviews")?,
+        trade_legs:count(&c,"trade_legs")?,leg_fills:count(&c,"trade_leg_fills")?,
+        leg_stop_events:count(&c,"trade_leg_stop_events")?,zone_source_scopes:count(&c,"zone_source_scopes")?,
         correction_events:count(&c,"fill_correction_events")?,
         initial_risk_correction_events:count(&c,"initial_risk_correction_events")?,
         source_type_correction_events:count(&c,"candidate_source_type_correction_events")?,
@@ -307,6 +317,10 @@ pub fn import_into_empty(paths:&AppPaths,archive:&Path,expected_archive_sha:&str
            count(c,"evidence_observations")?!=confirmed.evidence_events||
            count(c,"risk_snapshots")?!=confirmed.risk_snapshots||
            count(c,"execution_fills")?!=confirmed.fills||
+           count(c,"trade_legs")?!=confirmed.trade_legs||
+           count(c,"trade_leg_fills")?!=confirmed.leg_fills||
+           count(c,"trade_leg_stop_events")?!=confirmed.leg_stop_events||
+           count(c,"zone_source_scopes")?!=confirmed.zone_source_scopes||
            count(c,"trade_reviews")?!=confirmed.reviews||
            count(c,"fill_correction_events")?!=confirmed.correction_events||
            count(c,"initial_risk_correction_events")?!=confirmed.initial_risk_correction_events||
@@ -580,6 +594,14 @@ mod isolated_transfer_tests {
            INSERT INTO trade_reviews(review_id,trade_id,status,created_at,updated_at,completed_at,decision_quality)
              VALUES ('review1','t1','COMPLETED','2026-11-22','2026-11-22','2026-11-22','C'),
                     ('review2','t2','COMPLETED','2026-11-22','2026-11-22','2026-11-22','A');
+           DROP TRIGGER candidate_zone_source_scope_insert;
+           DROP TRIGGER candidate_zone_source_scope_update;
+           DROP TRIGGER corrected_zone_source_scope;
+           DROP TABLE zone_source_scopes;
+           DROP TABLE trade_leg_stop_events;
+           DROP TABLE trade_leg_fills;
+           DROP TABLE trade_legs;
+           ALTER TABLE candidate_sources DROP COLUMN level_origin;
            DROP TRIGGER decision_reentry_scope;
            DROP INDEX idx_decision_reentry_prior;
            ALTER TABLE candidate_decisions DROP COLUMN reentry_from_trade_id;

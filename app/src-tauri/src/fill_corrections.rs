@@ -239,21 +239,62 @@ pub struct FillCorrectionPreview {
 }
 
 fn impact(
- fills:&[CorrectedFill],direction:&str,point_value:f64,initial_risk:Option<f64>
-)->Result<CorrectionImpact,AppError>{
-    let unknown=fills.iter().map(|f|usize::from(f.commission.is_none())+
-        usize::from(f.fees.is_none())).sum();
-    let input=fills.iter().map(|f|(
-        f.action.clone(),f.price,f.quantity,f.commission.unwrap_or(0.0),f.fees.unwrap_or(0.0)
-    )).collect::<Vec<_>>();
-    let ledger=crate::repository::execution_ledger(&input,direction,point_value)?;
-    let gross=ledger.gross_realized;
-    let net=if unknown==0{gross.map(|g|g-ledger.costs)}else{None};
-    let r=match(net,initial_risk){(Some(value),Some(risk)) if risk>0.0=>
-        Some(value/risk),_=>None};
-    Ok(CorrectionImpact{gross_realized_pnl:gross,net_realized_pnl:net,
-        realized_r:r,open_quantity:ledger.open_qty,unknown_cost_fields:unknown})
+    conn: &Connection, trade_id: &str, fills: &[CorrectedFill], tick: f64,
+    direction: &str, point_value: f64, initial_risk: Option<f64>,
+) -> Result<CorrectionImpact, AppError> {
+    use std::collections::{BTreeMap, HashMap};
+    let leg_schema: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='trade_legs')", [], |row| row.get(0),
+    )?;
+    let has_legs = leg_schema && conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM trade_legs WHERE trade_id=?1)", [trade_id], |row| row.get::<_, bool>(0),
+    )?;
+    let links = if has_legs {
+        let mut stmt = conn.prepare("SELECT execution_id, leg_id FROM trade_leg_fills WHERE trade_id=?1")?;
+        let rows = stmt.query_map([trade_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        rows.collect::<Result<HashMap<_, _>, _>>()?
+    } else {
+        HashMap::new()
+    };
+    let mut groups = BTreeMap::<&str, Vec<CorrectedFill>>::new();
+    for fill in fills {
+        let leg = if has_legs {
+            links.get(&fill.execution_id)
+                .ok_or_else(|| AppError::Validation("Multi-leg fill has no owning leg".into()))?
+                .as_str()
+        } else {
+            ""
+        };
+        groups.entry(leg).or_default().push(fill.clone());
+    }
+
+    let mut gross = None;
+    let mut costs = 0.0;
+    let mut open_quantity = 0.0;
+    let mut unknown = 0;
+    for group in groups.values() {
+        validate_trade_ledger(group, tick)?;
+        unknown += group.iter().map(|f|usize::from(f.commission.is_none())+
+            usize::from(f.fees.is_none())).sum::<usize>();
+        let input = group.iter().map(|f| (
+            f.action.clone(), f.price, f.quantity, f.commission.unwrap_or(0.0), f.fees.unwrap_or(0.0)
+        )).collect::<Vec<_>>();
+        let ledger = crate::repository::execution_ledger(&input, direction, point_value)?;
+        if let Some(pnl) = ledger.gross_realized {
+            gross = Some(gross.unwrap_or(0.0) + pnl);
+        }
+        costs += ledger.costs;
+        open_quantity += ledger.open_qty;
+    }
+    let net = if unknown == 0 { gross.map(|g|g-costs) } else { None };
+    let r = match (net,initial_risk) {
+        (Some(value),Some(risk)) if risk>0.0 => Some(value/risk),
+        _ => None,
+    };
+    Ok(CorrectionImpact { gross_realized_pnl:gross, net_realized_pnl:net,
+        realized_r:r,open_quantity,unknown_cost_fields:unknown })
 }
+
 struct ValidatedCorrection {
     trade_id:String,
     original:Option<f64>,
@@ -305,10 +346,6 @@ fn validate_correction(
         return Err(AppError::Validation("entry price/quantity needs an explicitly linked initial-risk correction; not yet enabled".into()));
     }
     let existing=read_effective_fills(conn,&trade_id)?;
-    let (open,_entry)=validate_trade_ledger(&existing,tick)?;
-    if open>1e-9 {
-        return Err(AppError::Validation("persisted CLOSED trade does not have a flat position".into()));
-    }
     let initial_snapshot:Option<(String,Option<f64>)>=conn.query_row(
         "SELECT risk_snapshot_id,risk_dollars FROM risk_snapshots WHERE trade_id=?1 AND snapshot_type='INITIAL'
           ORDER BY occurred_at,rowid LIMIT 1",
@@ -317,16 +354,18 @@ fn validate_correction(
         Some((id,original))=>crate::initial_risk_corrections::effective_initial_risk(conn,&id,original)?.0,
         None=>None,
     };
-    let before=impact(&existing,&direction,point_value,initial_risk)?;
+    let before=impact(conn,&trade_id,&existing,tick,&direction,point_value,initial_risk)?;
+    if before.open_quantity>1e-9 {
+        return Err(AppError::Validation("persisted CLOSED trade does not have a flat position".into()));
+    }
     let mut proposed=existing;
     let target=proposed.iter_mut().find(|f|f.execution_id==req.execution_id)
         .ok_or_else(||AppError::Validation("target execution does not belong to trade".into()))?;
     set_field(target,req.field,req.replacement)?;
-    let (new_open,_)=validate_trade_ledger(&proposed,tick)?;
-    if new_open>1e-9 {
+    let after=impact(conn,&trade_id,&proposed,tick,&direction,point_value,initial_risk)?;
+    if after.open_quantity>1e-9 {
         return Err(AppError::Validation("corrected position disagrees with stored CLOSED status".into()));
     }
-    let after=impact(&proposed,&direction,point_value,initial_risk)?;
     Ok(ValidatedCorrection{trade_id,original:old,previous:prior,revision,
         previous_id,before,after})
 }

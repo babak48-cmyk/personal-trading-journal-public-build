@@ -2,7 +2,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension};
 use crate::error::AppError;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 21;
+pub const CURRENT_SCHEMA_VERSION: u32 = 24;
 const MIGRATION_001: &str = include_str!("../migrations/001_initial.sql");
 const MIGRATION_002: &str = include_str!("../migrations/002_decision_workflow.sql");
 const MIGRATION_003: &str = include_str!("../migrations/003_execution_core.sql");
@@ -27,6 +27,9 @@ const MIGRATION_019: &str = include_str!("../migrations/019_standard_option_cata
 const MIGRATION_020: &str = include_str!("../migrations/020_decision_evidence.sql");
 
 const MIGRATION_021: &str = include_str!("../migrations/021_reentry_provenance.sql");
+const MIGRATION_022: &str = include_str!("../migrations/022_level_origin.sql");
+const MIGRATION_023: &str = include_str!("../migrations/023_trade_legs.sql");
+const MIGRATION_024: &str = include_str!("../migrations/024_zone_source_scope.sql");
 
 // Refuse newer databases before changing connection journal settings or running
 // migrations. An older installer must never operate against a newer schema.
@@ -202,6 +205,24 @@ pub(crate) fn migrate(conn: &Connection) -> Result<(), AppError> {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(MIGRATION_021).map_err(|_| AppError::Migration(21))?;
         tx.execute("UPDATE schema_meta SET schema_version=21 WHERE id=1", [])?;
+        tx.commit()?;
+    }
+    if version < 22 {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(MIGRATION_022).map_err(|_| AppError::Migration(22))?;
+        tx.execute("UPDATE schema_meta SET schema_version=22 WHERE id=1", [])?;
+        tx.commit()?;
+    }
+    if version < 23 {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(MIGRATION_023).map_err(|_| AppError::Migration(23))?;
+        tx.execute("UPDATE schema_meta SET schema_version=23 WHERE id=1", [])?;
+        tx.commit()?;
+    }
+    if version < 24 {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(MIGRATION_024).map_err(|_| AppError::Migration(24))?;
+        tx.execute("UPDATE schema_meta SET schema_version=24 WHERE id=1", [])?;
         tx.commit()?;
     }
     Ok(())
@@ -697,5 +718,33 @@ mod decision_review_migration_tests {
         assert_eq!(c.query_row("SELECT reason_code FROM candidate_decisions WHERE decision_id='d'",[],|r|r.get::<_,String>(0)).unwrap(),"HESITATION");
         assert_eq!(integrity_check(&c).unwrap(),"ok");
         assert_eq!(foreign_key_violation_count(&c).unwrap(),0);
+    }
+}
+
+#[cfg(test)]
+mod level_origin_migration_tests {
+    use super::*;
+    #[test]
+    fn origin_migration_preserves_existing_source_rows_and_is_idempotent() {
+        let c=Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE schema_meta(id INTEGER PRIMARY KEY,schema_version INTEGER NOT NULL); INSERT INTO schema_meta VALUES(1,21);").unwrap();
+        for sql in [MIGRATION_001,MIGRATION_002,MIGRATION_003,MIGRATION_004,MIGRATION_005,MIGRATION_006,MIGRATION_007,MIGRATION_008,MIGRATION_009,MIGRATION_010,MIGRATION_011,MIGRATION_012,MIGRATION_013,MIGRATION_014,MIGRATION_015,MIGRATION_016,MIGRATION_017,MIGRATION_018,MIGRATION_019,MIGRATION_020,MIGRATION_021] { c.execute_batch(sql).unwrap(); }
+        c.execute_batch("INSERT INTO workspaces(workspace_id,name,created_at) VALUES('w','Demo','now');
+          INSERT INTO instruments(instrument_id,workspace_id,symbol,tick_size,point_value) VALUES('i','w','ES',0.25,50);
+          INSERT INTO sessions(session_id,workspace_id,instrument_id,session_date,environment,opened_at,status,created_at,updated_at) VALUES('s','w','i','2026-12-06','DEMO','now','DRAFT','now','now');
+          INSERT INTO candidates(candidate_id,session_id,instrument_id,identified_when,created_at) VALUES('z','s','i','PRE_SESSION','now');
+          INSERT INTO candidate_revisions(candidate_revision_id,candidate_id,revision_number,created_at,price_mode,reference_price,change_type) VALUES('rev','z',1,'now','SINGLE',7000,'CREATE');
+          INSERT INTO level_source_types(source_type_id,workspace_id,code,label,source_group) VALUES('type','w','P2','P2','STRUCTURE');
+          INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,source_price) VALUES('old','z','rev','type',7000);").unwrap();
+        { let tx=c.unchecked_transaction().unwrap();tx.execute_batch(MIGRATION_022).unwrap();assert!(tx.execute("INSERT INTO missing_table VALUES(1)",[]).is_err()); }
+        assert_eq!(schema_version(&c).unwrap(),21);
+        assert!(c.prepare("SELECT level_origin FROM candidate_sources").is_err());
+        migrate(&c).unwrap();migrate(&c).unwrap();
+        assert_eq!(schema_version(&c).unwrap(),CURRENT_SCHEMA_VERSION);
+        let old:(String,f64,Option<String>)=c.query_row("SELECT source_type_id,source_price,level_origin FROM candidate_sources WHERE candidate_source_id='old'",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(old,("type".into(),7000.0,None));
+        c.execute("INSERT INTO candidate_sources(candidate_source_id,candidate_id,candidate_revision_id,source_type_id,level_origin) VALUES('new','z','rev','type','Daily')",[]).unwrap();
+        assert_eq!(c.query_row("SELECT level_origin FROM candidate_sources WHERE candidate_source_id='new'",[],|r|r.get::<_,String>(0)).unwrap(),"Daily");
+        assert_eq!(integrity_check(&c).unwrap(),"ok");assert_eq!(foreign_key_violation_count(&c).unwrap(),0);
     }
 }

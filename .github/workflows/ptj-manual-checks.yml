@@ -128,7 +128,10 @@ jobs:
 
   # One cohesive isolated Package C release candidate on the authorized PR.
   package-c-demo:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23'
+    if: >-
+      github.event_name == 'pull_request' &&
+      (github.head_ref == 'feature/ptj-c-transfer-integrity-2026-11-23' ||
+       (github.event.pull_request.number == 18 && github.head_ref == 'feature/ptj-level-origin-multileg-2026-12-06'))
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -188,3 +191,72 @@ jobs:
           path: app/src-tauri/target/release/bundle/nsis/*Package C DEMO*.exe
           if-no-files-found: error
           retention-days: 7
+
+  # Production candidate only; never publishes a release or touches user data.
+  production-candidate:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 18 && github.head_ref == 'feature/ptj-level-origin-multileg-2026-12-06'
+    needs: [frontend, rust, security-rust-audit]
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - run: npm ci
+      - run: node scripts/verify-package-c-isolation.mjs
+      - name: Verify standard production identity and clean default labels
+        shell: pwsh
+        run: |
+          $base = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          if ($base.identifier -ne 'com.personaltradingjournal.desktop') { throw 'Production identity mismatch' }
+          if ($base.productName -ne 'Personal Trading Journal' -or $base.app.windows[0].title -ne 'Personal Trading Journal') { throw 'Production title mismatch' }
+          if ($base.version -ne '1.9.6') { throw 'Production version mismatch' }
+          if ((Get-Content src/fieldDefinitions.ts -Raw) -notmatch 'Decision Quality — Alignment with Your Plan') { throw 'Default label missing' }
+          python -m pip install --disable-pip-version-check Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Icon dependency installation failed' }
+          python scripts/build-approved-icon.py
+          if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed' }
+      - name: Build standard NSIS candidate
+        run: npm run tauri build -- --bundles nsis
+      - name: Verify native lock and assemble recovery candidate
+        shell: pwsh
+        run: |
+          git diff --exit-code -- src-tauri/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Native lock changed' }
+          $files = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe')
+          if ($files.Count -ne 1 -or $files[0].Name -ne 'Personal Trading Journal_1.9.6_x64-setup.exe') { throw 'Unexpected installer name/count' }
+          $out = Join-Path $env:RUNNER_TEMP 'PTJ-1.9.6-RECOVERY-CANDIDATE'
+          New-Item -ItemType Directory -Path $out | Out-Null
+          Copy-Item $files[0].FullName $out
+          $sha = git rev-parse HEAD
+          git archive --format=zip --output="$out/SOURCE.zip" HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+          git bundle create "$out/REPOSITORY.bundle" HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Git bundle failed' }
+          git bundle verify "$out/REPOSITORY.bundle"
+          if ($LASTEXITCODE -ne 0) { throw 'Git bundle verification failed' }
+          Copy-Item ../docs/PTJ_PRODUCTION_RECOVERY_GUIDE.md $out
+          @("Built commit: $sha","Workflow run: ${{ github.run_id }}","PRODUCTION CANDIDATE — Windows installed acceptance and external backups not asserted") | Set-Content "$out/BUILD.txt"
+          Get-ChildItem $out -File | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content "$out/SHA256SUMS.txt"
+          Get-Content "$out/SHA256SUMS.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PTJ-1.9.6-PRODUCTION-RECOVERY-CANDIDATE
+          path: ${{ runner.temp }}/PTJ-1.9.6-RECOVERY-CANDIDATE/
+          if-no-files-found: error
+          retention-days: 30

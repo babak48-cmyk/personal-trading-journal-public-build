@@ -9,7 +9,7 @@ function SavedDecisionTime({timestamp}:{timestamp:string}){
   const t=decisionTimestampDisplay(timestamp);
   return <time className="savedDecisionWhen" dateTime={t.valid?t.utc:undefined}
     title={'Immutable raw occurred_at: '+t.raw}>
-    {t.valid?'Local '+t.local+' · UTC '+t.utc:'Time zone unverified · '+t.raw}
+    {t.valid?t.local:'Time zone unverified'}
   </time>;
 }
 
@@ -67,8 +67,8 @@ export function DecisionHistoryList({rows,limit=12,evidence}:{rows:readonly Cand
           <span className="savedDecisionReason" title={d.decision_id}>{d.decision_quality?'Quality '+d.decision_quality:'Quality not recorded'} · {d.plan_alignment||'Plan alignment not recorded'}</span>
         </summary>
         <div className="savedDecisionDetails">
-          <p><b>Decision ID:</b> <span>{d.decision_id}</span></p>
-          {d.reentry_from_trade_id&&<p title={d.reentry_from_trade_id}><b>Re-entry from Trade</b> · {shortRecordId(d.reentry_from_trade_id)}</p>}
+          {d.reentry_from_trade_id&&<p>Independent re-entry</p>}
+          <details><summary>Technical references</summary><p><b>Decision ID:</b> {d.decision_id}</p><p><b>Zone ID:</b> {d.candidate_id??'Not recorded'}</p><p><b>Recorded time:</b> {d.occurred_at}</p>{d.reentry_from_trade_id&&<p><b>Re-entry from Trade:</b> {d.reentry_from_trade_id}</p>}</details>
           <p><b>Recorded reason:</b> <span>{d.reason_code||'Not recorded'}</span></p>
           <p><b>Decision note:</b> <span>{d.reason_note||'No note recorded'}</span></p>
           <p><b>Decision quality:</b> <span>{d.decision_quality||'Not recorded'}</span></p>
@@ -89,8 +89,9 @@ export function PendingTradeDecisionRow({decision,current,onResume,disabled=fals
     <div className="pendingDecisionInfo">
       <SavedDecisionTime timestamp={decision.occurred_at}/>
       <strong>{decision.intended_direction??'Unknown direction'} · {zoneIdentity(decision.candidate_id,zoneLabel)}</strong>
-      <small title={decision.decision_id}>Decision ID: {shortRecordId(decision.decision_id)} · Awaiting entry{decision.reason_code?' · '+decision.reason_code:''}</small>
-      {decision.reentry_from_trade_id&&<small title={decision.reentry_from_trade_id}>Re-entry from Trade · {shortRecordId(decision.reentry_from_trade_id)}</small>}
+      <small>Awaiting entry · {decision.decision_quality?'Quality '+decision.decision_quality:'Quality not recorded'}{decision.reason_code?' · '+decision.reason_code:''}</small>
+      {decision.reentry_from_trade_id&&<small>Independent re-entry</small>}
+      <details><summary>Technical references</summary><p>Decision ID: {decision.decision_id}</p><p>Zone ID: {decision.candidate_id??'Not recorded'}</p><p>Recorded time: {decision.occurred_at}</p>{decision.reentry_from_trade_id&&<p>Re-entry from Trade: {decision.reentry_from_trade_id}</p>}</details>
       {decision.reason_note&&<span>{decision.reason_note}</span>}
     </div>
     <button type="button" disabled={disabled||current} onClick={onResume} ><JournalIcon name={current?'closed':'reentry'}/>{current?'Current entry':'Resume original Decision'}</button>
