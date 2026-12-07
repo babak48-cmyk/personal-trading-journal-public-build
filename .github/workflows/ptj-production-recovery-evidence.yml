@@ -1,0 +1,110 @@
+name: PTJ production recovery evidence
+on:
+  push:
+    branches: [docs/ptj-continuity-recovery-2026-11-23]
+    paths: ['.github/workflows/ptj-production-recovery-evidence.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  archive-public-refs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Preserve and independently restore public repository refs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ptj-public-archive"
+          mkdir "$out"
+          git fetch --no-prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          git cat-file -e 32c26437bc9ff87ee8d1263803c5ba103ed7a33e^{commit}
+          git for-each-ref --format='%(objectname) %(refname)' refs/remotes/origin refs/tags > "$out/PUBLIC-REFS.txt"
+          git bundle create "$out/PUBLIC-ALL-REFS.bundle" --all
+          git bundle verify "$out/PUBLIC-ALL-REFS.bundle"
+          git clone --mirror "$out/PUBLIC-ALL-REFS.bundle" "$RUNNER_TEMP/ptj-restore"
+          git -C "$RUNNER_TEMP/ptj-restore" fsck --full
+          while read -r sha ref; do
+            test "$(git -C "$RUNNER_TEMP/ptj-restore" rev-parse "$ref")" = "$sha"
+          done < "$out/PUBLIC-REFS.txt"
+          git archive --format=zip --output="$out/PRODUCTION-FULL-SOURCE.zip" 32c26437bc9ff87ee8d1263803c5ba103ed7a33e
+          git archive --format=zip --output="$out/CONTINUITY-DOCS.zip" HEAD docs
+          git rev-parse HEAD > "$out/CONTINUITY-COMMIT.txt"
+          (cd "$out"; sha256sum * > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PTJ-PUBLIC-REPOSITORY-AND-GOVERNANCE
+          path: ${{ runner.temp }}/ptj-public-archive/
+          if-no-files-found: error
+          retention-days: 30
+  production-clean-start:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PTJ-1.9.6-PRODUCTION-RECOVERY-CANDIDATE
+          run-id: 47746619466
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/ptj-candidate
+      - name: Install and launch only in disposable runner profile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = Join-Path $env:RUNNER_TEMP 'ptj-candidate'
+          $exe = Join-Path $candidate 'Personal Trading Journal_1.9.6_x64-setup.exe'
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower() -ne '8492249a51bc537c51bf8f7bfb9dfa46cfd0521313167a30d68a3cbb82d2dfce') { throw 'Installer digest mismatch' }
+          $root = Join-Path $env:LOCALAPPDATA 'com.personaltradingjournal.desktop'
+          if (Test-Path $root) { throw 'Runner production profile is not fresh' }
+          $target = Join-Path $env:RUNNER_TEMP 'ptj-installed'
+          if (Test-Path $target) { throw 'Runner install location already exists' }
+          if ($target -match '\s') { throw 'Unexpected spaces in NSIS test target' }
+          $installer = Start-Process -FilePath $exe -ArgumentList @('/S',"/D=$target") -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { throw "Installer exit $($installer.ExitCode)" }
+          $app = @(Get-ChildItem $target -Recurse -File -Filter '*.exe' | Where-Object { $_.Name -notmatch 'uninstall|setup' })
+          if ($app.Count -ne 1) { throw "Expected one application executable; found $($app.Count)" }
+          $proc = Start-Process -FilePath $app[0].FullName -PassThru
+          $db = Join-Path $root 'data\journal.db'
+          $env:PTJ_SMOKE_DB = $db
+          try {
+            for ($i=0; $i -lt 90; $i++) {
+              Start-Sleep -Seconds 1
+              $proc.Refresh()
+              if ($proc.HasExited) { throw "Application exited: $($proc.ExitCode)" }
+              if (Test-Path $db) {
+                python -c "import os,sqlite3; c=sqlite3.connect(os.environ['PTJ_SMOKE_DB']); assert c.execute('SELECT schema_version FROM schema_meta WHERE id=1').fetchone()==(24,)"
+                if ($LASTEXITCODE -eq 0) { break }
+              }
+            }
+            $report = Join-Path $env:RUNNER_TEMP 'PTJ-PRODUCTION-SMOKE.txt'
+            @'
+          import os,sqlite3
+          from pathlib import Path
+          p=Path(os.environ['PTJ_SMOKE_DB'])
+          assert p.exists(), "Production database not created"
+          c=sqlite3.connect(p.as_uri()+'?mode=ro',uri=True)
+          assert c.execute("PRAGMA integrity_check").fetchone()==('ok',)
+          assert c.execute("PRAGMA foreign_key_check").fetchall()==[]
+          assert c.execute("SELECT schema_version FROM schema_meta WHERE id=1").fetchone()==(24,)
+          for t in ['sessions','trades','candidate_decisions','execution_fills','custom_field_definitions']:
+              assert c.execute(f'SELECT count(*) FROM {t}').fetchone()==(0,),t
+          for key in ['field_guidance_v1','field_text_preferences_v1']:
+              assert c.execute('SELECT value FROM app_settings WHERE key=?',(key,)).fetchone() is None,key
+          print('PASS: installed exact production EXE on disposable Windows runner; started; schema 24; integrity ok; no FK errors; no synthetic sessions/trades/decisions/fills/custom fields or guidance/text overrides.')
+          print('Not a user Windows acceptance test, UI label rendering test, migration of existing user data, or native backup/transfer verification.')
+          '@ | Set-Content -Encoding UTF8 "$env:RUNNER_TEMP/ptj-smoke.py"
+            python "$env:RUNNER_TEMP/ptj-smoke.py" | Tee-Object -FilePath $report
+            if ($LASTEXITCODE -ne 0) { throw 'Clean start data checks failed' }
+          } finally {
+            $proc.Refresh()
+            if (!$proc.HasExited) { [void]$proc.CloseMainWindow(); if (!$proc.WaitForExit(10000)) { Stop-Process -Id $proc.Id -Force } }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PTJ-PRODUCTION-CLEAN-START-EVIDENCE
+          path: ${{ runner.temp }}/PTJ-PRODUCTION-SMOKE.txt
+          if-no-files-found: error
+          retention-days: 30
